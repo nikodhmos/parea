@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sharing">Οι φίλοι σου βλέπουν πού είσαι</string>
+    <string name="paused">Παύση. Δεν σε βλέπει κανείς</string>
+    <string name="ch_share">Κοινή χρήση θέσης</string>
+    <string name="ch_news">Αφίξεις και check-in</string>
+    <string name="ch_sos">SOS</string>
+    <string name="connect">Σύνδεση με %1$s;</string>
+    <string name="connect_why">Το Parea θα ανοίξει αυτή τη διεύθυνση και θα στέλνει εκεί τη θέση σου όταν τη μοιραστείς. Συνέχισε μόνο αν σου έδωσε το link φίλος σου.</string>
+    <string name="yes">Σύνδεση</string>
+    <string name="no">Άκυρο</string>
+</resources>

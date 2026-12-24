@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app" translatable="false">Parea</string>
+    <string name="sharing">Your friends can see where you are</string>
+    <string name="paused">Paused. Nobody sees you</string>
+    <string name="ch_share">Sharing your location</string>
+    <string name="ch_news">Arrivals and check-ins</string>
+    <string name="ch_sos">SOS</string>
+    <string name="connect">Connect to %1$s?</string>
+    <string name="connect_why">Parea will open this address and send your location there once you share it. Only continue if a friend gave you the link.</string>
+    <string name="yes">Connect</string>
+    <string name="no">Cancel</string>
+</resources>

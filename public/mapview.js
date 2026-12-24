@@ -1,0 +1,229 @@
+// The map: people, places, routes, and what street somebody is on.
+import { mapStyle } from './map-style.js';
+import { dist, ring, toLine } from './geo.js';
+import { html, icon, face, patch } from './ui.js';
+import { t } from './i18n.js';
+
+const HUES = {
+  sky: '#3db2ff', blue: '#2f5bea', violet: '#7a45e6', magenta: '#c22fa6', rose: '#ff7fa8', orange: '#ff8a1f',
+  amber: '#ffc02e', lime: '#9bcb2b', green: '#118049', teal: '#00b3a1', brown: '#8a5836', slate: '#566173',
+};
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const shape = (features) => ({ type: 'FeatureCollection', features });
+const area = (p, r, c, o) => ({ type: 'Feature', properties: { c, o }, geometry: { type: 'Polygon', coordinates: [ring(p, r)] } });
+
+export class MapView {
+  constructor(box, { dark, lang, center, zoom, on }) {
+    this.on = on;
+    this.people = []; this.places = []; this.route = null; this.draft = null; this.sel = null;
+    this.spots = new Map();   // where each person is drawn right now
+    this.marks = new Map();   // what is on the map: people, piles of people, places
+    this.pad = { top: 0, right: 0, bottom: 0, left: 0 };
+    this.dark = dark; this.lang = lang;
+    const gl = window.maplibregl;
+    gl.setWorkerUrl(window.mapWorker || '/vendor/maplibre-worker.js');
+    this.map = new gl.Map({
+      container: box, style: mapStyle(dark, lang), center: center || [22.944, 39.362], zoom: zoom ?? 5.6,
+      attributionControl: false, dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 120,
+    });
+    this.map.touchZoomRotate.disableRotation();
+    this.map.keyboard.disableRotation();
+    this.map.addControl(new gl.AttributionControl({ compact: true }), 'bottom-left');
+    this.map.on('style.load', () => this.overlays());
+    this.map.on('move', () => this.later());
+    this.map.on('dragstart', () => this.on.drag());
+    this.map.on('click', (e) => { if (!e.originalEvent.target.closest('.mk, .pl')) this.on.tap(e.lngLat); });
+    this.map.on('idle', () => this.on.idle());
+    this.watchTiles();
+  }
+
+  /** If the free map service is down, fall back to OpenStreetMap's plain picture tiles. */
+  watchTiles() {
+    let got = false, failed = 0;
+    this.map.on('sourcedata', (e) => { if (e.sourceId === 'map' && e.tile) got = true; });
+    this.map.on('error', (e) => {
+      if (got || this.plain || !(e.sourceId === 'map' || /openfreemap/.test(e.error?.url || e.error?.message || ''))) return;
+      if (++failed < 2 && navigator.onLine) return;
+      if (!navigator.onLine) return;
+      this.plain = true;
+      this.map.setStyle({
+        version: 8, sources: { map: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>' } },
+        layers: [{ id: 'pictures', type: 'raster', source: 'map', paint: { 'raster-saturation': -0.6, 'raster-brightness-max': this.dark ? 0.55 : 1 } }],
+      });
+    });
+  }
+
+  look(dark, lang) {
+    if (dark === this.dark && lang === this.lang) return;
+    this.dark = dark; this.lang = lang;
+    if (!this.plain) this.map.setStyle(mapStyle(dark, lang));
+  }
+
+  overlays() {
+    const m = this.map, labels = m.getLayer('sea-name') ? 'sea-name' : undefined;
+    if (m.getSource('zones')) return;
+    m.addSource('zones', { type: 'geojson', data: shape([]) });
+    m.addSource('route', { type: 'geojson', data: shape([]) });
+    m.addLayer({ id: 'zones', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'c'], 'fill-opacity': ['get', 'o'] } }, labels);
+    m.addLayer({ id: 'zones-edge', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'c'], 'line-width': 1.5, 'line-opacity': ['*', 3, ['get', 'o']] } }, labels);
+    const round = { 'line-cap': 'round', 'line-join': 'round' }, only = (g) => ['==', ['geometry-type'], g];
+    m.addLayer({ id: 'route-edge', type: 'line', source: 'route', filter: only('LineString'), layout: round, paint: { 'line-color': this.dark ? '#14171c' : '#ffffff', 'line-width': 8 } });
+    m.addLayer({ id: 'route', type: 'line', source: 'route', filter: only('LineString'), layout: round, paint: { 'line-color': ['get', 'c'], 'line-width': 4.5 } });
+    m.addLayer({ id: 'route-stops', type: 'circle', source: 'route', filter: only('Point'), paint: { 'circle-radius': 6, 'circle-color': this.dark ? '#14171c' : '#ffffff', 'circle-stroke-width': 3, 'circle-stroke-color': ['get', 'c'] } });
+    this.paint();
+  }
+
+  setPad(pad) {
+    this.pad = pad;
+    this.map.setPadding(pad);
+  }
+
+  update({ people, places, sel, route, draft }) {
+    const now = performance.now();
+    this.places = places; this.sel = sel; this.route = route; this.draft = draft;
+    this.people = people.filter((p) => p.lat != null);
+    const alive = new Set(this.people.map((p) => p.id));
+    for (const id of this.spots.keys()) if (!alive.has(id)) this.spots.delete(id);
+    for (const p of this.people) {
+      const s = this.spots.get(p.id);
+      if (!s) this.spots.set(p.id, { lat: p.lat, lon: p.lon });
+      else if ((s.to || s).lat !== p.lat || (s.to || s).lon !== p.lon) {
+        if (calm.matches || document.hidden || dist(s, p) > 3000) this.spots.set(p.id, { lat: p.lat, lon: p.lon });
+        else Object.assign(s, { from: { lat: s.lat, lon: s.lon }, to: { lat: p.lat, lon: p.lon }, t0: now });
+      }
+    }
+    this.paint();
+    this.later();
+  }
+
+  paint() {
+    const m = this.map;
+    if (!m.getSource('zones')) return;
+    const ink = this.dark ? '#dfe5ea' : '#27313b';
+    const z = [];
+    if (!this.draft) for (const p of this.places) z.push(area(p, p.r, ink, 0.07));
+    for (const p of this.people) {
+      if (p.rough) z.push(area(p, 1000, HUES[p.color], 0.16));
+      else if ((p.id === this.sel || p.me) && p.acc > 25) z.push(area(p, Math.min(p.acc, 3000), HUES[p.color], 0.12));
+    }
+    if (this.draft) z.push(area(this.draft, this.draft.r, ink, 0.14));
+    m.getSource('zones').setData(shape(z));
+    const r = this.route, f = [];
+    if (r?.lines.length) {
+      for (const line of r.lines) f.push({ type: 'Feature', properties: { c: HUES[r.color] }, geometry: { type: 'LineString', coordinates: line } });
+      for (const s of r.stops) f.push({ type: 'Feature', properties: { c: HUES[r.color] }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } });
+    }
+    m.getSource('route').setData(shape(f));
+  }
+
+  later() {
+    this.frame ||= requestAnimationFrame(() => { this.frame = 0; this.arrange(); });
+  }
+
+  /** Move everyone a step, and gather people who would cover each other into one pile. */
+  arrange() {
+    const now = performance.now(), m = this.map, groups = [], seen = new Set();
+    let busy = false;
+    for (const p of this.people) {
+      const s = this.spots.get(p.id);
+      if (s.to) {
+        const k = Math.min(1, (now - s.t0) / 900), e = 1 - (1 - k) ** 3;
+        s.lat = s.from.lat + (s.to.lat - s.from.lat) * e;
+        s.lon = s.from.lon + (s.to.lon - s.from.lon) * e;
+        if (k === 1) s.to = null; else busy = true;
+      }
+      const { x, y } = m.project([s.lon, s.lat]);
+      const solo = p.id === this.sel || p.sos;
+      const g = !solo && groups.find((q) => !q.solo && Math.hypot(q.x - x, q.y - y) < 56);
+      if (g) g.of.push(p); else groups.push({ x, y, solo, of: [p], at: s });
+    }
+    const wide = m.getZoom() > 11;
+    for (const p of this.places) {
+      if (this.draft?.id === p.id) continue;
+      const q = m.project([p.lon, p.lat]);
+      if (groups.some((g) => Math.abs(g.x - q.x) < 74 && q.y - g.y > -62 && q.y - g.y < 40)) continue;   // somebody's marker is there
+      this.mark('pl:' + p.id, p, wide ? 'pl' : 'pl dot', () => html`${icon(p.icon)}<span>${p.name}</span>`, p.name, () => this.on.place(p.id), 1);
+      seen.add('pl:' + p.id);
+    }
+    for (const g of groups) {
+      if (g.of.length === 1) {
+        const p = g.of[0];
+        const cls = `mk${p.id === this.sel ? ' on' : ''}${p.old ? ' old' : ''}${p.sos ? ' sos' : ''}${p.me ? ' me' : ''}${p.rough ? ' rough' : ''}`;
+        this.mark(p.id, this.spots.get(p.id), cls, () => html`${face(p)}${p.at && html`<span class="spot">${icon(p.at.icon)}</span>`}<span class="tag">${p.tag || p.name}</span>`, p.name, () => this.on.person(p.id), p.sos ? 9 : p.id === this.sel ? 8 : p.me ? 4 : 5, p.color);
+        seen.add(p.id);
+      } else {
+        const of = g.of, id = 'pile:' + of.map((p) => p.id).sort().join();
+        const lat = of.reduce((s, p) => s + this.spots.get(p.id).lat, 0) / of.length, lon = of.reduce((s, p) => s + this.spots.get(p.id).lon, 0) / of.length;
+        const spot = of[0].at && of.every((p) => p.at === of[0].at) && of[0].at.name;
+        const label = spot ? `${spot} · ${of.length}` : t('together', { n: of.length });
+        this.mark(id, { lat, lon }, 'mk pile', () => html`<span class="faces">${of.slice(0, 3).map((p) => face(p))}${of.length > 3 && html`<span class="face more"><b>+${of.length - 3}</b></span>`}</span><span class="tag">${label}</span>`,
+          of.map((p) => p.name).join(', '), () => this.on.pile(of.map((p) => p.id)), 6);
+        seen.add(id);
+      }
+    }
+    for (const [id, k] of this.marks) if (!seen.has(id)) { k.marker.remove(); this.marks.delete(id); }
+    if (busy) this.later();
+  }
+
+  mark(id, at, cls, draw, label, tap, z, color) {
+    let k = this.marks.get(id);
+    if (!k) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      const inner = document.createElement('span');
+      inner.className = 'in';
+      el.append(inner);
+      k = { el, inner, marker: new window.maplibregl.Marker({ element: el, anchor: cls.startsWith('pl') ? 'center' : 'bottom' }) };
+      el.addEventListener('click', (e) => { e.stopPropagation(); k.tap(); });
+      k.marker.setLngLat([at.lon, at.lat]).addTo(this.map);
+      this.marks.set(id, k);
+    }
+    k.tap = tap;
+    if (k.cls !== cls) {                                     // keep the map library's own class names
+      k.el.classList.remove(...(k.cls || '').split(' ').filter(Boolean));
+      k.el.classList.add(...cls.split(' '));
+      k.cls = cls;
+      k.el.style.zIndex = z;
+    }
+    if (color) k.el.dataset.c = color;
+    const body = draw(), sig = body.s;
+    if (k.sig !== sig) { patch(k.inner, body); k.sig = sig; }
+    if (k.label !== label) { k.el.setAttribute('aria-label', label); k.label = label; }
+    k.marker.setLngLat([at.lon, at.lat]);
+  }
+
+  go(p, zoom) {
+    this.map.easeTo({ center: [p.lon, p.lat], zoom: zoom ?? Math.max(this.map.getZoom(), 15.3), duration: calm.matches ? 0 : 650 });
+  }
+
+  fit(points, max = 16) {
+    if (!points.length) return;
+    if (points.length === 1) return this.go(points[0], 15);
+    const b = new window.maplibregl.LngLatBounds();
+    for (const p of points) b.extend([p.lon, p.lat]);
+    const box = this.map.getContainer(), room = Math.min(box.clientWidth - this.pad.left - this.pad.right, box.clientHeight - this.pad.top - this.pad.bottom);
+    const k = Math.max(10, Math.min(44, room * 0.1));
+    // Markers stand on their point, so they need more room above it than below.
+    this.map.fitBounds(b, { padding: { top: k + Math.min(46, room * 0.2), bottom: k, left: k, right: k }, maxZoom: max, duration: calm.matches ? 0 : 650 });
+  }
+
+  center() { const c = this.map.getCenter(); return { lat: c.lat, lon: c.lng }; }
+
+  /** The nearest named street, read from the map tiles already on the phone. */
+  street(p) {
+    if (this.plain || this.map.getZoom() < 13.5 || !this.map.getSource('map')) return null;
+    let best = null, near = 70;
+    for (const f of this.map.querySourceFeatures('map', { sourceLayer: 'transportation_name' })) {
+      const n = f.properties, name = this.lang === 'el' ? n['name:el'] || n.name : n['name:en'] || n.name_en || n['name:latin'] || n.name;
+      if (!name || !/LineString/.test(f.geometry.type)) continue;
+      const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates;
+      for (const line of lines) {
+        for (let i = 1; i < line.length; i++) {
+          const d = toLine(p, { lon: line[i - 1][0], lat: line[i - 1][1] }, { lon: line[i][0], lat: line[i][1] });
+          if (d < near) { near = d; best = name; }
+        }
+      }
+    }
+    return best;
+  }
+}

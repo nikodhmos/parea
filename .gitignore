@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.dev.vars
+android/out/
+public/*.idsig
+
+# signing key: never in a public repo
+*.keystore
+*.jks

@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "parea",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-09-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/ot/*", "/m/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "GROUPS", "class_name": "Group" },
+      { "name": "HUB", "class_name": "Hub" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Group", "Hub"] }],
+  // How many groups this copy of the app may hold, so strangers can't fill it up.
+  "vars": { "MAX_GROUPS": "20" },
+  // Off on purpose: request logs would contain people's private background links.
+  "observability": { "enabled": false }
+}

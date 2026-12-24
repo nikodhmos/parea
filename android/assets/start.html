@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parea</title>
+<style>
+@font-face { font-family: C; src: url(web/fonts/latin.woff2); font-weight: 100 900; unicode-range: U+0000-00FF, U+2000-206F }
+@font-face { font-family: C; src: url(web/fonts/greek.woff2); font-weight: 100 900; unicode-range: U+0370-03FF }
+:root { color-scheme: light dark; --paper: #eff1f0; --card: #fff; --ink: #14181d; --soft: #58616b }
+@media (prefers-color-scheme: dark) { :root { --paper: #1b1f25; --card: #23282f; --ink: #f1f4f6; --soft: #a4adb8 } }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 28px 22px 40px; background: var(--paper); color: var(--ink); font: 16.5px/1.45 C, system-ui, sans-serif }
+svg { width: 92px; height: 92px; border-radius: 24px; background: #14181d; margin-bottom: 20px }
+h1 { margin: 0 0 6px; font-size: 40px; line-height: 1.05; letter-spacing: -.03em } p { margin: 0 0 20px; color: var(--soft) }
+label { font-size: 14.5px; font-weight: 600; color: var(--soft) }
+input { display: block; width: 100%; height: 54px; margin: 6px 0 12px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--card); color: var(--ink); font: 500 17px C, sans-serif }
+button { display: block; width: 100%; min-height: 52px; margin-top: 10px; border: 0; border-radius: 16px; background: #2f5bea; color: #fff; font: 650 16.5px C, sans-serif } #err { margin: 0; color: #c22a21; font-weight: 600 } @media (prefers-color-scheme: dark) { #err { color: #ff9087 } } button.q { background: none; color: var(--soft) }
+:focus-visible { outline: 3px solid #2f5bea; outline-offset: 2px } .off form, .on .off-only { display: none }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 512 512" aria-hidden="true"><circle cx="256" cy="256" r="72" fill="#fff"/><circle cx="256" cy="113" r="54" fill="#ff7fa8"/><circle cx="392" cy="212" r="54" fill="#00b3a1"/><circle cx="340" cy="372" r="54" fill="#2f5bea"/><circle cx="172" cy="372" r="54" fill="#7a45e6"/><circle cx="120" cy="212" r="54" fill="#ffc02e"/></svg>
+<h1>Parea</h1>
+<p id="lead"></p>
+<form><label for="link" id="lab"></label><input id="link" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…"><p id="err" role="alert"></p><button id="go"></button></form>
+<button class="off-only" id="retry"></button>
+<button class="q" id="demo"></button>
+<script>
+var el = (navigator.language || '').toLowerCase().indexOf('el') === 0, off = location.hash === '#offline', $ = function (i) { return document.getElementById(i); };
+document.documentElement.lang = el ? 'el' : 'en'; document.body.className = off ? 'off' : 'on';
+$('lead').textContent = off ? (el ? 'Δεν υπάρχει σύνδεση με τον server της παρέας. Η θέση σου θα σταλεί μόλις επιστρέψει.' : 'Can’t reach your group’s server. Your location will go out once it’s back.')
+  : (el ? 'Βάλε το link της πρόσκλησης που σου έστειλαν. Αν στήνεις εσύ την παρέα, βάλε τη διεύθυνση του δικού σου Parea.' : 'Paste the invite link you got. If you’re the one setting things up, paste the address of your own Parea.');
+$('lab').textContent = el ? 'Link πρόσκλησης' : 'Invite link'; $('go').textContent = el ? 'Συνέχεια' : 'Continue'; $('retry').textContent = el ? 'Δοκίμασε ξανά' : 'Try again'; $('demo').textContent = el ? 'Δες το demo' : 'See the demo';
+document.querySelector('form').onsubmit = function (e) { e.preventDefault(); var v = $('link').value.trim(); if (!v) return; var link = /https:\/\/\S+/.exec(v); if (link) return Native.connect(link[0]); if (/^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(v)) return Native.connect('https://' + v); $('err').textContent = el ? 'Θέλει ολόκληρο το link, αυτό που αρχίζει με https://' : 'It needs the whole link, the one starting with https://'; };
+$('link').oninput = function () { $('err').textContent = ''; }; $('demo').onclick = function () { Native.connect('demo'); }; $('retry').onclick = function () { Native.connect('retry'); };
+</script>
+</body>
+</html>

@@ -1,0 +1,319 @@
+package gr.parea.app;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** The screen: the same app as in the browser, plus what only a phone app can do. */
+public final class Main extends Activity {
+    private static final String START = "file:///android_asset/start.html";
+    private static final String DEMO = "https://app.parea.invalid/";            // never leaves the phone, see fromInside()
+    private static final int LOCATION = 1, ALWAYS = 2, ALERTS = 3, PICK = 4;
+
+    private WebView web;
+    private volatile boolean trusted;                                           // is our own server's page showing?
+    private boolean beginAfter;
+    private ValueCallback<Uri[]> picking;
+    private GeolocationPermissions.Callback asking;
+    private String askingFor;
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        web = new WebView(this);
+        web.setBackgroundColor(getResources().getColor(R.color.ground, getTheme()));
+        setContentView(web);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setGeolocationEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);                           // the SOS sound
+        web.addJavascriptInterface(new Bridge(), "Native");
+        web.setWebViewClient(new Pages());
+        web.setWebChromeClient(new Extras());
+        route(getIntent(), true);
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        route(i, false);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        web.onResume();
+        changed();
+    }
+
+    @Override protected void onPause() {
+        web.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        web.destroy();
+        super.onDestroy();
+    }
+
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("!!(window.nativeBack && nativeBack())", new ValueCallback<String>() {
+            @Override public void onReceiveValue(String handled) { if (!"true".equals(handled)) moveTaskToBack(true); }
+        });
+    }
+
+    private void changed() { web.evaluateJavascript("window.nativeChanged && nativeChanged()", null); }
+
+    // ───────── where to go ─────────
+
+    private void route(Intent i, boolean fresh) {
+        String server = Store.server(this), open = i.getStringExtra("open");
+        Uri u = i.getData();
+        if (u != null && "parea".equals(u.getScheme())) {                       // "Open in the app" on the web page
+            if (fresh) web.loadUrl(server == null ? START : server + "/");
+            visit(u.getQueryParameter("u"));
+        } else if (server != null && open != null && open.startsWith("/#")) web.loadUrl(server + open);
+        else if (fresh) web.loadUrl(server == null ? START : server + "/");
+    }
+
+    /** Opens an invite or sign-in link. A server this phone has never used needs a yes first. */
+    private void visit(String text) {
+        Matcher m = text == null ? null : Pattern.compile("(https://[A-Za-z0-9.-]+(?::\\d+)?)(/#?[A-Za-z0-9_=&-]*)?").matcher(text);
+        if (m == null || !m.find()) return;
+        final String server = m.group(1), url = server + (m.group(2) == null ? "/" : m.group(2));
+        if (server.equals(Store.server(this))) { web.loadUrl(url); return; }
+        new AlertDialog.Builder(this).setTitle(getString(R.string.connect, Uri.parse(server).getHost())).setMessage(R.string.connect_why)
+                .setNegativeButton(R.string.no, null)
+                .setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        stopService(new Intent(Main.this, Beacon.class));
+                        Store.box(Main.this).edit().putString("server", server).putString("links", "").putLong("hold", -1).apply();
+                        web.clearHistory();
+                        web.loadUrl(url);
+                    }
+                }).show();
+    }
+
+    private boolean ours(String url) {
+        String server = Store.server(this);
+        return url != null && server != null && (url.equals(server) || url.startsWith(server + "/"));
+    }
+
+    private void outside(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            startActivity(new Intent("tel".equals(u.getScheme()) ? Intent.ACTION_DIAL : Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException e) { /* no app for it */ }
+    }
+
+    private final class Pages extends WebViewClient {
+        @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
+            if (ours(url) || url.startsWith(DEMO) || url.startsWith("file:///android_asset/")) return false;
+            if (url.startsWith("https://") || url.startsWith("tel:")) outside(url);
+            return true;
+        }
+
+        @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) { trusted = ours(url); }
+
+        @Override public void onReceivedError(WebView v, int code, String why, String url) {
+            if (ours(url)) v.loadUrl(START + "#offline");
+        }
+
+        @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+            Uri u = r.getUrl();
+            return "app.parea.invalid".equals(u.getHost()) ? fromInside(u.getPath()) : null;
+        }
+    }
+
+    /** The demo runs from a copy of the app inside this APK, without any server. */
+    private WebResourceResponse fromInside(String path) {
+        String name = path == null || path.equals("/") ? "index.html" : path.substring(1), type = "application/octet-stream";
+        String[][] types = { { ".html", "text/html" }, { ".js", "text/javascript" }, { ".css", "text/css" }, { ".png", "image/png" }, { ".woff2", "font/woff2" }, { ".webmanifest", "application/manifest+json" } };
+        for (String[] t : types) if (name.endsWith(t[0])) type = t[1];
+        try {
+            return new WebResourceResponse(type, type.startsWith("text") ? "utf-8" : null, getAssets().open("web/" + name));
+        } catch (IOException e) {
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, null);
+        }
+    }
+
+    private final class Extras extends WebChromeClient {
+        @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback answer) {
+            if (!ours(origin)) { answer.invoke(origin, false, false); return; }
+            if (Store.location(Main.this)) { answer.invoke(origin, true, false); return; }
+            asking = answer;
+            askingFor = origin;
+            askLocation();
+        }
+
+        @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> answer, FileChooserParams what) {
+            if (picking != null) picking.onReceiveValue(null);
+            picking = answer;
+            try {
+                startActivityForResult(what.createIntent(), PICK);
+                return true;
+            } catch (ActivityNotFoundException e) {
+                picking = null;
+                return false;
+            }
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == PICK && picking != null) {
+            picking.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            picking = null;
+        }
+    }
+
+    // ───────── permissions ─────────
+
+    private void askLocation() {
+        requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, LOCATION);
+    }
+
+    private void appSettings() {
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] names, int[] answers) {
+        if (request == LOCATION) {
+            boolean yes = Store.location(this);
+            if (asking != null) { asking.invoke(askingFor, yes, false); asking = null; }
+            else if (!yes && names.length > 0 && !shouldShowRequestPermissionRationale(names[0])) appSettings();   // refused for good earlier
+            if (yes && beginAfter) Beacon.start(this);
+            beginAfter = false;
+        } else if (request == ALWAYS && !Store.always(this) && names.length > 0 && !shouldShowRequestPermissionRationale(names[0])) appSettings();
+        else if (request == ALERTS && !Store.alerts(this) && names.length > 0 && !shouldShowRequestPermissionRationale(names[0])) appSettings();
+        changed();
+    }
+
+    // ───────── what the page may ask for ─────────
+
+    private final class Bridge {
+        @JavascriptInterface public String state() {
+            Context c = Main.this;
+            try {
+                return new JSONObject().put("v", 1).put("on", Beacon.self != null).put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none")
+                        .put("battery", Store.unlimited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null).toString();
+            } catch (JSONException e) { return "{}"; }
+        }
+
+        /** From the start screen: a pasted invite, "demo", or "retry". */
+        @JavascriptInterface public void connect(final String text) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    if ("demo".equals(text)) web.loadUrl(DEMO + "#demo");
+                    else if ("start".equals(text)) web.loadUrl(START);
+                    else if ("retry".equals(text)) { if (Store.server(Main.this) != null) web.loadUrl(Store.server(Main.this) + "/"); }
+                    else visit(text);
+                }
+            });
+        }
+
+        /** Start reporting in the background, one private link per group. Only to the server in use. */
+        @JavascriptInterface public void begin(String lines) {
+            if (!trusted) return;
+            final List<String> good = new ArrayList<String>();
+            String base = Store.server(Main.this) + "/ot/";
+            for (String l : lines.split("\n")) if (l.startsWith(base) && l.length() < 300) good.add(l);
+            if (good.isEmpty()) return;
+            Store.links(Main.this, good);
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    if (Store.location(Main.this)) Beacon.start(Main.this);
+                    else { beginAfter = true; askLocation(); }
+                }
+            });
+        }
+
+        @JavascriptInterface public void end() {
+            if (!trusted) return;
+            Store.links(Main.this, new ArrayList<String>());
+            stopService(new Intent(Main.this, Beacon.class));
+        }
+
+        /** -1: share. 0: paused. Otherwise: paused until that time. */
+        @JavascriptInterface public void hold(String until) {
+            if (!trusted) return;
+            try { Store.box(Main.this).edit().putLong("hold", Long.parseLong(until)).apply(); } catch (NumberFormatException e) { return; }
+            Beacon b = Beacon.self;
+            if (b != null) b.sync();
+        }
+
+        @JavascriptInterface public void ask(final String what) {
+            if (!trusted) return;
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if ("location".equals(what)) askLocation();
+                        else if ("always".equals(what)) {
+                            if (!Store.location(Main.this)) askLocation();
+                            else if (Build.VERSION.SDK_INT >= 29) requestPermissions(new String[] { "android.permission.ACCESS_BACKGROUND_LOCATION" }, ALWAYS);
+                        } else if ("alerts".equals(what)) {
+                            if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, ALERTS);
+                            else appSettings();
+                        } else if ("battery".equals(what)) startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+                    } catch (ActivityNotFoundException e) { appSettings(); }
+                }
+            });
+        }
+
+        @JavascriptInterface public void share(String text) {
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null));
+        }
+
+        @JavascriptInterface public void copy(final String text) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() { ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Parea", text)); }
+            });
+        }
+
+        /** Keep the bar with the clock in step with the app's own light or dark setting. */
+        @JavascriptInterface public void theme(final boolean dark) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    getWindow().setStatusBarColor(dark ? 0xff1b1f25 : 0xffeff1f0);
+                    getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+                }
+            });
+        }
+
+        @JavascriptInterface public void awake(final boolean on) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
+        }
+    }
+}

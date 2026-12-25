@@ -92,7 +92,7 @@ export default {
       if (path === '/api/got') return json(GID.test(d.g || '') ? await group(env, d.g).receipt(d) : { error: 'nothing' });   // an alert was shown
       if (path === '/api/claim') {
         const t = String(d.ticket || '');
-        return GID.test(t.slice(0, 6)) && t.length === 30 ? json(await group(env, t.slice(0, 6)).claim(t.slice(6))) : json({ error: 'badticket' });
+        return GID.test(t.slice(0, 6)) && t.length === 30 ? json(await group(env, t.slice(0, 6)).claim(t.slice(6), d.look === true)) : json({ error: 'badticket' });
       }
     }
     return json({ error: 'nothing' }, 404);

@@ -50,6 +50,12 @@ export class Phone {
   seen(re, from = 0) { return this.log.slice(from).filter((l) => re.test(l)); }
   async ask(order, re) { const n = this.mark(); await this.do(order); return this.seen(re, n).at(-1); }
 
+  /** Its lines to the server are real connections and take a moment of real time. */
+  async hears(ms = 5000) {
+    for (let n = 0; n < ms; n += 20) { if (/hears=true/.test(await this.ask('state', /^STATE/))) return; await real(20); }
+    throw new Error('the phone has no line to the server');
+  }
+
   /** The page tells the app which private link belongs to which group, and what to send there. */
   async share(...links) { await this.do(`begin ${links.map((l) => [this.net.base + l.url, l.how || 'precise', l.until || 0, l.back || 'precise'].join('\\t')).join('\\n')}`); }
 

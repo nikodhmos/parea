@@ -89,3 +89,45 @@ test('5. a friend\'s SOS on the screen counts as seen only after a tap, and soun
   await p.locator('dialog [data-do=close]').click();
   assert.ok(await until(() => a.me.saw.length));
 });
+
+const strangers = async (cloud) => { const [boss, anna] = await crew(cloud, 'Άγνωστος', 'Άννα'); await anna.say('ticket', { home: true }); return { boss, anna, ticket: anna.last('ticket').ticket }; };
+
+test('6. somebody else\'s sign-in link: not one position goes out before the button is pressed', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Φίλος', 'Νίκος'), { boss, anna, ticket } = await strangers(cloud);
+  const p = await open(net, { storage: seatOf(b) });
+  assert.ok(await until(() => a.sees(b).loc), 'their own group sees them');
+  await p.goto(`${net.base}/#t=${ticket}`);
+  await wait(2500);
+  assert.equal(boss.sees(anna).loc, null, 'one tap on a link gave the position to strangers');
+  assert.match(await p.text('#steps'), /Παρέα[\s\S]*Άννα[\s\S]*βλέπουν/, 'the question says which group, as whom, and what they will see');
+  await p.locator('[data-do=stepBack]').first().click();
+  assert.equal((await p.saved()).seats.length, 1, '"back" leaves everything as it was');
+  await p.goto(`${net.base}/#t=${ticket}`);
+  await p.locator('[data-form=claim] .btn.main').click();
+  assert.ok(await until(() => boss.sees(anna).loc), 'after a yes it works as before');
+});
+
+test('6. in the Android app: a new group can ring at once, but gets no position with the phone locked until that is switched on for it', need, async () => {
+  const { cloud, net } = await world(), [, b] = await crew(cloud, 'Φίλος', 'Νίκος'), [boss] = await crew(cloud, 'Άλλος'), mine = b.seat.gid, other = boss.seat.gid;
+  const p = await open(net, { storage: seatOf(b, { bg: true }), native: true });
+  /** group → what the phone was last told to send there by itself */
+  const told = async () => Object.fromEntries(((await p.evaluate(() => __said.filter((s) => s[0] === 'begin' || s[0] === 'modes').at(-1)?.[1])) || '').split('\n').filter(Boolean).map((l) => l.split('\t')).map(([url, how]) => [url.match(/\/ot\/(\w+)\//)[1], how]));
+  assert.ok(await until(async () => (await told())[mine] === 'precise'), 'switched on before the update: still on');
+  await p.goto(`${net.base}/#join=${boss.state.group.code}`);
+  await p.fill('#whoName', 'Νίκος');
+  await p.locator('[data-form=join] .btn.main').click();
+  assert.ok(await until(async () => (await told())[other]), 'an SOS from there can ring on this phone');
+  assert.deepEqual(await told(), { [mine]: 'precise', [other]: 'paused' }, 'the phone reports to the new group with the screen locked, and nobody asked');
+  await p.locator('#sosBtn, [data-do=sos]').first().click();
+  await p.locator('#hold').dispatchEvent('keydown', { key: 'Enter' });
+  assert.ok(await until(async () => (await told())[other] === 'precise'), 'an SOS shows the real spot there too, with the app closed as well');
+  await p.locator('[data-do=sosEnd]').click();
+  assert.ok(await until(async () => (await told())[other] === 'paused'), 'and nothing any more after "I\'m OK"');
+  await p.locator('[data-do=background]').first().click();
+  assert.ok(await has(p, 'dialog', /μόνο για την παρέα/), await p.text('dialog'));
+  await p.locator('dialog [data-do=bgSwitch]').click();
+  assert.ok(await until(async () => (await told())[other] === 'precise'), 'with one tap it does');
+  await p.locator('dialog [data-do=bgSwitch]').click();
+  assert.ok(await until(async () => (await told())[other] === 'paused'), 'and with one more it doesn\'t');
+  assert.equal((await told())[mine], 'precise', 'the first group keeps its own switch');
+});

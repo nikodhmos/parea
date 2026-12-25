@@ -18,6 +18,7 @@ const NATIVE = window.Native;                                    // present insi
 const phone = () => { try { return JSON.parse(NATIVE.state()); } catch { return {}; } };
 const APP = NATIVE ? phone().v || 1 : 0;                           // which version of the Android app this is
 const PHONE = !!NATIVE || ANDROID || IOS;
+const HAND = () => matchMedia('(pointer: coarse)').matches;            // something people carry with them, not a computer on a desk
 const COLORS = ['blue', 'sky', 'teal', 'green', 'lime', 'amber', 'orange', 'rose', 'magenta', 'violet', 'brown', 'slate'];
 const PLACE_ICONS = ['home', 'school', 'work', 'gym', 'coffee', 'bar', 'food', 'shop', 'heart', 'star'];
 const EMOJI = ['👋', '❤️', '😂', '👍', '🔥', '😘', '🎉', '😮', '😢', '😡', '🙏', '👀', '☕', '🍺', '🍕', '🎮', '🚗', '🏃', '💤', '✅'];
@@ -30,8 +31,9 @@ const KEY = 'parea.1';
 if (location.hostname === 'app.parea.invalid') {                  // the demo inside the Android app has no server
   window.mapWorker = URL.createObjectURL(await (await fetch('/vendor/maplibre-worker.js')).blob());
 }
-const saved = { lang: null, theme: 'auto', awake: false, geo: false, who: { name: '', color: 'blue', photo: null }, seats: [], at: null, later: {}, bg: false, todo: {}, rang: [], leaving: [], sosSound: true, owner: null };
+const saved = { lang: null, theme: 'auto', awake: false, geo: false, who: { name: '', color: 'blue', photo: null }, seats: [], at: null, later: {}, todo: {}, rang: [], leaving: [], sosSound: true, owner: null };
 try { Object.assign(saved, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* private mode */ }
+if ('bg' in saved) { for (const s of saved.seats) s.bg ??= saved.bg; delete saved.bg; }                          // there used to be one switch for all groups
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch { /* private mode */ } };
 setLang(saved.lang || guess());
 
@@ -142,7 +144,7 @@ class Room {
     if (geo.fix) geo.push(true, this);
     if (pushState() === 'on') subscribe([this]);
     if (IOS && !HOME && !NATIVE && !(this.seat.home > Date.now() - 5 * DAY)) this.send({ t: 'ticket', home: true });
-    if (NATIVE && saved.bg && !this.me.ot) this.send({ t: 'ot', on: true, line: true });
+    line(this);
     hold();
   }
 
@@ -402,12 +404,29 @@ async function alertsOff() {
 
 // ───────────── sharing with the phone locked ─────────────
 
-/** Inside our Android app: give it one private link per group and let it run. */
-function background(on) {
-  saved.bg = on;
+/** Is there a group that this phone reports to by itself? */
+const runs = () => !!NATIVE && saved.seats.some((s) => s.bg);
+
+/**
+ * Inside our Android app: each group gets its own private link, and its own
+ * switch. A group that isn't switched on gets a link too while the app runs in
+ * the background anyway, but only so that an SOS from there can ring.
+ */
+function line(r) {
+  if (!NATIVE || r.seat.demo || r.seat.link || !(r.seat.bg || (APP >= 2 && runs() && !r.me?.ot))) return;
+  r.send({ t: 'ot', on: true, line: true });
+}
+
+function background(r, on) {
+  r.seat.bg = on;
+  if (on) r.seat.link = null;                                       // a new one, in case the old one is dead
+  if (runs()) for (const x of rooms.values()) line(x);
+  else {
+    for (const x of rooms.values()) if (x.seat.link) { x.seat.link = null; x.send({ t: 'ot', on: false, line: true }); }
+    NATIVE.end();
+  }
   keep();
-  for (const r of rooms.values()) if (!r.seat.demo) { r.seat.link = null; r.send({ t: 'ot', on: on && r.seat.share !== false, line: true }); }
-  if (!on) NATIVE.end();
+  hold();
   later();
 }
 
@@ -425,23 +444,23 @@ function gotLink(r, url) {
  * What to send to which group: one private link per line, and with it how that
  * person shares there. The first version of the Android app takes only links.
  */
-const links = () => [...rooms.values()].filter((r) => r.seat.link && !r.seat.demo)
+const links = () => [...rooms.values()].filter((r) => r.seat.link && !r.seat.demo && (r.seat.bg || APP >= 2))
   .map((r) => {
     if (APP < 2) return r.seat.link;
-    const how = calling(r) ? 'precise' : r.me?.fake ? 'hand' : sharing(r), wait = chosen(r);
-    return [r.seat.link, how, (how === 'paused' && (wait ? wait.until : r.me?.resume)) || 0, (wait ? r.me?.mode : r.me?.back) === 'approx' ? 'approx' : 'precise'].join('\t');
+    const how = calling(r) ? 'precise' : !r.seat.bg ? 'paused' : r.me?.fake ? 'hand' : sharing(r), wait = chosen(r);
+    return [r.seat.link, how, (how === 'paused' && r.seat.bg && (wait ? wait.until : r.me?.resume)) || 0, (wait ? r.me?.mode : r.me?.back) === 'approx' ? 'approx' : 'precise'].join('\t');
   }).join('\n');
 let told = '';
 
 /** Paused in a group: nothing is sent there. Paused in all of them: the GPS goes off too. */
 function hold() {
-  if (!NATIVE || !saved.bg) return;
+  if (!runs()) return;
   if (APP >= 2) {
     const now = links();
     if (now !== told) NATIVE.modes(told = now);
     return;
   }
-  const all = [...rooms.values()].filter((r) => r.me && !r.seat.demo);
+  const all = [...rooms.values()].filter((r) => r.me && r.seat.bg);
   if (!all.length) return;
   const ends = all.map((r) => chosen(r)?.until ?? r.me.resume).filter(Boolean);
   NATIVE.hold(all.every((r) => sharing(r) === 'paused') ? String(ends.length ? Math.min(...ends) : 0) : '-1');
@@ -490,8 +509,8 @@ function leaveLocally(r) {
   delete saved.todo[r.seat.gid];
   try { localStorage.removeItem(`${KEY}.${r.seat.gid}`); } catch { /* private mode */ }
   if (saved.at === r.seat.gid) saved.at = saved.seats[0]?.gid || null;
-  if (NATIVE && saved.bg) {
-    if (links()) NATIVE.begin(told = links()); else NATIVE.end();
+  if (NATIVE && r.seat.link) {
+    if (runs()) NATIVE.begin(told = links()); else NATIVE.end();
   }
   Object.assign(ui, { sel: null, draft: null });
   if (!rooms.size) { ui.step = 'hello'; geo.stop(); }
@@ -528,10 +547,11 @@ async function address() {
   if (q.has('t')) {
     const ticket = q.get('t');
     if (saved.seats.some((s) => s.gid === ticket.slice(0, 6))) return;
-    const r = await call('/api/claim', { ticket });
+    const r = await call('/api/claim', { ticket, look: true });
     if (r.error) return toast(t(r.error), { ms: 6000 });
-    Object.assign(saved.who, { name: r.name, color: r.color, photo: r.photo });
-    return enter({ gid: r.gid, mid: r.mid, token: r.token, name: r.group, share: matchMedia('(pointer: coarse)').matches });
+    closeAll();
+    Object.assign(ui, { step: 'claim', err: '', busy: false, peek: r, ticket: location.origin + '/#t=' + ticket });
+    return later();
   }
   const g = q.get('g');
   if (g && rooms.has(g)) {
@@ -542,6 +562,19 @@ async function address() {
     const p = q.get('p');
     if (p && room().members.has(p) && p !== room().seat.mid) { if (room().members.get(p).sos) room().saw(p); ACT.person({ id: p }); }
   }
+}
+
+/** They have read which group it is and who they will be there, and pressed the button. */
+async function claim() {
+  if (ui.busy) return;
+  Object.assign(ui, { busy: true, err: '' });
+  later();
+  const r = await call('/api/claim', { ticket: ui.ticket.split('#t=')[1] }), share = HAND();
+  ui.busy = false;
+  if (r.error) { ui.err = r.error; return later(); }
+  Object.assign(saved.who, { name: r.name, color: r.color, photo: r.photo });
+  enter({ gid: r.gid, mid: r.mid, token: r.token, name: r.group, share });
+  if (share) geo.start();
 }
 
 async function look(text) {
@@ -637,14 +670,14 @@ function nextStep(r) {
   if (r.members.size < 2) return card('invite', t('alone'), t('aloneWhy'), btn(t('inviteBtn'), 'invite', 'main'));
   if (NATIVE && APP < 2) return card('download', t('newApp'), t('newAppWhy'), html`<a class="btn main" href="${apk()}">${t('newAppBtn')}</a>`);
   if (wants && !bgOn(r) && !(saved.later.bg > Date.now() - (NATIVE ? DAY : 90 * DAY)) && PHONE) {
-    return card('background', t('bgCard'), t(ANDROID && !NATIVE ? 'appWhy' : 'bgCardWhy'), [btn(ANDROID && !NATIVE ? t('appGet') : t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'bg')]);
+    return card('background', t('bgCard'), t(ANDROID && !NATIVE ? 'appWhy' : runs() ? 'bgCardMore' : 'bgCardWhy'), [btn(ANDROID && !NATIVE ? t('appGet') : t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'bg')]);
   }
   if (pushState() === 'off' && !saved.later.push) return card('bell', t('pushCard'), t('pushCardWhy'), [btn(t('allow'), 'alertsOn', 'main'), btn(t('later'), 'later', '', 'push')]);
   return '';
 }
 /** The first version of the Android app can't download by itself, so there the link has to open in the browser. */
 const apk = () => (APP === 1 ? `${location.protocol}//update@${location.host}/parea.apk` : '/parea.apk');
-const bgOn = (r) => (NATIVE ? saved.bg && !!phone().on : !!(r.me?.ot && (r.me.pinged || r.me.line)));
+const bgOn = (r) => (NATIVE ? !!r.seat.bg && !!phone().on : !!(r.me?.ot && (r.me.pinged || r.me.line)));
 
 function peopleTab(r) {
   const mode = shows(r), waits = hanging(r, 'mode'), off = r.seat.share === false && !r.seat.demo && !bgOn(r), hand = r.me?.fake;
@@ -760,6 +793,10 @@ function welcome() {
   if (ui.step === 'join') return html`<form class="step" data-form="join">${top}<h1>${t('joinTitle', { g: ui.peek.group })}</h1>
     <div class="crowd">${ui.peek.members.slice(0, 7).map((m) => face(m, 'sm'))}<span>${ui.peek.members.map((m) => m.name).slice(0, 4).join(', ')}${ui.peek.members.length > 4 ? ` +${ui.peek.members.length - 4}` : ''}</span></div>${inApp}
     <h2>${t('youTitle')}</h2>${whoForm()}<p class="promise">${icon('shield')}<span>${t('promise')}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('join')}</button></form>`;
+  if (ui.step === 'claim') return html`<form class="step" data-form="claim">${top}<h1>${t('joinTitle', { g: ui.peek.group })}</h1>
+    <div class="crowd">${ui.peek.members.slice(0, 7).map((m) => face(m, 'sm'))}<span>${ui.peek.members.map((m) => m.name).slice(0, 4).join(', ')}${ui.peek.members.length > 4 ? ` +${ui.peek.members.length - 4}` : ''}</span></div>${inApp}
+    <div class="photo">${face(ui.peek, 'mid')}<p><b>${t('claimAs', { g: ui.peek.group, n: ui.peek.name })}</b> ${t(HAND() ? 'claimSee' : 'claimView')}</p></div>
+    ${HAND() && html`<p class="promise">${icon('shield')}<span>${t('promise')}</span></p>`}<p class="hint">${t('claimNot')}</p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('join')}</button></form>`;
   if (ui.step === 'create') return html`<form class="step" data-form="create">${top}<h1>${t('start')}</h1>
     ${whoForm(html`<label>${t('groupName')}<input id="groupName" maxlength="30" autocomplete="off" placeholder="${t('groupHint')}"></label>`)}<p class="promise">${icon('shield')}<span>${t('promise')}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('create')}</button></form>`;
   return html`<div class="hello"><h1>Parea</h1><p>${t('lead')}</p>${inApp}
@@ -1027,7 +1064,7 @@ const DIALOG = {
     if (NATIVE) {
       const s = phone(), need = (ok, ic, a, b, what) => html`<div class="item">${icon(ok ? 'check' : ic, ok ? 'ok' : '')}<span class="txt"><b>${a}</b>${!ok && html`<span class="sub">${b}</span>`}</span>${!ok && btn(t('nbAllow'), 'nativeAsk', '', what)}</div>`;
       return html`${head(t('bgTitle'))}<p>${t('nbWhy')}</p><div class="list">${need(s.loc !== 'none', 'locate', t('nbLoc'), t('nbLocWhy'), 'location')}${need(s.alerts, 'bell', t('nbAlerts'), t('nbAlertsWhy'), 'alerts')}${need(s.loc === 'always', 'pin', t('nbAlways'), t('nbAlwaysWhy'), 'always')}${need(s.battery, 'battery', t('nbBattery'), t('nbBatteryWhy'), 'battery')}</div>
-        ${saved.bg && s.on ? html`<p class="good">${icon('check')}${t('nbIsOn')}</p>` : ''}<button class="btn wide ${saved.bg && s.on ? '' : 'main'}" data-do="bgSwitch" ${s.loc === 'none' ? 'disabled' : ''}>${t(saved.bg && s.on ? 'nbStop' : 'nbStart')}</button><p class="hint">${t('bgPause')}</p>${oem(s.maker)}`;
+        ${saved.seats.length > 1 && html`<p class="hint">${t('nbOnly', { g: r.group.name })}</p>`}${bgOn(r) ? html`<p class="good">${icon('check')}${t('nbIsOn')}</p>` : ''}<button class="btn wide ${bgOn(r) ? '' : 'main'}" data-do="bgSwitch" ${s.loc === 'none' ? 'disabled' : ''}>${t(bgOn(r) ? 'nbStop' : 'nbStart')}</button><p class="hint">${t('bgPause')}</p>${oem(s.maker)}`;
     }
     const step = (n, title, why, act) => html`<li><b>${title}</b>${why && html`<p>${why}</p>`}${act}</li>`;
     if (ANDROID) return html`${head(t('appGet'))}<p>${t('appWhy')}</p><ol class="steps">${step(1, t('appStep1'), t('appStep1Why'), html`<a class="btn main" href="/parea.apk" download="parea.apk">${icon('download')}${t('appDownload')}</a>`)}${step(2, t('appStep2'), t('appStep2Why'), ui.ticket && html`<a class="btn" href="parea://open?u=${encodeURIComponent(ui.ticket)}">${icon('play')}${t('appOpen')}</a>`)}</ol>`;
@@ -1175,7 +1212,7 @@ const ACT = {
     copy(text);
   },
   copyInvite: () => copy(inviteLink(room())),
-  copyHere: () => copy(ui.code ? `${location.origin}/#join=${ui.code}` : location.origin),
+  copyHere: () => copy(ui.step === 'claim' ? ui.ticket : ui.code ? `${location.origin}/#join=${ui.code}` : location.origin),
   recode: async () => { if (await confirmBox({ text: t('newCodeSure'), yes: t('reset'), no: t('cancel') })) room().send({ t: 'recode' }); },
 
   groups: () => open('groups'),
@@ -1214,7 +1251,7 @@ const ACT = {
   },
 
   background: () => { ui.link = ui.ticket = null; if (ANDROID && !NATIVE) room().send({ t: 'ticket' }); open('background'); },
-  bgSwitch: () => { const on = saved.bg && phone().on; background(!on); setTimeout(later, 900); },
+  bgSwitch: () => { const r = room(); background(r, !bgOn(r)); setTimeout(later, 900); },
   nativeAsk: (d) => NATIVE.ask(d.v),
   copyOt: async () => {
     if (ui.link) return copy(ui.link);
@@ -1231,7 +1268,7 @@ function sendSos() {
   const r = room();
   if (geo.id === null && !r.seat.demo) geo.start(true);
   must(r, 'sos', { on: true });
-  if (APP >= 2 && saved.bg && r.seat.link) NATIVE.sos(r.seat.link, true);   // goes on trying with the app closed
+  if (APP >= 2 && runs() && r.seat.link) NATIVE.sos(r.seat.link, true);   // goes on trying with the app closed
   geo.now(true);
   if (r.seat.demo && saved.sosSound) morse(1);
 }
@@ -1273,6 +1310,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const what = e.target.dataset.form, val = (id) => (e.target.querySelector(id)?.value || '').trim();
+  if (what === 'claim') return claim();
   if (what === 'code') return look(ui.byLink ? val('#code') : ui.digits || '');
   if (what === 'emoji') { const v = val('#emojiText'); if (v && !/[\p{L}]/u.test(v)) ACT.emoji({ v, id: ui.emojiTo }, e.target); return; }
   if (what === 'say') return ACT.say({ v: val('#sayText') }, e.target);
@@ -1351,7 +1389,7 @@ if (!rooms.has(saved.at)) saved.at = saved.seats[0]?.gid || null;
 snap('half');
 awake();
 if (rooms.size) geo.start();
-if (NATIVE && saved.bg && links()) NATIVE.begin(told = links());
+if (runs() && links()) NATIVE.begin(told = links());
 if (APP >= 2) NATIVE.quiet(!saved.sosSound);
 render();
 address();

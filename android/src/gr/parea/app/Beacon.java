@@ -163,6 +163,12 @@ public final class Beacon extends Service implements LocationListener {
     /** What one group may know right now. My own SOS shows it the exact spot. */
     private static String how(Link l, long now) { return Call.covers(l.url) ? "precise" : l.now(now); }
 
+    /** Only a group that sees the exact spot may ask for more of it. */
+    private boolean exact(String url) {
+        for (Link l : links) if (l.url.equals(url)) return "precise".equals(how(l, System.currentTimeMillis()));
+        return false;
+    }
+
     private void apply() {
         links = Store.links(this);
         if (links.isEmpty()) { stopSelf(); return; }
@@ -478,8 +484,8 @@ public final class Beacon extends Service implements LocationListener {
             final JSONObject d;
             try { d = new JSONObject(text); } catch (JSONException e) { return; }
             final String type = d.optString("type");
-            if ("watch".equals(type)) on(new Runnable() { @Override public void run() { watch(d.optLong("ms", 75000)); } });
-            else if ("fix".equals(type)) on(new Runnable() { @Override public void run() { fix(); } });
+            if ("watch".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) watch(d.optLong("ms", 75000)); } });
+            else if ("fix".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) fix(); } });
             else if ("calm".equals(type)) Call.over(Beacon.this);
             else {
                 boolean sos = "sos".equals(type);

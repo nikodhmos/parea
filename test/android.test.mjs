@@ -18,6 +18,7 @@ async function pocket(options = {}) {
   open.push({ p, net });
   await p.on();
   await p.share({ url: nikos.url, ...options.share });
+  await p.hears();
   return { cloud, anna, nikos, net, p };
 }
 const positions = (net, from = 0) => net.sent.slice(from).filter((s) => [s.body].flat().some((d) => d?._type === 'location'));
@@ -126,4 +127,25 @@ test('5. stopped in a tunnel: that SOS does not ring again there, and the news g
   await p.pass(6 * MIN);
   assert.equal(p.seen(/LOOP/, n).length, 0);
   assert.deepEqual(anna.me.saw, [nikos.id]);
+});
+
+// ───────────── 6. each group has its own switch for the background ─────────────
+
+test('6. a group that is not switched on: it rings here, gets no position, and can\'t make the GPS run', need, async () => {
+  const { cloud, nikos, net, p } = await pocket(), [boss, same] = await crew(cloud, 'Άλλος', 'Νίκος');
+  await same.link();
+  await same.close();
+  await p.share({ url: nikos.url }, { url: same.url, how: 'paused' });
+  await p.walk(8 * MIN, () => HOME);
+  await p.pass(30 * MIN);
+  const before = p.ask('asked', /ASKED/), n = p.mark();
+  await boss.say('look');
+  await boss.say('fix', { of: same.id });
+  await p.pass(20e3);
+  assert.equal(await p.ask('asked', /ASKED/), await before, 'somebody there looks at the map, and the GPS runs for it');
+  assert.equal(boss.sees(same).loc, null);
+  assert.ok(!positions(net).some((s) => s.url?.includes(same.seat.gid)));
+  await boss.say('sos', { on: true, loc: at(...HOME) });
+  await p.pass(5e3);
+  assert.ok(p.seen(/^NOTIFY sos-.*LOOP/, n).length, 'but an SOS from there rings');
 });

@@ -167,14 +167,15 @@ export class Group extends DurableObject {
     return session;
   }
 
-  /** A one-time link that signs the same person in on another device. */
-  async claim(ticket) {
+  /** A one-time link that signs the same person in on another device. `look` only says where it leads, before they say yes. */
+  async claim(ticket, look) {
     const no = this.refuse(this.meta.secret); // only checks that we are not locked
     if (no) return no;
     const hash = await sha(ticket);
     const row = this.exists && this.sql.exec('SELECT mid, expires FROM tickets WHERE hash = ?', hash).toArray()[0];
     const m = row && row.expires > Date.now() && this.members.get(row.mid);
     if (!m) { this.miss(); return { error: 'badticket' }; }
+    if (look) return { ...this.peek(this.meta.secret), name: m.name, color: m.color, photo: m.photo };
     this.sql.exec('DELETE FROM tickets WHERE hash = ?', hash);
     return { ...(await this.signIn(m)), name: m.name, color: m.color, photo: m.photo };
   }

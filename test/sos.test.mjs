@@ -206,3 +206,16 @@ test('5. seen in the app or by tapping the alert: the same', async () => {
   await c.say('got', { of: a.id, saw: true });
   assert.deepEqual(a.me.saw, [b.id, c.id]);
 });
+
+// ───────────── 6. a sign-in link says where it leads before anything happens ─────────────
+
+test('6. looking at a sign-in link names the group and the person, and does not use it up', async () => {
+  const [cloud, a] = await group('Άννα', 'Β');
+  await a.say('ticket');
+  const { ticket } = a.last('ticket'), before = cloud.sql(a.seat.gid, 'SELECT COUNT(*) AS n FROM sessions')[0].n;
+  const look = (await cloud.fetch('/api/claim', { body: { ticket, look: true } })).body;
+  assert.deepEqual([look.group, look.name, look.token], ['Παρέα', 'Άννα', undefined]);
+  assert.equal(cloud.sql(a.seat.gid, 'SELECT COUNT(*) AS n FROM sessions')[0].n, before, 'nobody is signed in by looking');
+  assert.equal((await cloud.fetch('/api/claim', { body: { ticket } })).body.mid, a.id, 'and it still works afterwards');
+  assert.equal((await cloud.fetch('/api/claim', { body: { ticket, look: true } })).body.error, 'badticket', 'once');
+});

@@ -11,9 +11,15 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Parea">
+<!-- Link previews need whole addresses. Change these if you move the app somewhere else. -->
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://parea.nikodimos03.workers.dev/">
 <meta property="og:title" content="Parea">
-<meta property="og:description" content="See where your friends are, live. Only the people you invite.">
-<meta property="og:image" content="/icon-512.png">
+<meta property="og:description" content="Δες πού είναι οι φίλοι σου, ζωντανά. Μόνο όσοι καλέσεις.">
+<meta property="og:image" content="https://parea.nikodimos03.workers.dev/icon-512.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta name="twitter:card" content="summary">
 <link rel="manifest" href="/app.webmanifest">
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-180.png">
@@ -31,7 +37,7 @@
 <div id="dock">
   <div id="acts"></div>
   <section id="sheet" data-snap="half">
-    <button id="grab" type="button" aria-label="Resize panel"></button>
+    <button id="grab" type="button"></button>
     <div id="tabs" role="tablist"></div>
     <div id="panel"></div>
   </section>
@@ -54,6 +60,7 @@
   </svg>
   <div id="steps"></div>
 </main>
+<div id="fx" aria-hidden="true"></div>
 <input id="file" type="file" accept="image/*" hidden>
 <noscript>Parea needs JavaScript.</noscript>
 </body>

@@ -1,6 +1,6 @@
 // Keeps the app opening without a connection, and shows alerts when it's closed.
-const CACHE = 'parea-1';
-const SHELL = ['/', '/app.css', '/app.js', '/geo.js', '/i18n.js', '/icons.js', '/ui.js', '/net.js', '/mapview.js', '/map-style.js', '/demo.js',
+const CACHE = 'parea-2';
+const SHELL = ['/', '/app.css', '/app.js', '/geo.js', '/i18n.js', '/icons.js', '/ui.js', '/net.js', '/mapview.js', '/map-style.js', '/demo.js', '/fx.js', '/photo.js', '/rides.js',
   '/vendor/maplibre.js', '/vendor/maplibre-worker.js', '/vendor/maplibre.css', '/vendor/qrcode.js', '/fonts/latin.woff2', '/fonts/greek.woff2', '/icon-192.png', '/app.webmanifest'];
 
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
@@ -25,10 +25,13 @@ self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch { /* empty */ }
   const urgent = d.type === 'sos';
+  // "SOS" in Morse code, for phones that shake: ... --- ...
+  const dot = [110, 110], dash = [330, 110], gap = (x) => [...x, ...x, x[0], 330], sos = [...gap(dot), ...gap(dash), ...gap(dot)];
   e.waitUntil(self.registration.showNotification(d.title || 'Parea', {
     body: d.body || '', tag: d.tag, renotify: !!d.tag, icon: '/icon-192.png', badge: '/badge.png', timestamp: d.ts,
-    requireInteraction: urgent, vibrate: urgent ? [500, 200, 500, 200, 900] : [120, 60, 120], data: { url: d.url || '/' },
-  }));
+    requireInteraction: urgent, vibrate: urgent ? [...sos, ...sos, ...sos] : [120, 60, 120], data: { url: d.url || '/' },
+  // Tells the friend who sent an SOS that it is really on this screen.
+  }).then(() => d.ack && fetch('/api/got', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d.ack) }).catch(() => {})));
 });
 
 self.addEventListener('notificationclick', (e) => {

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:padding="4dp">
+    <TextView android:id="@+id/sos" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@drawable/sos_button" android:gravity="center" android:text="@string/sos"
+        android:contentDescription="@string/widget" android:textColor="#ffffff" android:textSize="17sp" android:textStyle="bold" />
+</FrameLayout>

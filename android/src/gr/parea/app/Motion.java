@@ -46,6 +46,12 @@ final class Motion {
 
     long silence(long now) { return sentAt == 0 ? Long.MAX_VALUE : now - sentAt; }
 
+    /** The middle of a square of about 1 km, on the same grid as the server's. For "rough": the exact spot stays on the phone. */
+    static double[] coarse(double lat, double lon) {
+        double la = Math.round(lat / 0.01) * 0.01, step = 0.01 / Math.max(0.1, Math.cos(la * Math.PI / 180));
+        return new double[] { Math.round(la * 1e5) / 1e5, Math.round(Math.round(lon / step) * step * 1e5) / 1e5 };
+    }
+
     static double metres(double a, double b, double c, double d) {
         double r = Math.PI / 180, x = Math.sin((c - a) * r / 2), y = Math.sin((d - b) * r / 2);
         return 12742000 * Math.asin(Math.min(1, Math.sqrt(x * x + Math.cos(a * r) * Math.cos(c * r) * y * y)));

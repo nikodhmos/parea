@@ -93,6 +93,32 @@ export function segments(pts, now = Date.now()) {
   }, []);
 }
 
+/**
+ * Give every stop its place, and join stops that are really one visit: moving
+ * about a campus is not leaving it. `m` is the person as the group sees them now;
+ * the stop they are at must say the same as their status does.
+ */
+export function visits(segs, places, m) {
+  const out = [];
+  for (const seg of segs) {
+    const s = { ...seg };
+    if (s.kind === 'stop') {
+      s.place = s.open && m ? places.find((p) => p.id === m.place) || null
+        : places.map((p) => [dist(p, s), p]).filter(([d, p]) => d <= p.r + 40).sort((a, b) => a[0] - b[0])[0]?.[1] || null;
+      const trip = out.at(-1)?.kind === 'trip' && out.at(-1).m < 600 ? out.at(-1) : null, last = trip ? out.at(-2) : out.at(-1);
+      if (s.place && last?.kind === 'stop' && last.place?.id === s.place.id) {
+        if (trip) out.pop();
+        Object.assign(last, { end: s.end, open: s.open });
+        if (s.open && m?.since) last.start = Math.max(m.since, segs[0].start);
+        continue;
+      }
+      if (s.open && m?.since && m.place) s.start = m.since;
+    }
+    out.push(s);
+  }
+  return out;
+}
+
 /** Metres from point p to the line a–b (all {lat, lon}); fine for city distances. */
 export function toLine(p, a, b) {
   const kx = 111320 * Math.cos(p.lat * RAD), ky = 110540;

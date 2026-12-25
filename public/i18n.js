@@ -3,8 +3,8 @@
 const EN = {
   // welcome
   lead: 'See where your friends are, live. Only the people you invite, and only while you want to share.',
-  start: 'Start a group', haveInvite: 'I have an invite', tryDemo: 'Look around first',
-  codeTitle: 'Join with an invite', codeHint: 'Paste the link or type the 12-character code.', codeLabel: 'Invite link or code', next: 'Next',
+  start: 'Start a group', haveInvite: 'I have a code or link', tryDemo: 'Look around first',
+  codeTitle: 'Join a group', codeHint: 'Type the 4 digits your friend sees under “Invite”.', codeLabel: 'Invite link', next: 'Next',
   badcode: 'That invite doesn’t work. It may have been reset, so ask for a new one.', locked: 'Too many wrong codes. Try again in an hour.',
   full: 'This group is full (30 people).', crowded: 'This copy of Parea has reached its group limit.', badticket: 'That link was already used or has expired.', offlineErr: 'Couldn’t reach the server. Check your connection and try again.',
   joinTitle: 'Join {g}', joinWho: '{n} already here', youTitle: 'How friends will see you', name: 'Your name', groupName: 'Group name', groupHint: 'e.g. The usual suspects',
@@ -24,14 +24,14 @@ const EN = {
   sharingExact: 'Sharing your exact spot', sharingRough: 'Sharing roughly, within 1 km', sharingPaused: 'Nobody sees you', pausedUntil: 'Nobody sees you until {t}',
   noLoc: 'No location yet', roughHere: 'Around here, within 1 km', since: 'since {t}', hereSince: 'Here since {t}', moving: 'On the move, {s}', away: '{d} away', needsHelp: 'Needs help',
   alone: 'Just you so far', aloneWhy: 'Send the invite and they’ll appear on the map.', inviteBtn: 'Invite friends',
-  bgCard: 'Friends only see you while Parea is open', bgCardWhy: 'Set up background sharing once, and it works with the phone locked too.', setUp: 'Set up', later: 'Later',
+  bgCard: 'Friends only see you while Parea is open', bgCardWhy: 'Set it up once, and it works with the phone locked too. That is also how an SOS can ring when the app is closed.', setUp: 'Set up', later: 'Later',
   pushCard: 'Know when friends arrive', pushCardWhy: 'Get an alert for arrivals, check-ins and SOS.', allow: 'Turn on alerts',
   offline: 'Offline. Showing the last known positions.', connecting: 'Connecting…',
   // person
   near: 'Near {s}', updated: 'Updated {t}', distance: 'From you', speed: 'Speed', battery: 'Battery', charging: 'charging', seen: 'Updated',
   directions: 'Directions', askWhere: 'Ask where they are', asked: 'Asked {n}', askedSilent: '{n} hasn’t turned on alerts and will see it next time.', askSoon: 'You just asked. Give it a minute.',
   nudged: '{n} asked where you are', route: 'Last 24 hours', routeOff: '{n} doesn’t keep a route.', routeNone: 'No route to show yet.', routeHidden: 'Hidden while {n} isn’t sharing exactly.',
-  stop: 'Stopped here', stopNow: 'Here now', trip: '{d} trip', top: 'up to {s}', gap: 'No signal', removePerson: 'Remove from group', removeSure: 'Remove {n}? They lose access straight away.', remove: 'Remove', bgOn: 'Shares in the background',
+  stop: 'Stopped here', stopNow: 'Here now', trip: '{d} trip', top: 'up to {s}', gap: 'No signal', removePerson: 'Remove from group', removeSure: 'Remove {n}? They lose access straight away, the places they added are deleted, and the invite changes so they can’t use the old one.', remove: 'Remove', bgOn: 'Shares in the background',
   // places
   addPlace: 'Add a place', placesNone: 'Add home, uni or your regular café, and everyone hears when someone gets there.', nobody: 'Nobody here', hereNow: '{n} here', herePl: '{n} here',
   movePin: 'Move the map to the spot', placeName: 'Name', placeHint: 'e.g. Home', size: 'Size', deletePlace: 'Delete place', editPlace: 'Edit place',
@@ -40,10 +40,10 @@ const EN = {
   evArrive: '{n} arrived at {p}', evLeave: '{n} left {p}', evJoin: '{n} joined', evLeft: '{n} left the group', evSos: '{n} sent an SOS', evSafe: '{n} is OK', evBattery: '{n}’s phone is at {b}%',
   // check-in and SOS
   checkin: 'Check in', checkinTo: 'Tell the group', q1: 'I’m here', q2: 'On my way', q3: 'Home safe', q4: 'Running late', message: 'Message', send: 'Send', sent: 'Sent',
-  sos: 'SOS', sosTitle: 'Send an SOS to your group', sosWhy: 'Your friends get an urgent alert with your exact location, even if you’re paused.', sosHold: 'Hold to send', sosNote: 'This only reaches your friends. In danger, call 112.', call112: 'Call 112',
-  sosOn: 'SOS sent. Your friends can see where you are.', sosEnd: 'I’m OK, end SOS', sosFrom: '{n} needs help', show: 'Show', showWhere: 'See where',
+  sos: 'SOS', sosTitle: 'Send an SOS to your group', sosWhy: 'Your friends get an urgent alert with your exact location, even if you’re paused.', sosHold: 'Hold to send', sosNote: 'It only goes to your friends, and needs a connection. You’ll see whose phone it reached.', 
+  sosEnd: 'I’m OK', sosFrom: '{n} needs help', show: 'Show', showWhere: 'See where',
   // sharing dialog
-  shareTitle: 'What friends see', mExact: 'Exact spot', mExactWhy: 'Live on the map, with arrivals and your route.', mRough: 'Rough area', mRoughWhy: 'Within about 1 km. No arrivals, no route.', mPause: 'Pause', mPauseWhy: 'You disappear from the map.',
+  shareTitle: 'What friends see', mExact: 'Exact spot', mExactWhy: 'Live on the map, with arrivals and your route.', mRough: 'Rough area', mRoughWhy: 'Within about 1 km. No arrivals, no route. The exact spot never leaves this phone.', mPause: 'Pause', mPauseWhy: 'You disappear from the map and the GPS goes off.',
   p1h: '1 hour', pTomorrow: 'Until morning', pOff: 'Until I turn it on',
   keepRoute: 'Keep my route for 24 hours', keepRouteWhy: 'Turning this off deletes it now.', bgRow: 'Background sharing', bgRowOff: 'Off: only while Parea is open', bgRowOn: 'On, last signal {t}', bgRowWait: 'Waiting for the first signal',
   // background dialog
@@ -53,22 +53,56 @@ const EN = {
   bg4: 'Allow location all the time', bg4And: 'Android settings → Apps → OwnTracks → Permissions → Location → Allow all the time. Also turn off battery optimisation for it.', bg4Ios: 'iPhone Settings → Apps → OwnTracks → Location → Always.',
   bg5: 'Back in OwnTracks, send one location', bg5Why: 'Tap the send button on its map. This page turns green when it arrives.', bgOk: 'It works. Friends see you with the phone locked.', bgStop: 'Stop background sharing', bgPause: 'Pausing in Parea pauses this too.', bgNew: 'Make a new link',
   // settings
-  settings: 'Settings', profile: 'Name, colour, photo', alerts: 'Alerts on this phone', alertsOn: 'On', alertsOff: 'Off', alertsBlocked: 'Blocked in the browser’s settings', alertsIos: 'Add Parea to your Home Screen first', alertsNo: 'Not supported in this browser', aPlaces: 'Arrivals and departures', aCheckins: 'Check-ins', aSos: 'SOS and “Where are you?” always come through.',
+  settings: 'Settings', profile: 'Name, colour, photo', alerts: 'Alerts on this phone', alertsOn: 'On', alertsOff: 'Off', alertsBlocked: 'Blocked in the browser’s settings', alertsIos: 'Add Parea to your Home Screen first', alertsNo: 'Not supported in this browser', aPlaces: 'Arrivals and departures', aCheckins: 'Check-ins and emoji', aSos: 'SOS and “Where are you?” always come through.',
   awake: 'Keep the screen on', awakeWhy: 'For drives, while Parea is open.', language: 'Language', theme: 'Map and colours', auto: 'Automatic', light: 'Light', dark: 'Dark',
   install: 'Install on this phone', installIos: 'In Safari tap Share, then “Add to Home Screen”. Open Parea from there and you’ll still be signed in.', otherDevice: 'Open on another device', otherWhy: 'Scan or open this link there. It works once, for 30 minutes.',
-  privacy: 'Privacy', privacyText: 'Your location goes to the server that whoever set up this app runs on Cloudflare, and from there to your group. That person could technically read it. Routes are deleted after 24 hours and activity after 7 days. Leaving the group deletes everything about you straight away. The map comes from OpenFreeMap, which sees which area you look at, but not who is there.',
+  privacy: 'Privacy', privacyText: 'Your location goes to the server that whoever set up this app runs on Cloudflare, and from there to your group. That person could technically read it. Routes are deleted after 24 hours and activity after 7 days, at most ten minutes late. Leaving the group deletes everything about you straight away. Cloudflare keeps a recovery copy for up to 30 days, which only the owner of that account can open. The map comes from OpenFreeMap, which sees which area you look at, but not who is there.',
   group: 'Group', groups: 'Your groups', newGroup: 'New group', joinOther: 'Join another', rename: 'Rename', members: '{n} people', member1: '1 person', leave: 'Leave group', leaveSure: 'Leave {g}? Your location, route and check-ins are deleted.', admin: 'Admin',
   inviteTitle: 'Invite to {g}', inviteWhy: 'Anyone with this link can join and see everyone, so send it only to friends.', shareLink: 'Share link', newCode: 'Reset the link', newCodeSure: 'The old link stops working. People already in the group stay.', reset: 'Reset', inviteText: 'Join {g} on Parea:',
-  removed: 'You’re no longer in {g}.', demoBar: 'Demo with made-up friends', demoEnd: 'Leave demo', noMap: 'The map can’t be drawn in this browser. The list still works.', me: 'You', fit: 'Show everyone', locate: 'Go to me', expand: 'Resize panel', menu: 'Choose group', together: '{n} together',
+  removed: 'You’re no longer in {g}.', demoBar: 'Demo with made-up friends', demoEnd: 'Leave demo', noMap: 'The map can’t be drawn in this browser. The list still works.', me: 'You', fit: 'Show everyone', locate: 'Go to me', expand: 'Resize the panel', menu: 'Choose group', together: '{n} together',
   // the Android app
   appGet: 'Get the Android app', appWhy: 'The Android app shares with the screen locked too, and brings you alerts.', appStep1: 'Download and install it', appStep1Why: 'Android asks you to allow installs from this browser. That’s normal for an app that isn’t on the Play Store.', appDownload: 'Download', appStep2: 'Sign in there', appStep2Why: 'Opens the app with you already in the group.', appOpen: 'Open in the app',
-  nbWhy: 'Friends see you with the screen locked too. Android keeps a small notice up while it’s on.', nbLoc: 'Location', nbLocWhy: 'Choose “While using the app” and “Precise”.', nbAlerts: 'Alerts', nbAlertsWhy: 'For arrivals, check-ins and SOS.', nbAlways: 'Location all the time', nbAlwaysWhy: 'So it starts by itself after a reboot. Choose “Allow all the time”.', nbBattery: 'No battery limits', nbBatteryWhy: 'Otherwise Android may stop it after a while.', nbAllow: 'Allow', nbStart: 'Turn on', nbStop: 'Turn off', nbIsOn: 'On. Friends see you with the phone locked.', nbRow: 'Off: only while the app is open',
+  nbWhy: 'Friends see you with the screen locked too. Android keeps a small notice up while it’s on.', nbLoc: 'Location', nbLocWhy: 'Choose “While using the app” and “Precise”.', nbAlerts: 'Alerts', nbAlertsWhy: 'For arrivals and emoji, and so an SOS can ring.', nbAlways: 'Location all the time', nbAlwaysWhy: 'So it starts again by itself after a reboot, or if Android closes it. On the page that opens choose “Allow all the time”. If you’d rather not, it still works while Parea or its notice is on.', nbBattery: 'No battery limits', nbBatteryWhy: 'Otherwise Android may stop it after a while.', nbAllow: 'Allow', nbStart: 'Turn on', nbStop: 'Turn off', nbIsOn: 'On. Friends see you with the phone locked.', nbRow: 'Off: only while the app is open',
+  // SOS: never "sent" before the server and the phones say so
+  sosSending: 'Sending the SOS…', sosOffline: 'The SOS has NOT gone out yet: no connection. It keeps trying, so leave Parea open.',
+  sosGot: 'SOS is on. It reached: {n}.', sosWait: 'No answer yet: {n}.', sosNobody: 'SOS is on, but it hasn’t reached a phone yet.', sosAlone: 'SOS is on, but there is nobody else in this group.',
+  sosSee: 'They can see where you are.', sosOld: 'They see your last position, from {t}, because there is no GPS signal.', sosBlind: 'They can’t see where you are: there is no location.',
+  sosNever: 'The SOS you pressed at {t} never went out.', sosEnding: 'Your “I’m OK” goes out as soon as there is a connection.', sosHush: 'Stop the sound', sosSound: 'My phone sounds too when I send an SOS', sosSoundWhy: 'Plays SOS in Morse code. Turn it off if you’d want to send one quietly.',
+  // things waiting for a connection
+  pausePending: 'Not paused yet: no connection. Until then friends see your last position.', modePending: 'Changes once there is a connection.', notYet: 'Not sent yet. It goes out as soon as there is a connection.',
+  // how old a position is
+  before: '{t} ago', lastAt: 'Last seen: {p}, {t}', lastPlace: 'Last seen: {p}', lastSignal: 'Last signal {t}', staleWhy: 'This is an old position. The phone may be off, without signal, or have Parea closed.', lastRough: 'Around here, {t}',
+  refresh: 'Refresh everyone', refreshOne: 'Refresh', refreshed: 'Everyone is up to date', noAnswer: 'No answer from: {n}', secs: '{n} s',
+  // on the move
+  mvWalk: 'Walking, {s}', mvRun: 'Running, {s}', mvBike: 'Cycling, {s}', mvCar: 'Driving, {s}', mvShip: 'On a boat, {s}',
+  bArrived: 'Arrived {t}', bLeft: 'Left {t}', bArrivedMe: 'You arrived {t}', bLeftMe: 'You left {t}', leftFrom: 'Left {p}', leftSpot: 'Left the last stop', arrivedAt: 'Arrived',
+  // emoji
+  emojiTo: 'Send an emoji', emojiOne: 'Emoji for {n}', emojiOther: 'Any other emoji', evEmoji: '{n} sent {e}', evEmojiYou: '{n} sent you {e}', evEmojiTo: 'You sent {e} to {n}',
+  // joining with four digits
+  pin: '4-digit code', pinShow: 'Code for joining', pinUntil: 'Works until {t}. After that a new one appears here.', pinWhy: 'Friends open Parea and tap “I have a code”.', badpin: 'Wrong code, or it has expired. They last 10 minutes, so ask for a new one.', haveLink: 'I have a link instead', havePin: 'I have 4 digits instead', orLink: 'Or send them the link',
+  // photo
+  photoMine: 'Change my photo', cropTitle: 'Your photo', cropHint: 'Drag to move, pinch or slide to zoom.', cropZoom: 'Zoom', photoBad: 'That picture couldn’t be opened. Try another one.',
+  // a position set by hand
+  byHand: 'Position set by hand', handTitle: 'Set my position by hand', handWhy: 'You choose where you appear. Friends read “position set by hand” under your name. An SOS always shows where you really are.', handPick: 'Move the map to the spot', handHere: 'Show me here', handOn: 'You’ve set your position by hand.', handEnd: 'Back to real', handAllow: 'May set their position by hand', handAllowWhy: 'Only you, as the owner of the app, see this switch.',
+  // leaving
+  leavePlaces: 'Also delete the places I added', leavePlacesWhy: '{n}', leftDone: 'You left {g}. Everything about you there is deleted.', leftLater: 'You’ll be deleted from {g} as soon as there is a connection. Open Parea once you have signal.',
+  // the phone's own battery saver
+  pinTitle: 'SOS button on the home screen', pinWhy: 'Sends an SOS without opening the app.', pinHow: 'Press and hold on the home screen, choose “Widgets”, then Parea.',
+  oemTitle: 'If it stops by itself', oemWhy: 'Some phones close apps to save battery. On yours:', oemOther: 'Steps for other phones', oemOpen: 'Open the app’s settings',
+  oemXiaomi: 'Settings → Apps → Manage apps → Parea: turn on Autostart. | On the same page, Battery saver → No restrictions. | In recent apps, hold Parea and tap the lock.',
+  oemSamsung: 'Settings → Battery → Background usage limits → Never auto sleeping apps → + → Parea. | Settings → Apps → Parea → Battery → Unrestricted.',
+  oemHuawei: 'Settings → Battery → App launch → Parea: turn off automatic management. | In the window that opens, turn on all three: auto-launch, secondary launch, run in background.',
+  newApp: 'There is a new version of the app', newAppWhy: 'With an SOS that rings even when the app is closed. Download it and open the file. You stay signed in.', newAppBtn: 'Download',
+  // for screen readers
+  alertsName: 'Alerts', mapLabel: 'Map', mapInfo: 'About the map', qrLabel: 'QR code with the invite', placeIcon: 'Icon', opens: 'Opens',
+  c_blue: 'Blue', c_sky: 'Light blue', c_teal: 'Teal', c_green: 'Green', c_lime: 'Lime', c_amber: 'Yellow', c_orange: 'Orange', c_rose: 'Pink', c_magenta: 'Magenta', c_violet: 'Violet', c_brown: 'Brown', c_slate: 'Grey',
+  i_home: 'Home', i_school: 'School', i_work: 'Work', i_gym: 'Gym', i_coffee: 'Café', i_bar: 'Bar', i_food: 'Food', i_shop: 'Shop', i_heart: 'Heart', i_star: 'Star',
 };
 
 const EL = {
   lead: 'Δες πού είναι οι φίλοι σου, ζωντανά. Μόνο όσοι καλέσεις, και μόνο όσο θέλεις να μοιράζεσαι.',
-  start: 'Φτιάξε παρέα', haveInvite: 'Έχω πρόσκληση', tryDemo: 'Ρίξε πρώτα μια ματιά',
-  codeTitle: 'Μπες με πρόσκληση', codeHint: 'Βάλε το link ή γράψε τον κωδικό με τα 12 ψηφία.', codeLabel: 'Link ή κωδικός', next: 'Συνέχεια',
+  start: 'Φτιάξε παρέα', haveInvite: 'Έχω κωδικό ή link', tryDemo: 'Ρίξε πρώτα μια ματιά',
+  codeTitle: 'Μπες σε παρέα', codeHint: 'Γράψε τα 4 ψηφία που βλέπει ο φίλος σου στην «Πρόσκληση».', codeLabel: 'Link πρόσκλησης', next: 'Συνέχεια',
   badcode: 'Αυτή η πρόσκληση δεν ισχύει. Ίσως άλλαξε, ζήτα καινούρια.', locked: 'Πολλοί λάθος κωδικοί. Δοκίμασε ξανά σε μία ώρα.',
   full: 'Η παρέα είναι γεμάτη (30 άτομα).', crowded: 'Αυτό το Parea έφτασε το όριο σε παρέες.', badticket: 'Αυτό το link χρησιμοποιήθηκε ήδη ή έληξε.', offlineErr: 'Δεν βρέθηκε ο server. Δες τη σύνδεσή σου και ξαναδοκίμασε.',
   joinTitle: 'Μπες: {g}', joinWho: '{n} ήδη μέσα', youTitle: 'Πώς θα σε βλέπουν οι φίλοι σου', name: 'Το όνομά σου', groupName: 'Όνομα παρέας', groupHint: 'π.χ. Τα παιδιά',
@@ -86,21 +120,21 @@ const EL = {
   sharingExact: 'Φαίνεται ακριβώς πού είσαι', sharingRough: 'Φαίνεται περίπου, σε 1 χλμ.', sharingPaused: 'Δεν σε βλέπει κανείς', pausedUntil: 'Δεν σε βλέπει κανείς ως τις {t}',
   noLoc: 'Δεν έχει στείλει θέση', roughHere: 'Κάπου εδώ, σε 1 χλμ.', since: 'από τις {t}', hereSince: 'Εδώ από τις {t}', moving: 'Σε κίνηση, {s}', away: 'Στα {d}', needsHelp: 'Χρειάζεται βοήθεια',
   alone: 'Μόνο εσύ προς το παρόν', aloneWhy: 'Στείλε την πρόσκληση και θα εμφανιστούν στον χάρτη.', inviteBtn: 'Κάλεσε φίλους',
-  bgCard: 'Σε βλέπουν μόνο όσο το Parea είναι ανοιχτό', bgCardWhy: 'Ρύθμισέ το μία φορά και δουλεύει και με κλειδωμένο κινητό.', setUp: 'Ρύθμιση', later: 'Αργότερα',
+  bgCard: 'Σε βλέπουν μόνο όσο το Parea είναι ανοιχτό', bgCardWhy: 'Ρύθμισέ το μία φορά και δουλεύει και με κλειδωμένο κινητό. Έτσι χτυπάει και το SOS με κλειστή την εφαρμογή.', setUp: 'Ρύθμιση', later: 'Αργότερα',
   pushCard: 'Μάθε πότε φτάνουν οι φίλοι σου', pushCardWhy: 'Ειδοποίηση για αφίξεις, check-in και SOS.', allow: 'Άνοιξε ειδοποιήσεις',
   offline: 'Εκτός σύνδεσης. Βλέπεις τις τελευταίες θέσεις.', connecting: 'Σύνδεση…',
   near: 'Κοντά: {s}', updated: 'Ενημέρωση {t}', distance: 'Από σένα', speed: 'Ταχύτητα', battery: 'Μπαταρία', charging: 'φορτίζει', seen: 'Ενημέρωση',
   directions: 'Οδηγίες', askWhere: 'Ρώτα πού είναι', asked: 'Στάλθηκε: {n}', askedSilent: '{n}: δεν έχει ειδοποιήσεις, θα το δει όταν ανοίξει το Parea.', askSoon: 'Μόλις ρώτησες. Περίμενε ένα λεπτό.',
   nudged: '{n} ρωτάει πού είσαι', route: 'Τελευταίες 24 ώρες', routeOff: '{n}: δεν κρατάει διαδρομή.', routeNone: 'Δεν υπάρχει διαδρομή ακόμα.', routeHidden: 'Κρυφή όσο {n} δεν μοιράζεται ακριβή θέση.',
-  stop: 'Στάση', stopNow: 'Εδώ τώρα', trip: 'Διαδρομή {d}', top: 'έως {s}', gap: 'Χωρίς σήμα', removePerson: 'Αφαίρεση από την παρέα', removeSure: 'Να αφαιρεθεί: {n}; Χάνει αμέσως την πρόσβαση.', remove: 'Αφαίρεση', bgOn: 'Μοιράζεται στο παρασκήνιο',
+  stop: 'Στάση', stopNow: 'Εδώ τώρα', trip: 'Διαδρομή {d}', top: 'έως {s}', gap: 'Χωρίς σήμα', removePerson: 'Αφαίρεση από την παρέα', removeSure: 'Να αφαιρεθεί: {n}; Χάνει αμέσως την πρόσβαση, σβήνονται τα μέρη που έβαλε και αλλάζει η πρόσκληση, για να μην ξαναμπεί με την παλιά.', remove: 'Αφαίρεση', bgOn: 'Μοιράζεται στο παρασκήνιο',
   addPlace: 'Πρόσθεσε μέρος', placesNone: 'Βάλε το σπίτι, τη σχολή ή το στέκι σας, και μαθαίνετε όλοι πότε φτάνει κάποιος.', nobody: 'Κανείς εδώ', hereNow: 'Εδώ: {n}', herePl: 'Εδώ: {n}',
   movePin: 'Μετακίνησε τον χάρτη στο σημείο', placeName: 'Όνομα', placeHint: 'π.χ. Σπίτι', size: 'Μέγεθος', deletePlace: 'Διαγραφή μέρους', editPlace: 'Επεξεργασία μέρους',
   actNone: 'Εδώ θα φαίνονται αφίξεις, check-in και SOS.', today: 'Σήμερα', yesterday: 'Χθες',
   evArrive: '{n} έφτασε: {p}', evLeave: '{n} έφυγε: {p}', evJoin: '{n} μπήκε στην παρέα', evLeft: '{n} έφυγε από την παρέα', evSos: '{n} έστειλε SOS', evSafe: '{n} είναι καλά', evBattery: '{n}: μπαταρία στο {b}%',
   checkin: 'Check-in', checkinTo: 'Πες το στην παρέα', q1: 'Είμαι εδώ', q2: 'Έρχομαι', q3: 'Έφτασα σπίτι', q4: 'Θα αργήσω', message: 'Μήνυμα', send: 'Αποστολή', sent: 'Στάλθηκε',
-  sos: 'SOS', sosTitle: 'Στείλε SOS στην παρέα', sosWhy: 'Οι φίλοι σου παίρνουν επείγουσα ειδοποίηση με την ακριβή σου θέση, ακόμα κι αν είσαι σε παύση.', sosHold: 'Κράτα το για αποστολή', sosNote: 'Φτάνει μόνο στους φίλους σου. Σε κίνδυνο, κάλεσε το 112.', call112: 'Κλήση 112',
-  sosOn: 'Το SOS στάλθηκε. Οι φίλοι σου βλέπουν πού είσαι.', sosEnd: 'Είμαι καλά, τέλος SOS', sosFrom: '{n}: χρειάζεται βοήθεια', show: 'Δες', showWhere: 'Δες πού είναι',
-  shareTitle: 'Τι βλέπουν οι φίλοι σου', mExact: 'Ακριβές σημείο', mExactWhy: 'Ζωντανά στον χάρτη, με αφίξεις και διαδρομή.', mRough: 'Περίπου', mRoughWhy: 'Σε ακτίνα 1 χλμ. Χωρίς αφίξεις και διαδρομή.', mPause: 'Παύση', mPauseWhy: 'Εξαφανίζεσαι από τον χάρτη.',
+  sos: 'SOS', sosTitle: 'Στείλε SOS στην παρέα', sosWhy: 'Οι φίλοι σου παίρνουν επείγουσα ειδοποίηση με την ακριβή σου θέση, ακόμα κι αν είσαι σε παύση.', sosHold: 'Κράτα το για αποστολή', sosNote: 'Πάει μόνο στους φίλους σου και θέλει σύνδεση. Θα δεις σε ποιου το κινητό έφτασε.', 
+  sosEnd: 'Είμαι καλά', sosFrom: '{n}: χρειάζεται βοήθεια', show: 'Δες', showWhere: 'Δες πού είναι',
+  shareTitle: 'Τι βλέπουν οι φίλοι σου', mExact: 'Ακριβές σημείο', mExactWhy: 'Ζωντανά στον χάρτη, με αφίξεις και διαδρομή.', mRough: 'Περίπου', mRoughWhy: 'Σε ακτίνα 1 χλμ. Χωρίς αφίξεις και διαδρομή. Το ακριβές σημείο δεν φεύγει από το κινητό.', mPause: 'Παύση', mPauseWhy: 'Εξαφανίζεσαι από τον χάρτη και κλείνει το GPS.',
   p1h: '1 ώρα', pTomorrow: 'Ως το πρωί', pOff: 'Μέχρι να το ανοίξω',
   keepRoute: 'Κράτα τη διαδρομή μου για 24 ώρες', keepRouteWhy: 'Αν το κλείσεις, διαγράφεται αμέσως.', bgRow: 'Στο παρασκήνιο', bgRowOff: 'Κλειστό: μόνο όσο το Parea είναι ανοιχτό', bgRowOn: 'Ανοιχτό, τελευταίο σήμα {t}', bgRowWait: 'Περιμένω το πρώτο σήμα',
   bgTitle: 'Με κλειδωμένο το κινητό', bgWhy: 'Οι browsers σταματούν όταν κλειδώνει η οθόνη. Το OwnTracks είναι δωρεάν εφαρμογή ανοιχτού κώδικα που συνεχίζει και στέλνει μόνο στην παρέα σου.',
@@ -108,15 +142,38 @@ const EL = {
   bg3: 'Ρύθμισέ το μέσα στο OwnTracks', bg3And: 'Μενού ☰ → Preferences → Connection. Βάλε Mode: HTTP και επικόλλησε το link στο URL.', bg3Ios: 'Πάτα ⓘ πάνω αριστερά → Settings. Βάλε Mode: HTTP και επικόλλησε το link στο URL.',
   bg4: 'Επίτρεψε την τοποθεσία πάντα', bg4And: 'Ρυθμίσεις Android → Εφαρμογές → OwnTracks → Άδειες → Τοποθεσία → Να επιτρέπεται πάντα. Κλείσε και τη βελτιστοποίηση μπαταρίας για αυτό.', bg4Ios: 'Ρυθμίσεις iPhone → Εφαρμογές → OwnTracks → Τοποθεσία → Πάντα.',
   bg5: 'Στείλε μία θέση από το OwnTracks', bg5Why: 'Πάτα το κουμπί αποστολής στον χάρτη του. Μόλις φτάσει, αυτό εδώ γίνεται πράσινο.', bgOk: 'Δουλεύει. Σε βλέπουν και με κλειδωμένο κινητό.', bgStop: 'Σταμάτα το παρασκήνιο', bgPause: 'Η παύση στο Parea σταματάει και αυτό.', bgNew: 'Φτιάξε νέο link',
-  settings: 'Ρυθμίσεις', profile: 'Όνομα, χρώμα, φωτογραφία', alerts: 'Ειδοποιήσεις σε αυτό το κινητό', alertsOn: 'Ανοιχτές', alertsOff: 'Κλειστές', alertsBlocked: 'Κλειστές στις ρυθμίσεις του browser', alertsIos: 'Βάλε πρώτα το Parea στην οθόνη Αφετηρίας', alertsNo: 'Δεν υποστηρίζονται σε αυτόν τον browser', aPlaces: 'Αφίξεις και αναχωρήσεις', aCheckins: 'Check-in', aSos: 'Το SOS και το «Πού είσαι;» έρχονται πάντα.',
+  settings: 'Ρυθμίσεις', profile: 'Όνομα, χρώμα, φωτογραφία', alerts: 'Ειδοποιήσεις σε αυτό το κινητό', alertsOn: 'Ανοιχτές', alertsOff: 'Κλειστές', alertsBlocked: 'Κλειστές στις ρυθμίσεις του browser', alertsIos: 'Βάλε πρώτα το Parea στην οθόνη Αφετηρίας', alertsNo: 'Δεν υποστηρίζονται σε αυτόν τον browser', aPlaces: 'Αφίξεις και αναχωρήσεις', aCheckins: 'Check-in και emoji', aSos: 'Το SOS και το «Πού είσαι;» έρχονται πάντα.',
   awake: 'Κράτα την οθόνη ανοιχτή', awakeWhy: 'Για το αμάξι, όσο το Parea είναι ανοιχτό.', language: 'Γλώσσα', theme: 'Χάρτης και χρώματα', auto: 'Αυτόματα', light: 'Φωτεινά', dark: 'Σκούρα',
   install: 'Εγκατάσταση στο κινητό', installIos: 'Στο Safari πάτα Κοινή χρήση και μετά «Προσθήκη στην οθόνη Αφετηρίας». Άνοιξε το Parea από εκεί και θα είσαι ήδη μέσα.', otherDevice: 'Άνοιγμα σε άλλη συσκευή', otherWhy: 'Σκάναρε ή άνοιξε αυτό το link εκεί. Ισχύει μία φορά, για 30 λεπτά.',
-  privacy: 'Απόρρητο', privacyText: 'Η θέση σου πάει στον server που τρέχει στο Cloudflare όποιος έστησε την εφαρμογή, και από εκεί στην παρέα σου. Τεχνικά, αυτός μπορεί να τη διαβάσει. Οι διαδρομές διαγράφονται σε 24 ώρες και τα νέα σε 7 ημέρες. Αν φύγεις από την παρέα, σβήνονται όλα αμέσως. Ο χάρτης έρχεται από το OpenFreeMap, που βλέπει ποια περιοχή κοιτάς, αλλά όχι ποιος είναι εκεί.',
+  privacy: 'Απόρρητο', privacyText: 'Η θέση σου πάει στον server που τρέχει στο Cloudflare όποιος έστησε την εφαρμογή, και από εκεί στην παρέα σου. Τεχνικά, αυτός μπορεί να τη διαβάσει. Οι διαδρομές διαγράφονται σε 24 ώρες και τα νέα σε 7 ημέρες, το πολύ δέκα λεπτά αργότερα. Αν φύγεις από την παρέα, σβήνονται όλα αμέσως. Το Cloudflare κρατά αντίγραφο επαναφοράς έως 30 ημέρες, που το ανοίγει μόνο όποιος έχει τον λογαριασμό. Ο χάρτης έρχεται από το OpenFreeMap, που βλέπει ποια περιοχή κοιτάς, αλλά όχι ποιος είναι εκεί.',
   group: 'Παρέα', groups: 'Οι παρέες σου', newGroup: 'Νέα παρέα', joinOther: 'Μπες σε άλλη', rename: 'Μετονομασία', members: '{n} άτομα', member1: '1 άτομο', leave: 'Φύγε από την παρέα', leaveSure: 'Να φύγεις από: {g}; Η θέση, η διαδρομή και τα check-in σου διαγράφονται.', admin: 'Διαχειριστής',
   inviteTitle: 'Πρόσκληση: {g}', inviteWhy: 'Όποιος έχει το link μπορεί να μπει και να τους βλέπει όλους. Στείλ’ το μόνο σε φίλους.', shareLink: 'Στείλε το link', newCode: 'Άλλαξε το link', newCodeSure: 'Το παλιό link παύει να ισχύει. Όσοι είναι ήδη μέσα μένουν.', reset: 'Αλλαγή', inviteText: 'Μπες στην παρέα {g} στο Parea:',
-  removed: 'Δεν είσαι πια στην παρέα {g}.', demoBar: 'Demo με φανταστικούς φίλους', demoEnd: 'Έξοδος', noMap: 'Ο χάρτης δεν ανοίγει σε αυτόν τον browser. Η λίστα δουλεύει κανονικά.', me: 'Εσύ', fit: 'Δείξε τους όλους', locate: 'Πήγαινε σε μένα', expand: 'Μέγεθος πίνακα', menu: 'Διάλεξε παρέα', together: '{n} μαζί',
+  removed: 'Δεν είσαι πια στην παρέα {g}.', demoBar: 'Demo με φανταστικούς φίλους', demoEnd: 'Έξοδος', noMap: 'Ο χάρτης δεν ανοίγει σε αυτόν τον browser. Η λίστα δουλεύει κανονικά.', me: 'Εσύ', fit: 'Δείξε τους όλους', locate: 'Πήγαινε σε μένα', expand: 'Μέγεθος του πίνακα', menu: 'Διάλεξε παρέα', together: '{n} μαζί',
   appGet: 'Πάρε την εφαρμογή Android', appWhy: 'Η εφαρμογή Android στέλνει τη θέση και με κλειδωμένη οθόνη, και φέρνει ειδοποιήσεις.', appStep1: 'Κατέβασε και εγκατέστησέ την', appStep1Why: 'Το Android θα ζητήσει να επιτρέψεις εγκαταστάσεις από αυτόν τον browser. Είναι φυσιολογικό για εφαρμογή εκτός Play Store.', appDownload: 'Λήψη', appStep2: 'Μπες από εκεί', appStep2Why: 'Ανοίγει την εφαρμογή και είσαι ήδη στην παρέα.', appOpen: 'Άνοιγμα στην εφαρμογή',
-  nbWhy: 'Σε βλέπουν και με κλειδωμένη οθόνη. Όσο είναι ανοιχτό, το Android δείχνει μια μικρή ειδοποίηση.', nbLoc: 'Τοποθεσία', nbLocWhy: 'Διάλεξε «Κατά τη χρήση της εφαρμογής» και «Ακριβής».', nbAlerts: 'Ειδοποιήσεις', nbAlertsWhy: 'Για αφίξεις, check-in και SOS.', nbAlways: 'Τοποθεσία πάντα', nbAlwaysWhy: 'Για να ξεκινά μόνο του μετά από επανεκκίνηση. Διάλεξε «Να επιτρέπεται πάντα».', nbBattery: 'Χωρίς όριο μπαταρίας', nbBatteryWhy: 'Αλλιώς το Android μπορεί να το σταματήσει μετά από λίγο.', nbAllow: 'Επίτρεψε', nbStart: 'Άνοιξέ το', nbStop: 'Κλείσ’ το', nbIsOn: 'Ανοιχτό. Σε βλέπουν και με κλειδωμένο κινητό.', nbRow: 'Κλειστό: μόνο όσο η εφαρμογή είναι ανοιχτή',
+  nbWhy: 'Σε βλέπουν και με κλειδωμένη οθόνη. Όσο είναι ανοιχτό, το Android δείχνει μια μικρή ειδοποίηση.', nbLoc: 'Τοποθεσία', nbLocWhy: 'Διάλεξε «Κατά τη χρήση της εφαρμογής» και «Ακριβής».', nbAlerts: 'Ειδοποιήσεις', nbAlertsWhy: 'Για αφίξεις και emoji, και για να χτυπάει το SOS.', nbAlways: 'Τοποθεσία πάντα', nbAlwaysWhy: 'Για να ξεκινά μόνο του μετά από επανεκκίνηση, ή αν το κλείσει το Android. Στη σελίδα που θα ανοίξει διάλεξε «Να επιτρέπεται πάντα». Αν δεν θες, δουλεύει όσο είναι ανοιχτό το Parea ή η ειδοποίησή του.', nbBattery: 'Χωρίς όριο μπαταρίας', nbBatteryWhy: 'Αλλιώς το Android μπορεί να το σταματήσει μετά από λίγο.', nbAllow: 'Επίτρεψε', nbStart: 'Άνοιξέ το', nbStop: 'Κλείσ’ το', nbIsOn: 'Ανοιχτό. Σε βλέπουν και με κλειδωμένο κινητό.', nbRow: 'Κλειστό: μόνο όσο η εφαρμογή είναι ανοιχτή',
+  sosSending: 'Στέλνω το SOS…', sosOffline: 'Το SOS ΔΕΝ έχει φύγει ακόμα: δεν υπάρχει σύνδεση. Ξαναδοκιμάζω συνέχεια, άσε το Parea ανοιχτό.',
+  sosGot: 'Το SOS είναι ανοιχτό. Έφτασε σε: {n}.', sosWait: 'Δεν απάντησε ακόμα: {n}.', sosNobody: 'Το SOS είναι ανοιχτό, αλλά δεν έχει φτάσει ακόμα σε κινητό.', sosAlone: 'Το SOS είναι ανοιχτό, αλλά δεν υπάρχει άλλος στην παρέα.',
+  sosSee: 'Βλέπουν πού είσαι.', sosOld: 'Βλέπουν την τελευταία σου θέση, {t}, γιατί δεν υπάρχει σήμα GPS.', sosBlind: 'Δεν βλέπουν πού είσαι: δεν υπάρχει τοποθεσία.',
+  sosNever: 'Το SOS που πάτησες στις {t} δεν στάλθηκε ποτέ.', sosEnding: 'Το «Είμαι καλά» θα φύγει μόλις βρεθεί σύνδεση.', sosHush: 'Σταμάτα τον ήχο', sosSound: 'Να ακούγεται και στο δικό μου κινητό όταν στέλνω SOS', sosSoundWhy: 'Παίζει SOS σε κώδικα Μορς. Κλείσ’ το αν θες να μπορείς να το στείλεις αθόρυβα.',
+  pausePending: 'Δεν ισχύει ακόμα η παύση: δεν υπάρχει σύνδεση. Ως τότε βλέπουν την τελευταία σου θέση.', modePending: 'Θα αλλάξει μόλις βρεθεί σύνδεση.', notYet: 'Δεν έφυγε ακόμα. Θα σταλεί μόλις βρεθεί σύνδεση.',
+  before: 'πριν {t}', lastAt: 'Τελευταία φορά: {p}, {t}', lastPlace: 'Τελευταία φορά: {p}', lastSignal: 'Τελευταίο σήμα {t}', staleWhy: 'Αυτή η θέση είναι παλιά. Το κινητό μπορεί να είναι κλειστό, χωρίς σήμα ή με κλειστό το Parea.', lastRough: 'Κάπου εδώ, {t}',
+  refresh: 'Ανανέωση όλων', refreshOne: 'Ανανέωση', refreshed: 'Ενημερώθηκαν όλοι', noAnswer: 'Δεν απάντησε: {n}', secs: '{n} δευτ.',
+  mvWalk: 'Περπατάει, {s}', mvRun: 'Τρέχει, {s}', mvBike: 'Με ποδήλατο, {s}', mvCar: 'Στο αμάξι, {s}', mvShip: 'Στο καράβι, {s}',
+  bArrived: 'Έφτασε {t}', bLeft: 'Έφυγε {t}', bArrivedMe: 'Έφτασες {t}', bLeftMe: 'Έφυγες {t}', leftFrom: 'Έφυγε από: {p}', leftSpot: 'Έφυγε από τη στάση', arrivedAt: 'Έφτασε',
+  emojiTo: 'Στείλε emoji', emojiOne: 'Emoji για: {n}', emojiOther: 'Όποιο άλλο emoji θες', evEmoji: '{n} έστειλε {e}', evEmojiYou: '{n} σου έστειλε {e}', evEmojiTo: 'Έστειλες {e} σε: {n}',
+  pin: 'Κωδικός 4 ψηφίων', pinShow: 'Κωδικός για να μπουν', pinUntil: 'Ισχύει ως τις {t}. Μετά βγαίνει εδώ καινούριος.', pinWhy: 'Ο φίλος σου ανοίγει το Parea και πατάει «Έχω κωδικό».', badpin: 'Λάθος κωδικός, ή έληξε. Κρατάει 10 λεπτά, ζήτα καινούριο.', haveLink: 'Έχω link', havePin: 'Έχω 4 ψηφία', orLink: 'Ή στείλε τους το link',
+  photoMine: 'Άλλαξε τη φωτογραφία μου', cropTitle: 'Η φωτογραφία σου', cropHint: 'Σύρε για να τη μετακινήσεις, άνοιξε τα δάχτυλα για ζουμ.', cropZoom: 'Ζουμ', photoBad: 'Δεν άνοιξε αυτή η εικόνα. Δοκίμασε άλλη.',
+  byHand: 'Θέση με το χέρι', handTitle: 'Βάλε τη θέση μου με το χέρι', handWhy: 'Διαλέγεις πού φαίνεσαι. Οι φίλοι σου διαβάζουν «θέση με το χέρι» κάτω από το όνομά σου. Το SOS δείχνει πάντα πού είσαι στ’ αλήθεια.', handPick: 'Μετακίνησε τον χάρτη στο σημείο', handHere: 'Δείξε με εδώ', handOn: 'Έβαλες τη θέση σου με το χέρι.', handEnd: 'Πίσω στην αληθινή', handAllow: 'Μπορεί να βάζει τη θέση με το χέρι', handAllowWhy: 'Αυτόν τον διακόπτη τον βλέπεις μόνο εσύ, ως ιδιοκτήτης της εφαρμογής.',
+  leavePlaces: 'Σβήσε και τα μέρη που πρόσθεσα', leavePlacesWhy: '{n}', leftDone: 'Έφυγες από: {g}. Σβήστηκαν όλα όσα σε αφορούν.', leftLater: 'Θα διαγραφείς από: {g}, μόλις βρεθεί σύνδεση. Άνοιξε το Parea όταν έχεις σήμα.',
+  pinTitle: 'Κουμπί SOS στην αρχική οθόνη', pinWhy: 'Στέλνει SOS χωρίς να ανοίξεις το app.', pinHow: 'Κράτα πατημένη την αρχική οθόνη, διάλεξε «Widgets» και μετά Parea.',
+  oemTitle: 'Αν σταματάει μόνο του', oemWhy: 'Κάποια κινητά κλείνουν εφαρμογές για την μπαταρία. Στο δικό σου:', oemOther: 'Βήματα για άλλα κινητά', oemOpen: 'Άνοιξε τις ρυθμίσεις της εφαρμογής',
+  oemXiaomi: 'Ρυθμίσεις → Εφαρμογές → Διαχείριση εφαρμογών → Parea: άνοιξε την «Αυτόματη εκκίνηση». | Στην ίδια σελίδα, Εξοικονόμηση μπαταρίας → «Χωρίς περιορισμούς». | Στις πρόσφατες εφαρμογές κράτα πατημένο το Parea και πάτα το λουκέτο.',
+  oemSamsung: 'Ρυθμίσεις → Μπαταρία → Όρια χρήσης στο παρασκήνιο → «Εφαρμογές που δεν κοιμούνται αυτόματα» → + → Parea. | Ρυθμίσεις → Εφαρμογές → Parea → Μπαταρία → «Χωρίς περιορισμούς».',
+  oemHuawei: 'Ρυθμίσεις → Μπαταρία → Εκκίνηση εφαρμογών → Parea: κλείσε την αυτόματη διαχείριση. | Στο παράθυρο που βγαίνει άνοιξε και τα τρία: αυτόματη εκκίνηση, δευτερεύουσα εκκίνηση, εκτέλεση στο παρασκήνιο.',
+  newApp: 'Βγήκε νέα έκδοση της εφαρμογής', newAppWhy: 'Με SOS που χτυπάει και με κλειστή την εφαρμογή. Κατέβασέ τη και άνοιξε το αρχείο. Μένεις συνδεδεμένος.', newAppBtn: 'Λήψη',
+  alertsName: 'Ειδοποιήσεις', mapLabel: 'Χάρτης', mapInfo: 'Πληροφορίες χάρτη', qrLabel: 'Κωδικός QR με την πρόσκληση', placeIcon: 'Εικονίδιο', opens: 'Ανοίγει',
+  c_blue: 'Μπλε', c_sky: 'Γαλάζιο', c_teal: 'Τιρκουάζ', c_green: 'Πράσινο', c_lime: 'Λαχανί', c_amber: 'Κίτρινο', c_orange: 'Πορτοκαλί', c_rose: 'Ροζ', c_magenta: 'Φούξια', c_violet: 'Μωβ', c_brown: 'Καφέ', c_slate: 'Γκρι',
+  i_home: 'Σπίτι', i_school: 'Σχολή', i_work: 'Δουλειά', i_gym: 'Γυμναστήριο', i_coffee: 'Καφές', i_bar: 'Μπαρ', i_food: 'Φαγητό', i_shop: 'Μαγαζί', i_heart: 'Καρδιά', i_star: 'Αστέρι',
 };
 
 const ALL = { en: EN, el: EL };
@@ -137,11 +194,15 @@ export const fast = (ms) => `${Math.round(ms * 3.6)} ${lang === 'el' ? 'χλμ/�
 /** "now", "4 min", "3 h", "Mon" … for how long ago something was. */
 export function ago(ts, now) {
   const s = Math.max(0, (now - ts) / 1000), el = lang === 'el';
-  if (s < 75) return t('live');
+  if (s < 20) return t('live');
+  if (s < 90) return t('secs', { n: Math.round(s / 5) * 5 });
   if (s < 3570) return `${Math.round(s / 60)} ${el ? 'λεπ.' : 'min'}`;
   if (s < 84600) return `${Math.round(s / 3600)} ${el ? 'ώρ.' : 'h'}`;
   return new Date(ts).toLocaleDateString(loc(), { weekday: 'short' });
 }
+
+/** The same, inside a sentence: "26 min ago", or since when if it's been a day. */
+export const since = (ts, now) => (now - ts < 20e3 ? t('live') : now - ts < 846e5 ? t('before', { t: ago(ts, now) }) : `${new Date(ts).toLocaleDateString(loc(), { weekday: 'long' })} ${clock(ts)}`);
 
 /** A clock time, with the weekday added only when it could be mistaken. */
 export function when(ts, now) {

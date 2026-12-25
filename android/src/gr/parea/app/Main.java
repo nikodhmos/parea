@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.DownloadListener;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -25,8 +26,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONException;
@@ -38,9 +37,12 @@ public final class Main extends Activity {
     private static final String DEMO = "https://app.parea.invalid/";            // never leaves the phone, see fromInside()
     private static final int LOCATION = 1, ALWAYS = 2, ALERTS = 3, PICK = 4;
 
+    /** Our own page is on the screen, so it shows an SOS by itself. */
+    static volatile boolean front;
+
     private WebView web;
     private volatile boolean trusted;                                           // is our own server's page showing?
-    private boolean beginAfter;
+    private boolean resumed, beginAfter;
     private ValueCallback<Uri[]> picking;
     private GeolocationPermissions.Callback asking;
     private String askingFor;
@@ -59,6 +61,10 @@ public final class Main extends Activity {
         web.addJavascriptInterface(new Bridge(), "Native");
         web.setWebViewClient(new Pages());
         web.setWebChromeClient(new Extras());
+        web.setDownloadListener(new DownloadListener() {                        // a new version of this app: the browser fetches it
+            @Override public void onDownloadStart(String url, String agent, String disposition, String type, long size) { outside(url); }
+        });
+        Note.channels(this);
         route(getIntent(), true);
     }
 
@@ -71,10 +77,15 @@ public final class Main extends Activity {
     @Override protected void onResume() {
         super.onResume();
         web.onResume();
+        resumed = true;
+        front = trusted;
+        if (Call.state != Call.OFF) Note.mine(this);
         changed();
     }
 
     @Override protected void onPause() {
+        resumed = front = false;
+        if (Call.state != Call.OFF) Note.mine(this);
         web.onPause();
         super.onPause();
     }
@@ -115,7 +126,7 @@ public final class Main extends Activity {
                 .setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
                         stopService(new Intent(Main.this, Beacon.class));
-                        Store.box(Main.this).edit().putString("server", server).putString("links", "").putLong("hold", -1).apply();
+                        Store.box(Main.this).edit().putString("server", server).putString("links", "").putLong("hold", -1).putLong("sos", 0).putString("sosTo", "").apply();
                         web.clearHistory();
                         web.loadUrl(url);
                     }
@@ -141,7 +152,7 @@ public final class Main extends Activity {
             return true;
         }
 
-        @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) { trusted = ours(url); }
+        @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) { trusted = ours(url); front = resumed && trusted; }
 
         @Override public void onReceivedError(WebView v, int code, String why, String url) {
             if (ours(url)) v.loadUrl(START + "#offline");
@@ -177,13 +188,17 @@ public final class Main extends Activity {
         @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> answer, FileChooserParams what) {
             if (picking != null) picking.onReceiveValue(null);
             picking = answer;
-            try {
-                startActivityForResult(what.createIntent(), PICK);
-                return true;
-            } catch (ActivityNotFoundException e) {
-                picking = null;
-                return false;
+            // Android's own photo picker needs no permission; older phones get the file chooser.
+            Intent photos = new Intent("android.provider.action.PICK_IMAGES").setType("image/*");
+            Intent files = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+            for (Intent i : Build.VERSION.SDK_INT >= 33 ? new Intent[] { photos, files } : new Intent[] { files }) {
+                try {
+                    startActivityForResult(i, PICK);
+                    return true;
+                } catch (ActivityNotFoundException e) { /* the next one */ }
             }
+            picking = null;
+            return false;
         }
     }
 
@@ -222,8 +237,11 @@ public final class Main extends Activity {
         @JavascriptInterface public String state() {
             Context c = Main.this;
             try {
-                return new JSONObject().put("v", 1).put("on", Beacon.self != null).put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none")
-                        .put("battery", Store.unlimited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null).toString();
+                Beacon b = Beacon.self;
+                return new JSONObject().put("v", 2).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
+                        .put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none")
+                        .put("battery", Store.unlimited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null)
+                        .put("sosOff", Store.box(c).getLong("sosOff", 0)).toString();
             } catch (JSONException e) { return "{}"; }
         }
 
@@ -239,14 +257,21 @@ public final class Main extends Activity {
             });
         }
 
-        /** Start reporting in the background, one private link per group. Only to the server in use. */
+        /** Only links to the server in use are kept. Each may be followed by how to share there; see Link. */
+        private String good(String lines) {
+            StringBuilder s = new StringBuilder();
+            String base = Store.server(Main.this) + "/ot/";
+            for (String l : lines.split("\n")) if (l.startsWith(base) && l.length() < 400) s.append(l).append('\n');
+            return s.toString();
+        }
+
+        /** Start reporting in the background, one private link per group. */
         @JavascriptInterface public void begin(String lines) {
             if (!trusted) return;
-            final List<String> good = new ArrayList<String>();
-            String base = Store.server(Main.this) + "/ot/";
-            for (String l : lines.split("\n")) if (l.startsWith(base) && l.length() < 300) good.add(l);
-            if (good.isEmpty()) return;
+            String good = good(lines);
+            if (good.length() == 0) return;
             Store.links(Main.this, good);
+            Widget.refresh(Main.this);
             runOnUiThread(new Runnable() {
                 @Override public void run() {
                     if (Store.location(Main.this)) Beacon.start(Main.this);
@@ -255,18 +280,36 @@ public final class Main extends Activity {
             });
         }
 
+        /** Exact, rough, paused or by hand: something changed in one of the groups. */
+        @JavascriptInterface public void modes(String lines) {
+            if (!trusted || Store.links(Main.this).isEmpty()) return;
+            String good = good(lines);
+            if (good.length() == 0) return;
+            Store.links(Main.this, good);
+            Beacon b = Beacon.self;
+            if (b != null) b.sync();
+        }
+
         @JavascriptInterface public void end() {
             if (!trusted) return;
-            Store.links(Main.this, new ArrayList<String>());
+            Store.links(Main.this, "");
+            Widget.refresh(Main.this);
             stopService(new Intent(Main.this, Beacon.class));
         }
 
-        /** -1: share. 0: paused. Otherwise: paused until that time. */
-        @JavascriptInterface public void hold(String until) {
+        /** SOS was pressed in the page: from here on the phone sees to it, also if the app is closed. Or "I'm OK". */
+        @JavascriptInterface public void sos(String url, boolean on) {
             if (!trusted) return;
-            try { Store.box(Main.this).edit().putLong("hold", Long.parseLong(until)).apply(); } catch (NumberFormatException e) { return; }
-            Beacon b = Beacon.self;
-            if (b != null) b.sync();
+            if (!on) { Call.stop(Main.this); return; }
+            for (Link l : Store.links(Main.this)) if (l.url.equals(url)) Call.take(Main.this, url);
+        }
+
+        /** No sound from this phone when its owner sends an SOS. */
+        @JavascriptInterface public void quiet(boolean on) { if (trusted) Store.box(Main.this).edit().putBoolean("quiet", on).apply(); }
+
+        /** Offer to put the red button on the home screen. */
+        @JavascriptInterface public void pin() {
+            runOnUiThread(new Runnable() { @Override public void run() { Widget.pin(Main.this); } });
         }
 
         @JavascriptInterface public void ask(final String what) {
@@ -279,9 +322,11 @@ public final class Main extends Activity {
                             if (!Store.location(Main.this)) askLocation();
                             else if (Build.VERSION.SDK_INT >= 29) requestPermissions(new String[] { "android.permission.ACCESS_BACKGROUND_LOCATION" }, ALWAYS);
                         } else if ("alerts".equals(what)) {
-                            if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, ALERTS);
+                            if (Build.VERSION.SDK_INT >= 33 && !Store.alerts(Main.this)) requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, ALERTS);
+                            else if (Build.VERSION.SDK_INT >= 26) startActivity(new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE", getPackageName()));
                             else appSettings();
-                        } else if ("battery".equals(what)) startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+                        } else if ("app".equals(what)) appSettings();
+                        else if ("battery".equals(what)) startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
                     } catch (ActivityNotFoundException e) { appSettings(); }
                 }
             });

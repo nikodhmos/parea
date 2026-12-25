@@ -64,8 +64,20 @@ export class Live {
 
   /** Things people did wait for the connection; positions don't, the next one is better. */
   send(m) {
-    if (this.link === 'on' && this.ws?.readyState === 1) this.ws.send(JSON.stringify(m));
-    else if (!['loc', 'seen', 'route'].includes(m.t)) this.queue.push(m);
+    if (!this.now(m) && !['loc', 'seen', 'look', 'fix', 'route', 'short', 'got'].includes(m.t)) this.queue.push(m);
+  }
+
+  /** Only if there is a connection. For what the app itself keeps and repeats until it is confirmed. */
+  now(m) {
+    if (this.link !== 'on' || this.ws?.readyState !== 1) return false;
+    this.ws.send(JSON.stringify(m));
+    return true;
+  }
+
+  /** Something important is waiting: don't sit out the pause between two tries. */
+  hurry() {
+    this.wait = 800;
+    if (!this.dead && !this.ws) this.open(); else if (this.link === 'on') this.check(true);
   }
 
   /** Called every 25 s and whenever the app comes back to the screen. */

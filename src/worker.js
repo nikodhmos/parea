@@ -1,6 +1,6 @@
 import { Group } from './group.js';
 import { Hub } from './hub.js';
-import { parse } from './util.js';
+import { parse, sha } from './util.js';
 
 export { Group, Hub };
 
@@ -13,12 +13,20 @@ const json = (o, status = o.error ? STATUS[o.error] || 400 : 200) =>
 
 const group = (env, gid) => env.GROUPS.get(env.GROUPS.idFromName(gid));
 
+const hub = (env) => env.HUB.get(env.HUB.idFromName('hub'));
+
 const clean = (code) => String(code || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 
+/** A small JSON body. Stops reading at 64 KB, whatever the sender claims. */
 async function read(req) {
-  if (+req.headers.get('Content-Length') > 65536) return null;
-  const text = await req.text();
-  return text.length <= 65536 ? parse(text) : null;
+  const max = 65536, words = new TextDecoder();
+  if (!req.body || +req.headers.get('Content-Length') > max) return null;
+  let text = '', size = 0;
+  for await (const part of req.body) {
+    if ((size += part.byteLength) > max) return null;
+    text += words.decode(part, { stream: true });
+  }
+  return parse(text + words.decode());
 }
 
 export default {
@@ -32,7 +40,8 @@ export default {
       if (!(post || line) || !GID.test(gid || '') || !/^[\w-]{24}$/.test(key || '')) return json({ error: 'nothing' }, 404);
       if (line) return group(env, gid).fetch(req);
       const body = await read(req);
-      return (await group(env, gid).track(key, body)) ? json([]) : json({ error: 'nothing' }, 404);
+      const answer = await group(env, gid).track(key, body, +req.headers.get('X-Sent'));
+      return answer ? json(answer) : json({ error: 'nothing' }, 404);
     }
 
     // iPhones keep Home Screen apps apart from Safari, so there the app's
@@ -56,6 +65,13 @@ export default {
       return GID.test(gid) ? group(env, gid).fetch(req) : json({ error: 'nothing' }, 404);
     }
 
+    // Four digits, good for ten minutes, stand for the long invite code.
+    if (/^\/api\/code\/\d{4}$/.test(path) && req.method === 'GET') {
+      const who = (await sha('ip:' + (req.headers.get('CF-Connecting-IP') || ''))).slice(0, 12);
+      const r = await hub(env).redeem(path.slice(-4), who);
+      return json(r.error ? r : { code: r.invite, ...(await group(env, r.invite.slice(0, 6)).peek(r.invite.slice(6))) });
+    }
+
     if (path.startsWith('/api/invite/') && req.method === 'GET') {
       const code = clean(path.slice(12));
       return CODE.test(code) ? json(await group(env, code.slice(0, 6)).peek(code.slice(6))) : json({ error: 'badcode' });
@@ -66,14 +82,14 @@ export default {
       if (!d || typeof d !== 'object') return json({ error: 'body' });
 
       if (path === '/api/groups') {
-        const hub = env.HUB.get(env.HUB.idFromName('hub'));
-        const slot = await hub.open(+env.MAX_GROUPS || 20);
+        const slot = await hub(env).open(+env.MAX_GROUPS || 20);
         return json(slot.error ? slot : await group(env, slot.gid).create(slot.gid, slot.keys, url.origin, d, d.group));
       }
       if (path === '/api/join') {
         const code = clean(d.code);
         return CODE.test(code) ? json(await group(env, code.slice(0, 6)).join(code.slice(6), d)) : json({ error: 'badcode' });
       }
+      if (path === '/api/got') return json(GID.test(d.g || '') ? await group(env, d.g).receipt(d) : { error: 'nothing' });   // an alert was shown
       if (path === '/api/claim') {
         const t = String(d.ticket || '');
         return GID.test(t.slice(0, 6)) && t.length === 30 ? json(await group(env, t.slice(0, 6)).claim(t.slice(6))) : json({ error: 'badticket' });

@@ -4,10 +4,31 @@
     <string name="sharing">Your friends can see where you are</string>
     <string name="paused">Paused. Nobody sees you</string>
     <string name="ch_share">Sharing your location</string>
-    <string name="ch_news">Arrivals and check-ins</string>
-    <string name="ch_sos">SOS</string>
+    <string name="ch_news">Arrivals, check-ins and emoji</string>
+    <string name="ch_sos">SOS from friends</string>
     <string name="connect">Connect to %1$s?</string>
     <string name="connect_why">Parea will open this address and send your location there once you share it. Only continue if a friend gave you the link.</string>
     <string name="yes">Connect</string>
     <string name="no">Cancel</string>
+    <!-- The Parea this copy of the app opens by itself, so friends only need the four digits. Change it if you run your own. -->
+    <string name="server" translatable="false">https://parea.nikodimos03.workers.dev</string>
+    <string name="sos" translatable="false">SOS</string>
+    <string name="rough">Friends see roughly where you are</string>
+    <string name="hand">You set your position by hand</string>
+    <string name="ch_mine">My own SOS</string>
+    <string name="widget">Send an SOS to your friends</string>
+    <string name="hush">Stop the sound</string>
+    <string name="see_where">See where</string>
+    <string name="im_ok">I’m OK</string>
+    <string name="send_now">Send it now</string>
+    <string name="open_app">Open Parea</string>
+    <string name="my_count">SOS in %1$d…</string>
+    <string name="my_count_why">Cancel if you didn’t mean to.</string>
+    <string name="my_sending">Sending the SOS…</string>
+    <string name="my_not_yet">The SOS has NOT gone out yet</string>
+    <string name="my_not_yet_why">No connection. It keeps trying.</string>
+    <string name="my_on">SOS is on</string>
+    <string name="my_got">It reached: %1$s.</string>
+    <string name="my_waiting">No answer yet: %1$s.</string>
+    <string name="my_nobody">It hasn’t reached a phone yet.</string>
 </resources>

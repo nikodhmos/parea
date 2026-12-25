@@ -9,4 +9,10 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:colorAccent">#2f5bea</item>
     </style>
+    <style name="Alarm" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/alarm</item>
+        <item name="android:statusBarColor">@color/alarm</item>
+        <item name="android:navigationBarColor">@color/alarm</item>
+    </style>
+    <color name="alarm">#cf2e25</color>
 </resources>

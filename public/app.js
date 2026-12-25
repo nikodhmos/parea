@@ -1,9 +1,11 @@
-import { dist, coarse, segments } from './geo.js';
-import { t, setLang, getLang, guess, clock, far, fast, ago, when, day, lasted } from './i18n.js';
+import { dist, coarse, segments, visits } from './geo.js';
+import { t, setLang, getLang, guess, clock, far, fast, ago, since, when, day, lasted } from './i18n.js';
 import { html, icon, face, patch, dialog, stack, closeAll, confirmBox, toast } from './ui.js';
 import { call, Live } from './net.js';
 import { MapView } from './mapview.js';
 import { demoRoom } from './demo.js';
+import { morse, hush, burst } from './fx.js';
+import { crop } from './photo.js';
 import qrcode from './vendor/qrcode.js';
 
 const $ = (s) => document.querySelector(s);
@@ -14,10 +16,13 @@ const HOME = matchMedia('(display-mode: standalone)').matches || navigator.stand
 const IN_APP = /FBAN|FBAV|Instagram|Line\/|Viber|TikTok|musical_ly|Snapchat/i.test(UA);
 const NATIVE = window.Native;                                    // present inside our Android app
 const phone = () => { try { return JSON.parse(NATIVE.state()); } catch { return {}; } };
+const APP = NATIVE ? phone().v || 1 : 0;                           // which version of the Android app this is
 const PHONE = !!NATIVE || ANDROID || IOS;
 const COLORS = ['blue', 'sky', 'teal', 'green', 'lime', 'amber', 'orange', 'rose', 'magenta', 'violet', 'brown', 'slate'];
 const PLACE_ICONS = ['home', 'school', 'work', 'gym', 'coffee', 'bar', 'food', 'shop', 'heart', 'star'];
+const EMOJI = ['👋', '❤️', '😂', '👍', '🔥', '😘', '🎉', '😮', '😢', '😡', '🙏', '👀', '☕', '🍺', '🍕', '🎮', '🚗', '🏃', '💤', '✅'];
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
+const STALE = 5 * MIN;                                             // older than this, a position is shown as an old one
 
 // ───────────── what this phone remembers ─────────────
 
@@ -25,7 +30,7 @@ const KEY = 'parea.1';
 if (location.hostname === 'app.parea.invalid') {                  // the demo inside the Android app has no server
   window.mapWorker = URL.createObjectURL(await (await fetch('/vendor/maplibre-worker.js')).blob());
 }
-const saved = { lang: null, theme: 'auto', awake: false, geo: false, who: { name: '', color: 'blue', photo: null }, seats: [], at: null, later: {}, bg: false };
+const saved = { lang: null, theme: 'auto', awake: false, geo: false, who: { name: '', color: 'blue', photo: null }, seats: [], at: null, later: {}, bg: false, todo: {}, rang: [], leaving: [], sosSound: true, owner: null };
 try { Object.assign(saved, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* private mode */ }
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch { /* private mode */ } };
 setLang(saved.lang || guess());
@@ -42,7 +47,8 @@ class Room {
     this.seat = seat;
     this.members = new Map(); this.places = []; this.events = []; this.routes = {};
     this.me = null; this.group = { id: seat.gid, name: seat.name || 'Parea', code: '' };
-    this.skew = 0; this.rang = new Set();
+    this.skew = 0; this.moods = new Map(); this.ships = new Map();
+    this.out = [];                                                 // messages the server has not confirmed yet
     this.recall();
     this.live = seat.demo ? demoRoom((d) => this.hear(d)) : new Live(seat, (d) => this.hear(d));
     this.live.start?.();
@@ -74,15 +80,25 @@ class Room {
 
   hear(d) {
     const on = {
-      link: () => {},
+      link: () => { if (this.live?.link === 'on') insist(this); },
       state: () => {
         this.skew = d.now - Date.now();
         Object.assign(this, { group: d.group, me: d.me, places: d.places, events: d.events, vapid: d.vapid });
         this.members = new Map(d.members.map((m) => [m.id, m]));
         if (this.seat.name !== d.group.name) { this.seat.name = d.group.name; keep(); }
+        confirmed(this);
         if (!this.seat.demo) this.arrived();
+        for (const m of this.out) this.live.now?.(m);
+        if (ui.sel && this === room()) retrace(this, ui.sel, true);
+        for (const m of d.members) if (m.sos && m.id !== this.seat.mid) this.ring(m.id);
       },
-      loc: () => { const m = this.members.get(d.id); if (m) Object.assign(m, { loc: d.loc, place: d.place, since: d.since, bg: d.bg }); },
+      loc: () => {
+        const m = this.members.get(d.id);
+        if (!m) return;
+        const went = m.place !== d.place || m.since !== d.since;
+        Object.assign(m, { loc: d.loc, place: d.place, since: d.since, off: d.off, bg: d.bg, fake: false });
+        if (ui.sel === d.id && this === room()) retrace(this, d.id, went);
+      },
       member: () => {
         this.members.set(d.m.id, d.m);
         if (!d.m.sos && this.alarm?.mid === d.m.id) this.alarm.d.close();
@@ -90,9 +106,19 @@ class Room {
       members: () => { this.members = new Map(d.list.map((m) => [m.id, m])); },
       gone: () => { this.members.delete(d.id); if (ui.sel === d.id) ui.sel = null; },
       places: () => { this.places = d.list; },
-      group: () => { this.group = d.group; this.seat.name = d.group.name; keep(); },
-      me: () => { this.me = { ...this.me, ...d.me }; hold(); },
-      event: () => { this.events.unshift(d.e); this.news(d.e); },
+      group: () => {
+        const other = d.group.code !== this.group.code;
+        this.group = d.group; this.seat.name = d.group.name; keep();
+        if (other) { ui.pin = null; if (stack.some((x) => x.classList.contains('invite'))) this.send({ t: 'short' }); }
+      },
+      me: () => { this.me = { ...this.me, ...d.me }; confirmed(this); hold(); geo.sync(); },
+      event: () => {
+        this.events = [d.e, ...this.events.filter((e) => e.id !== d.e.id)].sort((a, b) => b.ts - a.ts || b.id - a.id);
+        this.news(d.e);
+      },
+      short: () => { ui.pin = { gid: this.seat.gid, code: d.code, until: d.until, error: d.error }; },
+      owner: () => { saved.owner = d.key; keep(); },
+      fix: () => geo.now(true),
       route: () => { this.routes[d.of] = { ...d, got: Date.now() }; },
       nudge: () => { const m = this.members.get(d.from); toast(t('nudged', { n: m?.name }), { ic: 'ask', ms: 6000 }); geo.now(); },
       nudged: () => { const m = this.members.get(d.to); toast(d.ok ? t('asked', { n: m?.name }) : d.why === 'soon' ? t('askSoon') : t('askedSilent', { n: m?.name }), { ic: 'ask', ms: 5000 }); },
@@ -112,6 +138,7 @@ class Room {
     this.send({ t: 'seen', on: !document.hidden });
     if (saved.who.lang !== getLang()) { saved.who.lang = getLang(); keep(); }
     this.send({ t: 'me', lang: getLang() });
+    if (this.me.owner ? !saved.owner : saved.owner) this.send(this.me.owner ? { t: 'owner' } : { t: 'owner', key: saved.owner });   // the same person owns the app in every group
     if (geo.fix) geo.push(true, this);
     if (pushState() === 'on') subscribe([this]);
     if (IOS && !HOME && !NATIVE && !(this.seat.home > Date.now() - 5 * DAY)) this.send({ t: 'ticket', home: true });
@@ -121,40 +148,112 @@ class Room {
 
   /** Something happened in the group while the app is open. */
   news(e) {
-    if (e.mid === this.seat.mid) return;
-    const text = said(e);
+    const mine = e.mid === this.seat.mid, i = mine && e.n ? this.out.findIndex((m) => m.n === e.n) : -1;
+    if (i >= 0) {                                                  // our own words, back from the server: now it's true that they went out
+      this.out.splice(i, 1);
+      if (e.type === 'checkin') toast(t('sent'), { ic: 'check' });
+    }
+    if (e.type === 'emoji' && this.now - e.ts < MIN) this.fly(e);
+    if (mine || e.type === 'battery') return;
     if (e.type === 'sos') return this.ring(e.mid);
-    if (e.type === 'battery') return;
-    toast(e.type === 'checkin' ? `${e.name}: ${e.text}` : text, { ic: EVENT_ICON[e.type], ms: 5000 });
+    if (this.now - e.ts > 3 * MIN) return;                         // from a phone that was offline: for the list, not a surprise
+    if (e.type === 'arrive' && this === room()) view?.ping(this.places.find((p) => p.name === e.place)?.id);
+    toast(e.type === 'checkin' ? `${e.name}: ${e.text}` : said(e), { ic: EVENT_ICON[e.type], ms: 5000 });
   }
 
+  /** Words and emoji: shown as sent only when the server hands them back. */
+  say(m) {
+    const d = { ...m, n: Math.random().toString(36).slice(2, 12) };
+    if (this.seat.demo) return this.send(d);
+    this.out.push(d);
+    this.live.now(d);
+    setTimeout(() => { if (this.out.includes(d)) { toast(t('notYet'), { ic: 'offline', ms: 5000 }); this.live.hurry(); } }, 3500);
+  }
+
+  /** An emoji rises from whoever sent it, and stays by their face for a while. */
+  fly(e) {
+    this.moods.set(e.mid, { e: e.e, n: e.id, until: Date.now() + 90e3 });
+    setTimeout(later, 90.2e3);
+    if (this !== room()) return;
+    const at = view?.where(e.mid) || { x: wide.matches ? (innerWidth + 412) / 2 : innerWidth / 2, y: innerHeight * (wide.matches ? 0.6 : 0.42) };
+    burst(e.e, at.x, at.y);
+  }
+
+  /** Somebody needs help: fills the screen, sounds SOS, and tells them their call is on this screen. */
   ring(mid) {
-    const m = this.members.get(mid), id = `${mid}.${m?.sos}`;
-    if (!m || this.rang.has(id)) return;
-    this.rang.add(id);
-    navigator.vibrate?.([500, 200, 500, 200, 900]);
-    beep();
+    const m = this.members.get(mid), id = `${this.seat.gid}.${mid}.${m?.sos}`;
+    if (!m?.sos) return;
+    if (!document.hidden) this.send({ t: 'got', of: mid });
+    if (saved.rang.includes(id) || this.alarm?.mid === mid) return;
+    saved.rang = [...saved.rang.slice(-20), id];
     saved.at = this.seat.gid;
+    keep();
+    if (!document.hidden) morse(16);
     const d = dialog(() => {
       const x = this.members.get(mid) || m;
       return html`<div class="alarm">${face(x, 'big')}<h2>${t('sosFrom', { n: x.name })}</h2><p>${status(this, { ...x, sos: 0 }).text}</p>
-        <button class="btn main" data-do="showSos" data-id="${mid}">${icon('pin')}${t('showWhere')}</button><a class="btn" href="tel:112">${icon('phone')}${t('call112')}</a></div>`;
-    }, { cls: 'small sosdlg', onClose: () => { this.alarm = null; } });
+        <button class="btn main" data-do="showSos" data-id="${mid}">${icon('pin')}${t('showWhere')}</button><button class="btn" data-do="close">${t('sosHush')}</button></div>`;
+    }, { cls: 'small sosdlg', onClose: () => { this.alarm = null; hush(); } });
     this.alarm = { mid, d };
   }
 }
 
-function beep() {
-  try {
-    const a = new AudioContext(), o = a.createOscillator(), g = a.createGain();
-    o.type = 'square'; o.connect(g); g.connect(a.destination);
-    for (let i = 0; i < 6; i++) {
-      o.frequency.setValueAtTime(i % 2 ? 660 : 880, a.currentTime + i * 0.28);
-      g.gain.setValueAtTime(0.18, a.currentTime + i * 0.28);
-      g.gain.setValueAtTime(0, a.currentTime + i * 0.28 + 0.2);
-    }
-    o.start(); o.stop(a.currentTime + 1.8);
-  } catch { /* no sound before the first tap */ }
+// ───────────── what must not get lost ─────────────
+// An SOS, and hiding. They stay on this phone and are repeated until the server
+// confirms them, also after the app was closed. Until then the screen says so.
+
+const todo = (r) => saved.todo[r.seat.gid] || {};
+/** What the person chose to share, whether or not the server knows yet. */
+const sharing = (r) => todo(r).mode?.mode ?? r.me?.mode ?? 'precise';
+/** An SOS shows the exact spot, whatever they chose before. */
+const calling = (r) => todo(r).sos?.on ?? !!r.me?.sos;
+const shows = (r) => (calling(r) ? 'precise' : sharing(r));
+const connected = (r) => r.live.link === 'on' && navigator.onLine !== false;
+/** A change the server has not confirmed: either there is no connection, or no answer. */
+const hanging = (r, what) => { const q = todo(r)[what]; return !!q && (!connected(r) || Date.now() - q.at > 4000); };
+
+function must(r, what, value) {
+  if (r.seat.demo) return r.send({ t: what, ...value });
+  (saved.todo[r.seat.gid] ??= {})[what] = { ...value, at: Date.now() };
+  keep();
+  insist(r);
+  later();
+}
+
+function insist(r) {
+  const { mode, sos } = todo(r);
+  if (!mode && !sos) return;
+  if (sos?.on && APP >= 2 && phone().sosOff > sos.at) {            // cancelled or over since then, from the phone's own notice
+    delete saved.todo[r.seat.gid].sos;
+    keep();
+    return later();
+  }
+  if (r.live.link !== 'on') return r.live.hurry();
+  if (Date.now() - (sos || mode).at > 1500) r.live.check(true);    // no answer: is there really a connection?
+  if (mode) r.live.now({ t: 'mode', mode: mode.mode, until: mode.until });
+  if (sos) r.live.now({ t: 'sos', on: sos.on, ...(sos.on && geo.fix && { loc: { ...geo.fix, ts: geo.fix.ts + r.skew } }) });
+}
+
+/** The server told us how things stand: tick off what it has. */
+function confirmed(r) {
+  const q = saved.todo[r.seat.gid];
+  if (!q || !r.me) return;
+  const was = JSON.stringify(q);
+  if (q.mode && r.me.mode === q.mode.mode && (q.mode.mode !== 'paused' || Math.abs((r.me.resume || 0) - (q.mode.until || 0)) < 2000)) delete q.mode;
+  if (q.sos && !!r.me.sos === q.sos.on) {
+    if (q.sos.on) { if (saved.sosSound) morse(1); else navigator.vibrate?.(200); }
+    delete q.sos;
+  }
+  if (!q.mode && !q.sos) delete saved.todo[r.seat.gid];
+  if (JSON.stringify(q) !== was) keep();
+}
+
+/** The history that is open keeps up with where they are now. */
+function retrace(r, id, changed) {
+  const got = r.routes[id];
+  if (r.seat.demo || !(changed || !(got?.got > Date.now() - 30e3))) return;
+  if (got) got.got = Date.now();
+  r.send({ t: 'route', of: id });
 }
 
 // ───────────── this phone's own position ─────────────
@@ -162,67 +261,79 @@ function beep() {
 const geo = {
   state: 'off', fix: null, id: null, sent: null,
 
-  wanted: () => [...rooms.values()].some((r) => r.seat.share !== false && !r.seat.demo && r.me?.mode !== 'paused'),
+  wanted: () => [...rooms.values()].some((r) => !r.seat.demo && (calling(r) || (r.seat.share !== false && sharing(r) !== 'paused'))),
+
+  /** On while some group may see you. A pause everywhere rests the GPS too. */
+  sync() {
+    if (this.wanted()) return this.start();
+    if (this.id === null) return;
+    this.stop();
+    this.fix = null;
+    later();
+  },
 
   async start(asked) {
     if (!navigator.geolocation) { this.state = 'denied'; return later(); }
-    if (this.id !== null) return;
+    if (this.id !== null || !this.wanted()) return;
     if (!asked) {
       const p = NATIVE ? null : await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
       if (p) p.onchange = () => { this.stop(); this.start(); };
       if (p?.state === 'denied') { this.state = 'denied'; return later(); }
       if (!(NATIVE ? phone().loc !== 'none' : p ? p.state === 'granted' : saved.geo)) return;
     }
-    if (this.id !== null) return;
+    if (this.id !== null || !this.wanted()) return;
     this.state = 'looking';
     later();
-    this.id = navigator.geolocation.watchPosition((p) => this.got(p), (e) => this.lost(e), { enableHighAccuracy: true, maximumAge: 4000, timeout: 30000 });
+    this.id = navigator.geolocation.watchPosition((p) => this.got(p), (e) => this.lost(e), { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 });
   },
 
   stop() {
     if (this.id !== null) navigator.geolocation.clearWatch(this.id);
-    this.id = null;
+    this.id = this.sent = null;
     this.state = 'off';
   },
 
   got(p) {
-    const c = p.coords;
+    const c = p.coords, age = Date.now() - p.timestamp;            // some phones report nonsense here
     if (!saved.geo) { saved.geo = true; keep(); }
     this.state = 'on';
-    this.fix = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed ?? undefined, hdg: Number.isFinite(c.heading) ? c.heading : undefined, ts: Math.min(p.timestamp || Date.now(), Date.now()) };
+    this.fix = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed ?? undefined, hdg: Number.isFinite(c.heading) ? c.heading : undefined, ts: age >= 0 && age < DAY ? p.timestamp : Date.now() };
     this.push(false);
     later();
   },
 
   lost(e) {
-    if (e.code === 1) { this.stop(); this.state = 'denied'; } else if (!this.fix) this.state = 'looking';
+    if (e.code === 1) { this.stop(); this.state = 'denied'; } else if (!this.fix || Date.now() - this.fix.ts > MIN) this.state = 'looking';
     later();
   },
 
-  /** Send when they moved, or once a minute to say "still here". */
+  /** Send every few steps, or every 20 seconds to say "still here". */
   push(force, only) {
     const f = this.fix, s = this.sent, n = Date.now();
     if (!f) return;
-    if (!force && s) {
+    if (!force && s && !(this.want && f.ts !== s.ts)) {
       const quiet = n - s.at, moved = dist(s, f);
-      if (!(quiet > 55e3 || (quiet > 4000 && moved > Math.max(10, Math.min(f.acc * 0.5, 60))))) return;
+      if (f.ts === s.ts || !(quiet > 20e3 || (quiet > 900 && moved > Math.max(3, Math.min(f.acc * 0.25, 20))))) return;
     }
-    this.sent = { at: n, lat: f.lat, lon: f.lon };
+    if (f.ts !== s?.ts) this.want = false;
+    this.sent = { at: n, ts: f.ts, lat: f.lat, lon: f.lon };
     for (const r of only ? [only] : rooms.values()) {
-      if (r.seat.demo || r.seat.share === false || !r.me || r.me.mode === 'paused') continue;
+      if (r.seat.demo || !r.me || (!calling(r) && (r.seat.share === false || r.me.fake || sharing(r) === 'paused'))) continue;
       r.send({ t: 'loc', ...this.pack(r), ...power });
     }
   },
 
+  /** The time is when the phone measured it, never "now": an old position must look old. */
   pack(r) {
-    const f = { ...this.fix, ts: this.state === 'on' && Date.now() - this.fix.ts < 10 * MIN ? Date.now() + r.skew : this.fix.ts + r.skew };
-    return r.me.mode === 'approx' ? { ts: f.ts, ...coarse(f), acc: 1000 } : f;
+    const f = { ...this.fix, ts: this.fix.ts + r.skew };
+    return shows(r) === 'approx' ? { ts: f.ts, ...coarse(f), acc: 1000 } : f;
   },
 
   /** A fresh position right now: on opening the app, or when a friend asks. */
-  now() {
+  now(fresh) {
     if (this.id === null || !this.wanted()) return;
-    navigator.geolocation.getCurrentPosition((p) => { this.got(p); this.push(true); }, () => {}, { enableHighAccuracy: true, maximumAge: 15e3, timeout: 15e3 });
+    if (fresh) this.want = true;                                   // whatever is measured next goes out, moved or not
+    navigator.geolocation.getCurrentPosition((p) => { this.got(p); this.push(true); }, () => {}, { enableHighAccuracy: true, maximumAge: fresh ? 0 : 5e3, timeout: 15e3 });
   },
 };
 
@@ -293,23 +404,40 @@ function gotLink(r, url) {
   if (NATIVE) {
     r.seat.link = url;
     keep();
-    NATIVE.begin([...rooms.values()].map((x) => x.seat.link).filter(Boolean).join('\n'));
-    hold();
+    NATIVE.begin(links());
+    told = links();
   } else ui.link = url;
   later();
 }
 
-/** While every group is paused, the phone doesn't even look up where it is. */
+/**
+ * What to send to which group: one private link per line, and with it how that
+ * person shares there. The first version of the Android app takes only links.
+ */
+const links = () => [...rooms.values()].filter((r) => r.seat.link && !r.seat.demo)
+  .map((r) => {
+    if (APP < 2) return r.seat.link;
+    const how = calling(r) ? 'precise' : r.me?.fake ? 'hand' : sharing(r), wait = todo(r).mode;
+    return [r.seat.link, how, (how === 'paused' && (wait ? wait.until : r.me?.resume)) || 0, (wait ? r.me?.mode : r.me?.back) === 'approx' ? 'approx' : 'precise'].join('\t');
+  }).join('\n');
+let told = '';
+
+/** Paused in a group: nothing is sent there. Paused in all of them: the GPS goes off too. */
 function hold() {
   if (!NATIVE || !saved.bg) return;
+  if (APP >= 2) {
+    const now = links();
+    if (now !== told) NATIVE.modes(told = now);
+    return;
+  }
   const all = [...rooms.values()].filter((r) => r.me && !r.seat.demo);
   if (!all.length) return;
-  const paused = all.every((r) => r.me.mode === 'paused');
-  const ends = all.map((r) => r.me.resume).filter(Boolean);
-  NATIVE.hold(paused ? String(ends.length ? Math.min(...ends) : 0) : '-1');
+  const ends = all.map((r) => todo(r).mode?.until ?? r.me.resume).filter(Boolean);
+  NATIVE.hold(all.every((r) => sharing(r) === 'paused') ? String(ends.length ? Math.min(...ends) : 0) : '-1');
 }
 
-window.nativeChanged = () => { if (geo.id === null && geo.wanted()) geo.start(); later(); };
+window.nativeChanged = () => { geo.sync(); later(); };
+window.nativeSos = () => { if (room()) ACT.sos(); };                // the red button on the home screen, before sharing was set up
 window.nativeBack = () => {
   if (stack.length) return stack.at(-1).close(), true;
   if (ui.draft) return ACT.cancelPlace(), true;
@@ -348,11 +476,11 @@ function leaveLocally(r) {
   r.live.close();
   rooms.delete(r.seat.gid);
   saved.seats = saved.seats.filter((s) => s.gid !== r.seat.gid);
+  delete saved.todo[r.seat.gid];
   try { localStorage.removeItem(`${KEY}.${r.seat.gid}`); } catch { /* private mode */ }
   if (saved.at === r.seat.gid) saved.at = saved.seats[0]?.gid || null;
   if (NATIVE && saved.bg) {
-    const links = [...rooms.values()].map((x) => x.seat.link).filter(Boolean);
-    if (links.length) NATIVE.begin(links.join('\n')); else NATIVE.end();
+    if (links()) NATIVE.begin(told = links()); else NATIVE.end();
   }
   Object.assign(ui, { sel: null, draft: null });
   if (!rooms.size) { ui.step = 'hello'; geo.stop(); }
@@ -362,12 +490,29 @@ function leaveLocally(r) {
   later();
 }
 
-/** Addresses: #join=CODE, #t=ONE-TIME-TICKET, #g=GROUP&p=PERSON, #demo */
+/**
+ * Leaving is finished only when the server says so, because only then is
+ * everything deleted there. Without a connection it is kept and done later.
+ */
+function finishLeaving(seat, first) {
+  const live = new Live(seat, (d) => {
+    if (d.t === 'state') live.now({ t: 'leave', places: seat.places });
+    if (d.t !== 'out') return;
+    live.close();
+    saved.leaving = saved.leaving.filter((x) => x.gid !== seat.gid);
+    keep();
+    toast(t('leftDone', { g: seat.name }), { ic: 'check', ms: 5000 });
+  });
+  if (first) setTimeout(() => saved.leaving.some((x) => x.gid === seat.gid) && toast(t('leftLater', { g: seat.name }), { ic: 'offline', ms: 8000 }), 4000);
+}
+
+/** Addresses: #join=CODE, #t=ONE-TIME-TICKET, #g=GROUP&p=PERSON, #sos, #demo */
 async function address() {
   const q = new URLSearchParams(location.hash.slice(1));
   if (!location.hash) return;
   history.replaceState(null, '', location.pathname);
   if (q.has('demo')) return ACT.demo();
+  if (q.has('sos')) return nativeSos();
   if (q.has('join')) return look(q.get('join'));
   if (q.has('t')) {
     const ticket = q.get('t');
@@ -389,13 +534,17 @@ async function address() {
 }
 
 async function look(text) {
-  const code = (String(text).match(/join=([0-9A-Za-z-]+)/)?.[1] || String(text)).toUpperCase().replace(/[^0-9A-Z]/g, '');
-  const known = saved.seats.find((s) => s.gid === code.slice(0, 6));
+  const raw = String(text).trim(), four = /^\d{4}$/.test(raw);
+  const code = four ? raw : (raw.match(/join=([0-9A-Za-z-]+)/)?.[1] || raw).toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const known = !four && saved.seats.find((s) => s.gid === code.slice(0, 6));
   if (known) { saved.at = known.gid; ui.step = null; closeAll(); return later(); }
-  Object.assign(ui, { step: 'code', busy: true, err: '', code });
+  Object.assign(ui, { step: 'code', busy: true, err: '', code, byLink: !four });
   later();
-  const r = code.length === 12 ? await call(`/api/invite/${code}`) : { error: 'badcode' };
-  Object.assign(ui, { busy: false, err: r.error || '', ...(!r.error && { step: 'join', peek: r }) });
+  const r = four ? await call(`/api/code/${code}`) : code.length === 12 ? await call(`/api/invite/${code}`) : { error: 'badcode' };
+  const seat = r.code && saved.seats.find((s) => s.gid === r.code.slice(0, 6));
+  if (seat) { saved.at = seat.gid; Object.assign(ui, { step: null, busy: false, digits: '' }); return later(); }
+  if ($('#pin')) $('#pin').value = '';
+  Object.assign(ui, { busy: false, digits: '', err: r.error === 'badcode' && four ? 'badpin' : r.error || '', ...(!r.error && { step: 'join', peek: r, code: r.code || code }) });
   if (r.members?.some((m) => m.color === saved.who.color)) saved.who.color = COLORS.find((c) => !r.members.some((m) => m.color === c)) || saved.who.color;
   later();
 }
@@ -409,31 +558,54 @@ function near(r, m) {
 }
 const streets = new Map();
 
-function status(r, m) {
+/** Nobody should mistake an old position for a live one. */
+const stale = (r, m) => !!m.loc && !m.fake && r.now - m.loc.ts > STALE;
+/** How they are moving right now: walk, run, bike, car or ship. */
+function moving(r, m) {
+  const l = m.loc;
+  if (!l?.mv || m.fake || m.mode !== 'precise' || r.now - l.ts > 90e3) return null;
+  return r.ships.get(m.id) ? 'ship' : l.mv;
+}
+const MOVES = { walk: 'mvWalk', run: 'mvRun', bike: 'mvBike', car: 'mvCar', ship: 'mvShip' };
+
+function status(r, m, brief) {
   const l = m.loc, now = r.now;
   if (m.sos) return { text: t('needsHelp'), ic: 'sos', hot: true };
   if (m.mode === 'paused') return { text: t('paused'), ic: 'pause', dim: true };
   if (!l) return { text: t('noLoc'), ic: 'offline', dim: true };
-  if (m.mode === 'approx') return { text: t('roughHere'), ic: 'rough' };
-  const p = r.places.find((x) => x.id === m.place);
-  const since = m.since && now - m.since > 5 * MIN ? when(m.since, now) : '';
-  if (p) return { text: since ? `${p.name} · ${t('since', { t: since })}` : p.name, ic: p.icon };
-  if (l.spd > 2.2 && now - l.ts < 2 * MIN) return { text: t('moving', { s: fast(l.spd) }), ic: 'go' };
+  if (m.fake) return { text: t('byHand'), ic: 'hand' };
+  const old = stale(r, m), p = r.places.find((x) => x.id === m.place);
+  if (m.mode === 'approx') return old ? { text: t('lastRough', { t: since(l.ts, now) }), ic: 'clock' } : { text: t('roughHere'), ic: 'rough' };
   const s = near(r, m);
+  if (old) return { text: brief && (p || s) ? t('lastPlace', { p: p?.name || s }) : p || s ? t('lastAt', { p: p?.name || s, t: since(l.ts, now) }) : t('lastSignal', { t: since(l.ts, now) }), ic: 'clock' };
+  const mv = moving(r, m);
+  if (mv && !p) return { text: t(MOVES[mv], { s: fast(l.spd || 0) }), ic: mv, go: true };
+  const from = m.since && now - m.since > 5 * MIN ? when(m.since, now) : '';
+  if (p) return { text: from ? `${p.name} · ${t('since', { t: from })}` : p.name, ic: p.icon };
+  if (l.spd > 2.2 && now - l.ts < 2 * MIN) return { text: t('moving', { s: fast(l.spd) }), ic: 'go' };
   if (s) return { text: t('near', { s }), ic: 'pin' };
-  if (since) return { text: t('hereSince', { t: since }), ic: 'pin' };
+  if (from) return { text: t('hereSince', { t: from }), ic: 'pin' };
   const me = here(r);
   return { text: me && m.id !== r.seat.mid ? t('away', { d: far(dist(me, l)) }) : t('updated', { t: ago(l.ts, now) }), ic: 'pin' };
 }
 
-/** Where I am: this phone's own fix when it's fresh, else what the group last heard. */
-const here = (r) => (geo.fix && geo.state === 'on' && !r.seat.demo ? geo.fix : r.mine?.loc) || null;
+/** The bubble over somebody's face: when they got here, or when they left. */
+function bubble(r, m) {
+  if (!m.loc || m.sos || m.fake || m.mode !== 'precise') return '';
+  const me = m.id === r.seat.mid, now = r.now;
+  if (m.since && (m.place || (!moving(r, m) && now - m.since > 5 * MIN))) return now - m.since < DAY ? t(me ? 'bArrivedMe' : 'bArrived', { t: clock(m.since) }) : '';
+  return m.off && now - m.off.ts < 6 * HOUR ? t(me ? 'bLeftMe' : 'bLeft', { t: clock(m.off.ts) }) : '';
+}
 
-const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', battery: 'battery' };
+/** Where I am: this phone's own fix when it's fresh, else what the group last heard. */
+const here = (r) => (geo.fix && geo.state === 'on' && !r.seat.demo && !r.me?.fake ? geo.fix : r.mine?.loc) || null;
+
+const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', battery: 'battery', emoji: 'smile' };
 const said = (e) => ({
   arrive: () => t('evArrive', { n: e.name, p: e.place }), leave: () => t('evLeave', { n: e.name, p: e.place }), checkin: () => e.text,
   join: () => t('evJoin', { n: e.name }), left: () => t('evLeft', { n: e.name }), sos: () => t('evSos', { n: e.name }),
   safe: () => t('evSafe', { n: e.name }), battery: () => t('evBattery', { n: e.name, b: e.bat }),
+  emoji: () => (!e.to ? t('evEmoji', { n: e.name, e: e.e }) : e.to === room()?.seat.mid ? t('evEmojiYou', { n: e.name, e: e.e }) : t('evEmojiTo', { n: e.toName, e: e.e })),
 }[e.type]?.() || '');
 
 const cell = (l) => (l?.bat == null ? '' : html`<span class="cell${l.bat <= 15 && !l.chg ? ' low' : ''}"><svg viewBox="0 0 26 12" aria-hidden="true"><rect x="1" y="1" width="20" height="10" rx="3"/><rect class="lvl" x="3" y="3" width="${Math.max(1.5, (16 * l.bat) / 100).toFixed(1)}" height="6" rx="1.4"/><path d="M23.6 4.2v3.6"/></svg>${l.bat}%</span>`);
@@ -448,30 +620,34 @@ const btn = (label, act, cls = '', extra = '') => html`<button class="btn ${cls}
 /** The one thing worth doing next, never a pile of nags. */
 function nextStep(r) {
   if (r.seat.demo) return '';
-  const wants = r.seat.share !== false && r.me?.mode !== 'paused';
+  const wants = r.seat.share !== false && sharing(r) !== 'paused' && !r.me?.fake;
   if (wants && geo.state === 'denied') return card('lock', t('blocked'), t(NATIVE ? 'nbLocWhy' : IOS ? 'blockedIos' : ANDROID ? 'blockedAndroid' : 'blockedPc'), NATIVE ? btn(t('nbAllow'), 'nativeAsk', 'main', 'location') : '');
   if (wants && geo.state === 'off') return card('locate', t('shareAsk'), t('shareWhy'), btn(t('shareOn'), 'geoOn', 'main'));
   if (r.members.size < 2) return card('invite', t('alone'), t('aloneWhy'), btn(t('inviteBtn'), 'invite', 'main'));
-  if (wants && !bgOn(r) && !saved.later.bg && PHONE) {
+  if (NATIVE && APP < 2) return card('download', t('newApp'), t('newAppWhy'), html`<a class="btn main" href="${apk()}">${t('newAppBtn')}</a>`);
+  if (wants && !bgOn(r) && !(saved.later.bg > Date.now() - (NATIVE ? DAY : 90 * DAY)) && PHONE) {
     return card('background', t('bgCard'), t(ANDROID && !NATIVE ? 'appWhy' : 'bgCardWhy'), [btn(ANDROID && !NATIVE ? t('appGet') : t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'bg')]);
   }
   if (pushState() === 'off' && !saved.later.push) return card('bell', t('pushCard'), t('pushCardWhy'), [btn(t('allow'), 'alertsOn', 'main'), btn(t('later'), 'later', '', 'push')]);
   return '';
 }
+/** The first version of the Android app can't download by itself, so there the link has to open in the browser. */
+const apk = () => (APP === 1 ? `${location.protocol}//update@${location.host}/parea.apk` : '/parea.apk');
 const bgOn = (r) => (NATIVE ? saved.bg && !!phone().on : !!(r.me?.ot && (r.me.pinged || r.me.line)));
 
 function peopleTab(r) {
-  const mode = r.me?.mode || 'precise', off = r.seat.share === false && !r.seat.demo && !bgOn(r);
-  const line = off ? t('viewOnly') : mode === 'paused' ? (r.me.resume ? t('pausedUntil', { t: when(r.me.resume, r.now) }) : t('sharingPaused'))
-    : geo.state === 'looking' && !r.mine?.loc ? t('noGps') : mode === 'approx' ? t('sharingRough') : t('sharingExact');
+  const mode = sharing(r), waits = hanging(r, 'mode'), off = r.seat.share === false && !r.seat.demo && !bgOn(r), hand = r.me?.fake;
+  const line = off ? t('viewOnly') : hand ? t('byHand') : waits ? t(mode === 'paused' ? 'pausePending' : 'modePending')
+    : mode === 'paused' ? (r.me?.resume ? t('pausedUntil', { t: when(r.me.resume, r.now) }) : t('sharingPaused'))
+      : geo.state === 'looking' && !r.mine?.loc ? t('noGps') : mode === 'approx' ? t('sharingRough') : t('sharingExact');
   return html`${nextStep(r)}
     <div class="rows">
       ${r.mine && html`<div class="person self" data-k="self"><button class="hit" data-do="person" data-id="${r.seat.mid}">${face(r.mine, mode === 'paused' ? 'off' : '')}<span class="txt"><b>${t('you')}</b><span class="sub">${line}</span></span></button>
-        <button class="chip m-${mode}" data-do="${off ? 'shareHere' : 'mode'}">${icon(off ? 'play' : mode === 'paused' ? 'pause' : mode === 'approx' ? 'rough' : 'exact')}${off ? t('shareHere') : t(mode === 'paused' ? 'paused' : mode === 'approx' ? 'rough' : 'exact')}</button></div>`}
+        <button class="chip m-${mode}" data-do="${off ? 'shareHere' : 'mode'}">${icon(off ? 'play' : hand ? 'hand' : mode === 'paused' ? 'pause' : mode === 'approx' ? 'rough' : 'exact')}${off ? t('shareHere') : t(mode === 'paused' ? 'paused' : mode === 'approx' ? 'rough' : 'exact')}</button></div>`}
       ${others(r).map((m) => {
-        const s = status(r, m), old = !m.loc || r.now - m.loc.ts > 30 * MIN;
-        return html`<button class="person${old && !m.sos ? ' old' : ''}" data-k="${m.id}" data-do="person" data-id="${m.id}">${face(m)}<span class="txt"><b>${m.name}</b><span class="sub${s.hot ? ' hot' : ''}">${icon(s.ic)}<span>${s.text}</span></span></span>
-          <span class="end">${m.loc && html`<span>${ago(m.loc.ts, r.now)}</span>`}${cell(m.loc)}</span></button>`;
+        const s = status(r, m, true), old = !m.loc || stale(r, m);
+        return html`<button class="person${old && !m.sos ? ' old' : ''}" data-k="${m.id}" data-do="person" data-id="${m.id}">${face(m)}<span class="txt"><b>${m.name}</b><span class="sub${s.hot ? ' hot' : ''}">${icon(s.ic, s.go ? `mv ${s.ic}` : '')}<span>${s.text}</span></span></span>
+          <span class="end">${m.loc && !m.fake && html`<span>${ago(m.loc.ts, r.now)}</span>`}${cell(m.loc)}</span></button>`;
       })}
     </div>
     ${r.members.size > 1 && html`<button class="btn wide" data-do="invite">${icon('invite')}${t('inviteBtn')}</button>`}`;
@@ -497,41 +673,54 @@ function activityTab(r) {
 }
 
 function personPane(r, m) {
-  const mine = m.id === r.seat.mid, s = status(r, m), me = here(r), l = m.loc;
+  const mine = m.id === r.seat.mid, s = status(r, m), me = here(r), l = m.loc, old = stale(r, m);
   const fact = (k, v) => v && html`<div><dt>${k}</dt><dd>${v}</dd></div>`;
-  return html`<div class="who"><button class="round flat" data-do="back" aria-label="${t('back')}">${icon('back')}</button>${face(m, 'mid')}<div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}</p></div></div>
-    ${l && html`<dl class="facts">
-      ${s.ic !== 'pin' && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m))}
+  const off = m.off && r.now - m.off.ts < DAY && !m.place && fact(m.off.place ? t('leftFrom', { p: m.off.place }) : t('leftSpot'), when(m.off.ts, r.now));
+  const in_ = m.since && (m.place || (!moving(r, m) && r.now - m.since > 5 * MIN)) && fact(t('arrivedAt'), when(m.since, r.now));
+  return html`<div class="who"><button class="round flat" data-do="back" aria-label="${t('back')}">${icon('back')}</button>
+      ${mine ? html`<button class="mine" data-do="myPhoto" aria-label="${t('photoMine')}">${face(m, 'mid')}<i>${icon('camera')}</i></button>` : face(m, 'mid')}
+      <div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}</p></div>
+      ${!mine && m.mode === 'precise' && !m.fake && html`<button class="round flat${ui.fixing ? ' spin' : ''}" data-do="refresh" data-id="${m.id}" aria-label="${t('refreshOne')}">${icon('refresh')}</button>`}</div>
+    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t('staleWhy')}</span></p>`}
+    ${l && !m.fake && html`<dl class="facts">
+      ${s.ic !== 'pin' && !old && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m))}
       ${!mine && me && fact(t('distance'), far(dist(me, l)))}
-      ${fact(t('seen'), ago(l.ts, r.now))}
-      ${l.spd > 2.2 && r.now - l.ts < 2 * MIN && fact(t('speed'), fast(l.spd))}
+      ${fact(t('seen'), since(l.ts, r.now))}${m.mode === 'precise' && !m.sos && (in_ || off)}
+      ${l.spd > 2.2 && r.now - l.ts < 90e3 && fact(t('speed'), fast(l.spd))}
       ${l.bat != null && fact(t('battery'), html`${l.bat}%${l.chg && ` · ${t('charging')}`}`)}</dl>`}
-    ${!mine && html`<div class="row two">${l ? html`<a class="btn main" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lon}">${icon('go')}${t('directions')}</a>` : ''}<button class="btn" data-do="nudge" data-id="${m.id}">${icon('ask')}${t('askWhere')}</button></div>`}
+    ${!mine && html`<div class="row two">${l ? html`<a class="btn main" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lon}">${icon('go')}${t('directions')}</a>` : ''}<button class="btn" data-do="nudge" data-id="${m.id}">${icon('ask')}${t('askWhere')}</button></div>
+      <h3>${t('emojiOne', { n: m.name })}</h3>${emojiRow(m.id)}`}
     <h3>${t('route')}</h3>${timeline(r, m)}
+    ${r.me?.owner && !mine && html`<div class="list">${toggle(r.me.granted?.includes(m.id), 'allowHand', m.id, t('handAllow'), t('handAllowWhy'))}</div>`}
     ${r.me?.admin && !mine && html`<button class="btn wide quiet" data-do="kick" data-id="${m.id}">${icon('remove')}${t('removePerson')}</button>`}`;
 }
+
+const emojiRow = (to) => html`<div class="emojis">${EMOJI.slice(0, 7).map((e) => html`<button data-do="emoji" data-v="${e}" data-id="${to}">${e}</button>`)}<button data-do="emojiMore" data-id="${to}" aria-label="${t('emojiOther')}">${icon('plus')}</button></div>`;
 
 function timeline(r, m) {
   const got = r.routes[m.id];
   if (!got) return html`<p class="empty">…</p>`;
   if (got.off) return html`<p class="empty">${t('routeOff', { n: m.name })}</p>`;
   if (m.mode !== 'precise' && m.id !== r.seat.mid) return html`<p class="empty">${t('routeHidden', { n: m.name })}</p>`;
-  got.segs ||= segments(got.pts, r.now);
-  if (!got.segs.length) return html`<p class="empty">${t('routeNone')}</p>`;
-  return html`<ol class="line">${got.segs.map((s, i) => [s, i]).reverse().map(([s, i]) => {
+  const segs = visits(segments(got.pts, r.now), r.places, m.fake || m.mode !== 'precise' ? null : m);
+  if (!segs.length) return html`<p class="empty">${t('routeNone')}</p>`;
+  return html`<ol class="line">${segs.map((s, i) => [s, i]).reverse().map(([s, i]) => {
     const span = s.open ? t('since', { t: when(s.start, r.now) }) : `${when(s.start, r.now)}–${clock(s.end)}`;
     if (s.kind === 'gap') return html`<li class="gap"><p>${t('gap')}</p><time>${span}</time></li>`;
     if (s.kind === 'trip') return html`<li class="trip"><p>${t('trip', { d: far(s.m) })}${s.top > 4.2 && html`<span>, ${t('top', { s: fast(s.top) })}</span>`}</p><time>${lasted(s.end - s.start)}</time></li>`;
-    const p = r.places.map((x) => [dist(x, s), x]).filter(([d, x]) => d <= x.r + 40).sort((a, b) => a[0] - b[0])[0]?.[1];
-    return html`<li class="stop"><button data-do="stopAt" data-i="${i}" data-id="${m.id}"><p>${p ? p.name : s.open ? t('stopNow') : t('stop')}</p><time>${span}${!s.open && html` · ${lasted(s.end - s.start)}`}</time></button></li>`;
+    return html`<li class="stop"><button data-do="stopAt" data-lat="${s.lat}" data-lon="${s.lon}" data-k="${i}"><p>${s.place ? s.place.name : s.open && !stale(r, m) ? t('stopNow') : t('stop')}</p><time>${span}${!s.open && html` · ${lasted(s.end - s.start)}`}</time></button></li>`;
   })}</ol>`;
 }
 
 function placePane() {
   const d = ui.draft;
+  if (d.hand) {
+    return html`<div class="form"><h2>${t('handTitle')}</h2><p class="sub">${t('handPick')}</p><p class="hint">${t('handWhy')}</p>
+      <div class="row two"><button class="btn" data-do="cancelPlace">${t('cancel')}</button><button class="btn main" data-do="handHere">${t('handHere')}</button></div></div>`;
+  }
   return html`<div class="form"><h2>${t(d.id ? 'editPlace' : 'addPlace')}</h2><p class="sub">${t('movePin')}</p>
     <label>${t('placeName')}<input id="placeName" maxlength="30" autocomplete="off" placeholder="${t('placeHint')}" value="${d.name}"></label>
-    <div class="icons" role="group">${PLACE_ICONS.map((i) => html`<button class="${i === d.icon ? 'on' : ''}" data-do="placeIcon" data-v="${i}" aria-label="${i}" aria-pressed="${String(i === d.icon)}">${icon(i)}</button>`)}</div>
+    <div class="icons" role="group">${PLACE_ICONS.map((i) => html`<button class="${i === d.icon ? 'on' : ''}" data-do="placeIcon" data-v="${i}" aria-label="${t(`i_${i}`)}" aria-pressed="${String(i === d.icon)}">${icon(i)}</button>`)}</div>
     <label>${t('size')} <output>${far(d.r)}</output><input id="placeSize" type="range" min="75" max="1000" step="25" value="${d.r}"></label>
     <div class="row two"><button class="btn" data-do="cancelPlace">${t('cancel')}</button><button class="btn main" data-do="savePlace">${t('save')}</button></div>
     ${d.id && html`<button class="btn wide quiet" data-do="deletePlace">${icon('trash')}${t('deletePlace')}</button>`}</div>`;
@@ -542,7 +731,7 @@ function placePane() {
 const whoForm = (extra) => html`<label>${t('name')}<input id="whoName" maxlength="24" autocomplete="given-name" value="${saved.who.name}"></label>${extra}
   <fieldset><legend>${t('colour')}</legend><div class="swatches">${COLORS.map((c) => {
     const used = ui.peek?.members.some((m) => m.color === c);
-    return html`<button type="button" data-do="colour" data-v="${c}" data-c="${c}" class="${c === saved.who.color ? 'on' : ''}" ${used ? 'disabled' : ''} aria-label="${c}" aria-pressed="${String(c === saved.who.color)}">${c === saved.who.color && icon('check')}</button>`;
+    return html`<button type="button" data-do="colour" data-v="${c}" data-c="${c}" class="${c === saved.who.color ? 'on' : ''}" ${used ? 'disabled' : ''} aria-label="${t(`c_${c}`)}" aria-pressed="${String(c === saved.who.color)}">${c === saved.who.color && icon('check')}</button>`;
   })}</div></fieldset>
   <div class="photo">${face({ name: saved.who.name || '?', ...saved.who }, 'mid')}<button type="button" class="btn" data-do="photo">${icon('camera')}${t(saved.who.photo ? 'photoChange' : 'photoAdd')}</button>${saved.who.photo && html`<button type="button" class="btn" data-do="noPhoto">${t('photoRemove')}</button>`}</div>`;
 
@@ -550,8 +739,13 @@ function welcome() {
   const err = ui.err && html`<p class="err" role="alert">${t(ui.err)}</p>`;
   const top = html`<button type="button" class="round flat" data-do="stepBack" aria-label="${t('back')}">${icon('back')}</button>`;
   const inApp = IN_APP && html`<div class="card"><span class="ci">${icon('info')}</span><div><p>${t('inApp', { b: IOS ? 'Safari' : 'Chrome' })}</p><div class="acts">${btn(t('copyLink'), 'copyHere')}</div></div></div>`;
-  if (ui.step === 'code') return html`<form class="step" data-form="code">${top}<h1>${t('codeTitle')}</h1><p>${t('codeHint')}</p>${err}
-    <label>${t('codeLabel')}<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${ui.code || ''}"></label><button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('next')}</button></form>`;
+  if (ui.step === 'code') {
+    const digits = [...(ui.digits || '')];
+    return html`<form class="step" data-form="code">${top}<h1>${t('codeTitle')}</h1>${err}
+      ${ui.byLink ? html`<label data-k="link">${t('codeLabel')}<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${ui.code || ''}"></label>`
+        : html`<p data-k="hint">${t('codeHint')}</p><div class="pin" data-k="pin"><input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" aria-label="${t('pin')}">${[0, 1, 2, 3].map((i) => html`<i class="${digits[i] ? 'full' : i === digits.length ? 'next' : ''}">${digits[i] || ''}</i>`)}</div>`}
+      <button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('next')}</button><button type="button" class="btn wide quiet" data-do="codeKind">${t(ui.byLink ? 'havePin' : 'haveLink')}</button></form>`;
+  }
   if (ui.step === 'join') return html`<form class="step" data-form="join">${top}<h1>${t('joinTitle', { g: ui.peek.group })}</h1>
     <div class="crowd">${ui.peek.members.slice(0, 7).map((m) => face(m, 'sm'))}<span>${ui.peek.members.map((m) => m.name).slice(0, 4).join(', ')}${ui.peek.members.length > 4 ? ` +${ui.peek.members.length - 4}` : ''}</span></div>${inApp}
     <h2>${t('youTitle')}</h2>${whoForm()}<p class="promise">${icon('shield')}<span>${t('promise')}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('join')}</button></form>`;
@@ -581,14 +775,14 @@ function render() {
   document.body.dataset.me = r?.mine?.color || saved.who.color;
   if (ui.step) { patch($('#steps'), welcome()); for (const d of stack) d.redraw(); return; }
 
-  const wait = r.live.link !== 'on';
+  const wait = !connected(r);
   const helped = [...r.members.values()].filter((m) => m.sos);
   patch($('#top'), html`<button class="pill" data-do="groups" aria-label="${t('menu')}: ${r.group.name}"><span class="nm">${r.group.name}</span>${icon('down')}</button><span class="gap"></span>
-    <button class="round" data-do="invite" aria-label="${t('inviteBtn')}">${icon('invite')}</button><button class="round" data-do="settings" aria-label="${t('settings')}">${icon('gear')}</button>`);
+    ${r.members.size > 1 && html`<button class="round${ui.fixing ? ' spin' : ''}" data-do="refresh" aria-label="${t('refresh')}">${icon('refresh')}</button>`}<button class="round" data-do="invite" aria-label="${t('inviteBtn')}">${icon('invite')}</button><button class="round" data-do="settings" aria-label="${t('settings')}">${icon('gear')}</button>`);
   patch($('#notes'), html`${r.seat.demo && html`<div class="note" data-k="demo"><span>${t('demoBar')}</span><button data-do="demoEnd">${t('demoEnd')}</button></div>`}
     ${wait && html`<div class="note" data-k="net">${icon('offline')}<span>${t(r.live.link === 'connecting' && !r.members.size ? 'connecting' : 'offline')}</span></div>`}
-    ${helped.map((m) => (m.id === r.seat.mid ? html`<div class="note sos" data-k="sos-me"><span>${t('sosOn')}</span><button data-do="sosEnd">${t('sosEnd')}</button></div>`
-      : html`<div class="note sos" data-k="sos-${m.id}">${icon('sos')}<span>${t('sosFrom', { n: m.name })}</span><button data-do="person" data-id="${m.id}">${t('show')}</button></div>`))}
+    ${sosNote(r)}${r.me?.fake && html`<div class="note" data-k="hand">${icon('hand')}<span>${t('handOn')}</span><button data-do="handEnd">${t('handEnd')}</button></div>`}
+    ${helped.filter((m) => m.id !== r.seat.mid).map((m) => html`<div class="note sos" data-k="sos-${m.id}">${icon('sos')}<span>${t('sosFrom', { n: m.name })}</span><button data-do="person" data-id="${m.id}">${t('show')}</button></div>`)}
     ${noMap && html`<div class="note" data-k="nomap"><span>${t('noMap')}</span></div>`}`);
 
   document.documentElement.style.setProperty('--notes', `${$('#notes').childElementCount ? $('#notes').offsetHeight + 10 : 0}px`);
@@ -596,20 +790,37 @@ function render() {
   $('#sheet').dataset.pane = pane;
   patch($('#tabs'), pane !== 'tabs' ? '' : html`${['people', 'places', 'activity'].map((k) => html`<button role="tab" aria-selected="${String(ui.tab === k)}" class="${ui.tab === k ? 'on' : ''}" data-do="tab" data-v="${k}">${t(k)}</button>`)}`);
   patch($('#panel'), ui.draft ? placePane() : m ? personPane(r, m) : ui.tab === 'places' ? placesTab(r) : ui.tab === 'activity' ? activityTab(r) : peopleTab(r));
-  patch($('#acts'), html`<button class="btn sosbtn" data-do="sos">${t('sos')}</button><button class="btn main" data-do="checkin">${icon('chat')}${t('checkin')}</button><span class="gap"></span>
+  patch($('#acts'), html`<button class="btn sosbtn" data-do="sos">${t('sos')}</button><button class="btn main" data-do="checkin">${icon('smile')}${t('checkin')}</button><span class="gap"></span>
     <button class="round" data-do="fit" aria-label="${t('fit')}">${icon('all')}</button><button class="round" data-do="locate" aria-label="${t('locate')}">${icon('locate')}</button>`);
   for (const d of stack) d.redraw();
   drawMap(r, dark);
+  $('#grab').setAttribute('aria-label', t('expand'));
+  $('#tabs').dataset.on = ['people', 'places', 'activity'].indexOf(ui.tab);
+}
+
+/** What has really happened with my SOS so far. Never "sent" on a guess. */
+function sosNote(r) {
+  const q = todo(r).sos, mine = r.mine;
+  const note = (k, lines, act, label) => html`<div class="note sos" data-k="sos-me" data-now="${k}">${icon('sos')}<span>${lines.map((x) => html`<span>${x}</span>`)}</span><button data-do="${act}">${label}</button></div>`;
+  if (q?.on) return note('waiting', [hanging(r, 'sos') && Date.now() - q.at > 1200 ? t('sosOffline') : t('sosSending')], 'sosDrop', t('cancel'));
+  if (q && r.me?.sos) return note('ending', [t('sosEnding')], 'sosEnd', t('sosEnd'));
+  if (!(r.me?.sos || (r.seat.demo && mine?.sos))) return '';
+  const all = others(r), got = all.filter((m) => r.me.rang?.includes(m.id)), rest = all.filter((m) => !got.includes(m)), names = (l) => l.map((m) => m.name).join(', ');
+  const l = mine?.loc, seen = !l ? t('sosBlind') : r.now - l.ts > 2 * MIN ? t('sosOld', { t: since(l.ts, r.now) }) : t('sosSee');
+  return note('on', [!all.length ? t('sosAlone') : got.length ? t('sosGot', { n: names(got) }) : t('sosNobody'), got.length && rest.length ? t('sosWait', { n: names(rest) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'));
 }
 
 function drawMap(r, dark) {
   const people = [...r.members.values()].map((m) => {
-    const own = m.id === r.seat.mid, mode = own ? r.me?.mode : m.mode;
-    const l = own && mode !== 'paused' && mode !== 'approx' && r.seat.share !== false ? here(r) : m.loc;
+    const own = m.id === r.seat.mid, mode = own ? sharing(r) : m.mode;
+    const l = own && mode === 'precise' && !m.fake && r.seat.share !== false ? here(r) : m.loc;
     if (!l || mode === 'paused') return null;
-    const moving = l.spd > 2.2 && r.now - l.ts < 2 * MIN, old = r.now - l.ts > 30 * MIN;
-    return { id: m.id, name: m.name, color: m.color, photo: m.photo, lat: l.lat, lon: l.lon, acc: l.acc, me: own, sos: m.sos, rough: mode === 'approx', old: old && !own, at: mode === 'precise' ? r.places.find((x) => x.id === m.place) : null,
-      tag: moving && !own ? `${m.name} · ${fast(l.spd)}` : old && !own ? `${m.name} · ${ago(l.ts, r.now)}` : own ? t('me') : m.name };
+    const afloat = m.loc?.mv && view?.afloat(l);
+    if (typeof afloat === 'boolean' && r.ships.get(m.id) !== afloat) { r.ships.set(m.id, afloat); later(); }
+    const mv = m.sos ? null : moving(r, m), age = m.fake ? 0 : r.now - l.ts - (own && l === geo.fix ? r.skew : 0), old = age > STALE, mood = r.moods.get(m.id);
+    return { id: m.id, name: m.name, color: m.color, photo: m.photo, lat: l.lat, lon: l.lon, acc: l.acc, me: own, sos: m.sos, rough: mode === 'approx', old, mv, at: mode === 'precise' ? r.places.find((x) => x.id === m.place) : null,
+      say: bubble(r, m), mood: mood?.until > Date.now() ? mood : null,
+      tag: `${own ? t('me') : m.name}${age > 90e3 ? ` · ${ago(l.ts, r.now)}` : mv && !own ? ` · ${fast(l.spd || 0)}` : ''}` };
   }).filter(Boolean);
 
   if (!view && !noMap) {
@@ -629,14 +840,14 @@ function drawMap(r, dark) {
   let route = null;
   const got = ui.sel && r.routes[ui.sel];
   if (got?.pts?.length) {
-    got.segs ||= segments(got.pts, r.now);
+    const segs = segments(got.pts, r.now);
     const lines = [[]];
     got.pts.forEach((p, i) => {
       const q = got.pts[i - 1];
       if (q && p[0] - q[0] > 20 * MIN && dist({ lat: p[1], lon: p[2] }, { lat: q[1], lon: q[2] }) > 400) lines.push([]);
       lines.at(-1).push([p[2], p[1]]);
     });
-    route = { color: r.members.get(ui.sel)?.color, lines: lines.filter((l) => l.length > 1), stops: got.segs.filter((s) => s.kind === 'stop') };
+    route = { color: r.members.get(ui.sel)?.color, lines: lines.filter((l) => l.length > 1), stops: segs.filter((s) => s.kind === 'stop') };
   }
   view.update({ people, places: r.places, sel: ui.sel, route, draft: ui.draft });
   if (!fitted && people.length && !ui.draft) { fitted = true; pads(); view.fit(people, 15.5); }
@@ -738,39 +949,57 @@ function qr(text) {
   const n = q.getModuleCount();
   let d = '';
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
-  return html`<svg class="qr" viewBox="-2 -2 ${n + 4} ${n + 4}" role="img" aria-label="QR"><path d="${d}"/></svg>`;
+  return html`<svg class="qr" viewBox="-2 -2 ${n + 4} ${n + 4}" role="img" aria-label="${t('qrLabel')}"><path d="${d}"/></svg>`;
 }
 
 const inviteLink = (r) => `${location.origin}/#join=${r.group.code}`;
 const pretty = (code) => (code.match(/.{1,4}/g) || []).join('-');
 
 const DIALOG = {
-  invite: (r) => html`${head(t('inviteTitle', { g: r.group.name }))}${r.group.code && qr(inviteLink(r))}<p class="code">${pretty(r.group.code)}</p>
-    <div class="row two"><button class="btn main" data-do="shareLink">${icon('share')}${t('shareLink')}</button><button class="btn" data-do="copyInvite">${icon('copy')}${t('copyLink')}</button></div>
-    <p class="hint">${t('inviteWhy')}</p>${r.me?.admin && html`<button class="btn wide quiet" data-do="recode">${icon('refresh')}${t('newCode')}</button>`}`,
+  invite: (r) => {
+    const p = ui.pin?.gid === r.seat.gid ? ui.pin : null, live = p?.until > r.now;
+    if (p?.until && !live) { ui.pin = null; r.send({ t: 'short' }); }          // expired while it was on screen
+    return html`${head(t('inviteTitle', { g: r.group.name }))}
+      <div class="digits" role="img" aria-label="${t('pinShow')}: ${live ? [...p.code].join(' ') : ''}">${[0, 1, 2, 3].map((i) => html`<b data-k="${i}${live ? p.code : ''}">${live ? p.code[i] : '·'}</b>`)}</div>
+      <p class="hint mid">${live ? t('pinUntil', { t: clock(p.until) }) : t('connecting')} ${t('pinWhy')}</p>
+      <h3>${t('orLink')}</h3><div class="row two"><button class="btn main" data-do="shareLink">${icon('share')}${t('shareLink')}</button><button class="btn" data-do="copyInvite">${icon('copy')}${t('copyLink')}</button></div>
+      ${r.group.code && qr(inviteLink(r))}<p class="code">${pretty(r.group.code)}</p>
+      <p class="hint">${t('inviteWhy')}</p>${r.me?.admin && html`<button class="btn wide quiet" data-do="recode">${icon('refresh')}${t('newCode')}</button>`}`;
+  },
 
   groups: () => html`${head(t('groups'))}<div class="rows">${[...rooms.values()].map((r) => html`<button class="person${r === room() ? ' now' : ''}" data-do="goGroup" data-id="${r.seat.gid}"><span class="faces">${[...r.members.values()].slice(0, 3).map((m) => face(m, 'sm'))}</span><span class="txt"><b>${r.group.name}</b><span class="sub">${r.members.size === 1 ? t('member1') : t('members', { n: r.members.size })}</span></span>${r === room() && icon('check')}</button>`)}</div>
     <div class="row two"><button class="btn" data-do="create">${icon('plus')}${t('newGroup')}</button><button class="btn" data-do="haveCode">${icon('link')}${t('joinOther')}</button></div>`,
 
   mode: (r) => {
-    const m = r.me?.mode, opt = (v, ic, a, b) => html`<button class="item opt${m === v ? ' on' : ''}" role="radio" aria-checked="${String(m === v)}" data-do="setMode" data-v="${v}">${icon(ic)}<span class="txt"><b>${a}</b><span class="sub">${b}</span></span>${m === v && icon('check', 'go')}</button>`;
+    const m = sharing(r), opt = (v, ic, a, b) => html`<button class="item opt${m === v ? ' on' : ''}" role="radio" aria-checked="${String(m === v)}" data-do="setMode" data-v="${v}">${icon(ic)}<span class="txt"><b>${a}</b><span class="sub">${b}</span></span>${m === v && icon('check', 'go')}</button>`;
     return html`${head(t('shareTitle'))}<div class="list" role="radiogroup">${opt('precise', 'exact', t('mExact'), t('mExactWhy'))}${opt('approx', 'rough', t('mRough'), t('mRoughWhy'))}
-      <div class="item opt${m === 'paused' ? ' on' : ''}">${icon('pause')}<span class="txt"><b>${t('mPause')}</b><span class="sub">${m === 'paused' ? (r.me.resume ? t('pausedUntil', { t: when(r.me.resume, r.now) }) : t('sharingPaused')) : t('mPauseWhy')}</span></span>${m === 'paused' && icon('check', 'go')}</div>
+      <div class="item opt${m === 'paused' ? ' on' : ''}">${icon('pause')}<span class="txt"><b>${t('mPause')}</b><span class="sub">${m !== 'paused' ? t('mPauseWhy') : hanging(r, 'mode') ? t('pausePending') : r.me.resume ? t('pausedUntil', { t: when(r.me.resume, r.now) }) : t('sharingPaused')}</span></span>${m === 'paused' && icon('check', 'go')}</div>
       <div class="pauses">${btn(t('p1h'), 'pause', '', '1')}${btn(t('pTomorrow'), 'pause', '', 'am')}${btn(t('pOff'), 'pause', '', '0')}</div></div>
       <div class="list">${toggle(r.me?.prefs.route, 'pref', 'route', t('keepRoute'), t('keepRouteWhy'))}${(PHONE || r.me?.ot) && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}</div>`;
   },
 
-  checkin: () => html`${head(t('checkinTo'))}<div class="quick">${['q1', 'q2', 'q3', 'q4'].map((k) => btn(t(k), 'say', '', t(k)))}</div>
+  checkin: () => html`${head(t('checkinTo'))}<div class="emojis all">${EMOJI.map((e) => html`<button data-do="emoji" data-v="${e}">${e}</button>`)}</div><div class="quick">${['q1', 'q2', 'q3', 'q4'].map((k) => btn(t(k), 'say', '', t(k)))}</div>
     <form class="talk" data-form="say"><input id="sayText" maxlength="140" autocomplete="off" aria-label="${t('message')}" placeholder="${t('message')}"><button class="btn main">${t('send')}</button></form>`,
 
-  sos: () => html`${head(t('sosTitle'))}<p>${t('sosWhy')}</p><button class="hold" id="hold"><span>${icon('sos')}${t('sosHold')}</span></button><p class="hint">${t('sosNote')}</p><a class="btn wide" href="tel:112">${icon('phone')}${t('call112')}</a>`,
+  emoji: (r) => { const m = r.members.get(ui.emojiTo); return html`${head(m ? t('emojiOne', { n: m.name }) : t('emojiTo'))}<div class="emojis all">${EMOJI.map((e) => html`<button data-do="emoji" data-v="${e}" data-id="${ui.emojiTo || ''}">${e}</button>`)}</div>
+    <form class="talk" data-form="emoji"><input id="emojiText" maxlength="16" autocomplete="off" aria-label="${t('emojiOther')}" placeholder="${t('emojiOther')}"><button class="btn main">${t('send')}</button></form>`; },
+
+  // The button keeps itself: redrawing it under a finger would start it over.
+  sos: () => html`${head(t('sosTitle'))}<p>${t('sosWhy')}</p><button class="hold" id="hold" data-keep><span>${icon('sos')}${t('sosHold')}</span></button><p class="hint">${t('sosNote')}</p>`,
+
+  leave: (r) => {
+    const mine = r.places.filter((p) => p.mid === r.seat.mid);
+    return html`<p class="ask">${t('leaveSure', { g: r.group.name })}</p>${mine.length > 0 && html`<div class="list">${toggle(!ui.keepPlaces, 'leaveKeep', '', t('leavePlaces'), mine.map((p) => p.name).join(', '))}</div>`}
+      <div class="row two"><button class="btn" data-do="close">${t('cancel')}</button><button class="btn bad" data-do="leaveNow">${t('leave')}</button></div>`;
+  },
 
   settings: (r) => {
     const p = pushState();
     return html`${head(t('settings'))}
-      <div class="list">${item('edit', t('profile'), '', 'profile')}${item('exact', t('shareTitle'), t(r.me?.mode === 'paused' ? 'paused' : r.me?.mode === 'approx' ? 'rough' : 'exact'), 'mode')}${PHONE && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}</div>
-      <h3>${t('alerts')}</h3><div class="list">${p !== 'app' && toggle(p === 'on', p === 'on' ? 'alertsOff' : 'alertsOn', '', t(p === 'on' ? 'alertsOn' : 'alertsOff'), { blocked: t('alertsBlocked'), ios: t('alertsIos'), no: t('alertsNo') }[p])}
-        ${toggle(r.me?.prefs.places, 'pref', 'places', t('aPlaces'))}${toggle(r.me?.prefs.checkins, 'pref', 'checkins', t('aCheckins'), t('aSos'))}</div>
+      <div class="list">${item('edit', t('profile'), '', 'profile')}${item('exact', t('shareTitle'), t(sharing(r) === 'paused' ? 'paused' : sharing(r) === 'approx' ? 'rough' : 'exact'), 'mode')}${PHONE && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}${r.me?.mayfake && !r.seat.demo && item('hand', t('handTitle'), r.me.fake ? t('handOn') : '', 'hand')}</div>
+      <h3>${t('alerts')}</h3><div class="list">${p === 'app' ? toggle(phone().alerts, 'nativeAsk', 'alerts', t('alertsName'), t(phone().alerts ? 'alertsOn' : 'alertsOff'))
+        : toggle(p === 'on', p === 'on' ? 'alertsOff' : 'alertsOn', '', t('alertsName'), { blocked: t('alertsBlocked'), ios: t('alertsIos'), no: t('alertsNo') }[p] || t(p === 'on' ? 'alertsOn' : 'alertsOff'))}
+        ${toggle(r.me?.prefs.places, 'pref', 'places', t('aPlaces'))}${toggle(r.me?.prefs.checkins, 'pref', 'checkins', t('aCheckins'), t('aSos'))}${toggle(saved.sosSound, 'sosSound', '', t('sosSound'), t('sosSoundWhy'))}${APP >= 2 && !r.seat.demo && item('sos', t('pinTitle'), t('pinWhy'), 'pinSos')}</div>
       <h3>${t('theme')}</h3>${pick('theme', saved.theme, [['auto', t('auto')], ['light', t('light')], ['dark', t('dark')]])}
       <h3>${t('language')}</h3>${pick('lang', getLang(), [['el', 'Ελληνικά'], ['en', 'English']])}
       <div class="list">${toggle(saved.awake, 'awake', '', t('awake'), t('awakeWhy'))}${canInstall() && item('download', t('install'), '', 'install')}${!r.seat.demo && item('device', t('otherDevice'), '', 'other')}</div>
@@ -787,7 +1016,7 @@ const DIALOG = {
     if (NATIVE) {
       const s = phone(), need = (ok, ic, a, b, what) => html`<div class="item">${icon(ok ? 'check' : ic, ok ? 'ok' : '')}<span class="txt"><b>${a}</b>${!ok && html`<span class="sub">${b}</span>`}</span>${!ok && btn(t('nbAllow'), 'nativeAsk', '', what)}</div>`;
       return html`${head(t('bgTitle'))}<p>${t('nbWhy')}</p><div class="list">${need(s.loc !== 'none', 'locate', t('nbLoc'), t('nbLocWhy'), 'location')}${need(s.alerts, 'bell', t('nbAlerts'), t('nbAlertsWhy'), 'alerts')}${need(s.loc === 'always', 'pin', t('nbAlways'), t('nbAlwaysWhy'), 'always')}${need(s.battery, 'battery', t('nbBattery'), t('nbBatteryWhy'), 'battery')}</div>
-        ${saved.bg && s.on ? html`<p class="good">${icon('check')}${t('nbIsOn')}</p>` : ''}<button class="btn wide ${saved.bg && s.on ? '' : 'main'}" data-do="bgSwitch" ${s.loc === 'none' ? 'disabled' : ''}>${t(saved.bg && s.on ? 'nbStop' : 'nbStart')}</button><p class="hint">${t('bgPause')}</p>`;
+        ${saved.bg && s.on ? html`<p class="good">${icon('check')}${t('nbIsOn')}</p>` : ''}<button class="btn wide ${saved.bg && s.on ? '' : 'main'}" data-do="bgSwitch" ${s.loc === 'none' ? 'disabled' : ''}>${t(saved.bg && s.on ? 'nbStop' : 'nbStart')}</button><p class="hint">${t('bgPause')}</p>${oem(s.maker)}`;
     }
     const step = (n, title, why, act) => html`<li><b>${title}</b>${why && html`<p>${why}</p>`}${act}</li>`;
     if (ANDROID) return html`${head(t('appGet'))}<p>${t('appWhy')}</p><ol class="steps">${step(1, t('appStep1'), t('appStep1Why'), html`<a class="btn main" href="/parea.apk" download="parea.apk">${icon('download')}${t('appDownload')}</a>`)}${step(2, t('appStep2'), t('appStep2Why'), ui.ticket && html`<a class="btn" href="parea://open?u=${encodeURIComponent(ui.ticket)}">${icon('play')}${t('appOpen')}</a>`)}</ol>`;
@@ -798,6 +1027,13 @@ const DIALOG = {
       <p class="hint">${t('bgPause')}</p>${r.me?.ot && html`<button class="btn wide quiet" data-do="otOff">${t('bgStop')}</button>`}`;
   },
 };
+/** Some phone makers close apps on their own; each hides the switch somewhere else. */
+function oem(maker = '') {
+  const mine = /xiaomi|redmi|poco/i.test(maker) ? 'Xiaomi' : /samsung/i.test(maker) ? 'Samsung' : /huawei|honor/i.test(maker) ? 'Huawei' : '';
+  const steps = (b) => html`<ol class="steps small">${t(`oem${b}`).split(' | ').map((x) => html`<li>${x}</li>`)}</ol>`;
+  return html`${mine && html`<h3>${t('oemTitle')}</h3><p>${t('oemWhy')}</p>${steps(mine)}${APP >= 2 && html`<button class="btn wide" data-do="nativeAsk" data-v="app">${icon('gear')}${t('oemOpen')}</button>`}`}
+    <details><summary>${t(mine ? 'oemOther' : 'oemTitle')}</summary>${['Xiaomi', 'Samsung', 'Huawei'].filter((b) => b !== mine).map((b) => html`<h3>${b}</h3>${steps(b)}`)}</details>`;
+}
 const bgLine = (r) => (NATIVE ? t(bgOn(r) ? 'nbIsOn' : 'nbRow') : r.me?.ot ? (r.me.pinged ? t('bgRowOn', { t: ago(r.me.pinged, r.now) }) : t('bgRowWait')) : t('bgRowOff'));
 const open = (name, opts) => { const r = room(); return dialog(() => (rooms.has(r?.seat.gid) || !r ? DIALOG[name](r) : ''), { cls: name, ...opts }); };
 
@@ -819,41 +1055,86 @@ const ACT = {
     closeAll();
     const r = room();
     Object.assign(ui, { sel: id, follow: true, followed: null, draft: null });
-    if (r.seat.demo || !(r.routes[id]?.got > Date.now() - MIN)) r.send({ t: 'route', of: id });
+    if (r.seat.demo) r.send({ t: 'route', of: id }); else retrace(r, id, true);
     if (ui.snap !== 'half') snap('half');
     $('#panel').scrollTop = 0;
     later();
   },
   back: () => { ui.sel = null; $('#panel').scrollTop = 0; later(); },
-  stopAt: ({ id, i }) => { ui.follow = false; view?.go(room().routes[id].segs[i], 16); },
+  stopAt: ({ lat, lon }) => { ui.follow = false; view?.go({ lat: +lat, lon: +lon }, 16); },
   nudge: ({ id }) => room().send({ t: 'nudge', to: id }),
   showSos: ({ id }) => ACT.person({ id }),
+
+  /** Ask every phone for a fresh position, then say honestly who did not answer. */
+  refresh({ id }) {
+    const r = room(), at = r.now;
+    if (ui.fixing) return;
+    const ask = others(r).filter((m) => (!id || m.id === id) && m.mode === 'precise' && !m.fake);
+    const missing = () => ask.filter((m) => !(r.members.get(m.id)?.loc?.ts > at - 2500));
+    r.send({ t: 'fix', of: id });
+    geo.now(true);
+    ui.fixing = true;
+    later();
+    let n = 0;
+    const timer = setInterval(() => {
+      const left = r.seat.demo ? [] : missing();
+      if (++n < 3 || (left.length && n < 20)) return;
+      clearInterval(timer);
+      ui.fixing = false;
+      if (ask.length) toast(left.length ? t('noAnswer', { n: left.map((m) => `${m.name}${m.loc ? ` (${since(m.loc.ts, r.now)})` : ''}`).join(', ') }) : t('refreshed'), { ic: left.length ? 'clock' : 'check', ms: left.length ? 6000 : 2500 });
+      later();
+    }, 400);
+  },
+
+  emoji: ({ v, id }, el) => { room().say({ t: 'emoji', e: v, ...(id && { to: id }) }); el?.closest('dialog')?.close(); },
+  emojiMore: ({ id }) => { ui.emojiTo = id; open('emoji'); },
   fit: () => { ui.sel = null; later(); pads(); const r = room(); view?.fit([...r.members.values()].map((m) => (m.id === r.seat.mid ? here(r) : m.loc)).filter(Boolean)); },
   locate: () => { const r = room(), me = r.me?.mode !== 'paused' && here(r); if (me) { ui.follow = false; view?.go(me, 16); } else if (geo.state === 'off' && !r.seat.demo) ACT.geoOn(); },
 
   geoOn: () => { if (NATIVE && phone().loc === 'none') NATIVE.ask('location'); else geo.start(true); },
   shareHere: () => { room().seat.share = true; keep(); geo.start(true); later(); },
-  later: (d) => { saved.later[d.v] = true; keep(); later(); },
+  later: (d) => { saved.later[d.v] = Date.now(); keep(); later(); },
   alertsOn, alertsOff,
   pref: (d) => { const r = room(); r.me.prefs[d.v] = !r.me.prefs[d.v]; r.send({ t: 'me', prefs: { [d.v]: r.me.prefs[d.v] } }); if (d.v === 'route') delete r.routes[r.seat.mid]; later(); },
 
   mode: () => open('mode'),
-  setMode: (d) => { const r = room(); r.me.mode = d.v; r.me.resume = 0; r.send({ t: 'mode', mode: d.v }); hold(); geo.start(); setTimeout(() => geo.push(true, r), 150); later(); },
+  setMode: (d) => {
+    const r = room();
+    must(r, 'mode', { mode: d.v, until: 0 });
+    hold(); geo.sync();
+    setTimeout(() => geo.push(true, r), 150);
+    later();
+  },
   pause: (d) => {
     const r = room(), am = new Date(r.now);
     am.setHours(8, 0, 0, 0);
     if (am <= r.now) am.setDate(am.getDate() + 1);
-    const until = d.v === '1' ? r.now + HOUR : d.v === 'am' ? +am : 0;
-    Object.assign(r.me, { mode: 'paused', resume: until });
-    r.send({ t: 'mode', mode: 'paused', until });
-    hold();
+    must(r, 'mode', { mode: 'paused', until: d.v === '1' ? r.now + HOUR : d.v === 'am' ? +am : 0 });
+    hold(); geo.sync();
     later();
   },
 
   checkin: () => { open('checkin'); },
-  say: (d, el) => { const text = String(d.v || '').trim(); if (!text) return; room().send({ t: 'checkin', text }); el.closest('dialog').close(); toast(t('sent'), { ic: 'check' }); },
-  sos: () => { const d = open('sos'); holdToSend(d.querySelector('#hold'), () => { d.close(); sendSos(); }); },
-  sosEnd: () => room().send({ t: 'sos', on: false }),
+  say: (d, el) => { const text = String(d.v || '').trim(); if (!text) return; room().say({ t: 'checkin', text }); el.closest('dialog').close(); },
+  sos: () => { closeAll(); const d = open('sos'); holdToSend(d.querySelector('#hold'), () => { d.close(); sendSos(); }); },
+  sosEnd: () => { for (const r of rooms.values()) if (calling(r) || r === room()) must(r, 'sos', { on: false }); if (APP >= 2) NATIVE.sos('', false); hush(); },
+  sosDrop: () => { const r = room(); must(r, 'sos', { on: false }); if (APP >= 2) NATIVE.sos('', false); if (!r.me?.sos && !connected(r)) { delete saved.todo[r.seat.gid].sos; keep(); } later(); },
+  sosSound: () => { saved.sosSound = !saved.sosSound; keep(); later(); if (APP >= 2) NATIVE.quiet(!saved.sosSound); if (saved.sosSound) morse(1, 0.3); },
+  pinSos: () => { if (phone().pin) NATIVE.pin(); else toast(t('pinHow'), { ic: 'sos', ms: 9000 }); },
+
+  /** Showing myself somewhere I choose. Only the owner of the app, and whoever they allow. */
+  hand: () => {
+    closeAll();
+    const c = here(room()) || view?.center();
+    if (!c) return;
+    Object.assign(ui, { draft: { hand: true, r: 40, ...(view ? view.center() : c) }, sel: null });
+    snap('half');
+    view?.go(c, Math.max(15, view.map.getZoom()));
+    later();
+  },
+  handHere: () => { const { lat, lon } = ui.draft; room().send({ t: 'fake', lat, lon }); ui.draft = null; later(); },
+  handEnd: () => { room().send({ t: 'fake', on: false }); setTimeout(() => geo.now(true), 300); },
+  allowHand: ({ v }) => { const r = room(), on = !r.me.granted?.includes(v); r.send({ t: 'allow', id: v, on }); },
 
   addPlace: () => { const c = view ? view.center() : here(room()); if (!c) return; Object.assign(ui, { draft: { name: '', icon: 'home', r: 150, ...c }, sel: null }); snap('half'); view?.go(c, Math.max(15, view.map.getZoom())); later(); },
   placeOpen: ({ id }) => {
@@ -875,7 +1156,7 @@ const ACT = {
   },
   deletePlace: () => { room().send({ t: 'unplace', id: ui.draft.id }); ui.draft = null; later(); },
 
-  invite: () => open('invite'),
+  invite: () => { const r = room(); if (!(ui.pin?.gid === r.seat.gid && ui.pin.until > r.now + 2 * MIN)) { ui.pin = null; r.send({ t: 'short' }); } open('invite'); },
   shareLink: async () => {
     const r = room(), text = `${t('inviteText', { g: r.group.name })} ${inviteLink(r)}`;
     if (NATIVE) return NATIVE.share(text);
@@ -889,7 +1170,8 @@ const ACT = {
   groups: () => open('groups'),
   goGroup: ({ id }) => { closeAll(); saved.at = id; keep(); Object.assign(ui, { sel: null, draft: null }); fitted = false; later(); },
   create: () => { closeAll(); Object.assign(ui, { step: 'create', err: '', peek: null }); later(); },
-  haveCode: () => { closeAll(); Object.assign(ui, { step: 'code', err: '', code: null, peek: null }); later(); },
+  haveCode: () => { closeAll(); Object.assign(ui, { step: 'code', err: '', code: null, peek: null, digits: '', byLink: false }); later(); setTimeout(() => $('#pin')?.focus(), 60); },
+  codeKind: () => { Object.assign(ui, { byLink: !ui.byLink, err: '', digits: '', code: '' }); later(); setTimeout(() => $(ui.byLink ? '#code' : '#pin')?.focus(), 60); },
   stepBack: () => { Object.assign(ui, { step: ui.step === 'join' ? 'code' : rooms.size ? null : 'hello', err: '', busy: false }); later(); },
   demo: () => enter({ gid: 'DEMO22', mid: 'me', demo: true }),
   demoEnd: () => { if (location.hostname === 'app.parea.invalid') return NATIVE.connect('start'); const r = rooms.get('DEMO22'); if (r) leaveLocally(r); },
@@ -897,8 +1179,9 @@ const ACT = {
   settings: () => open('settings'),
   profile: () => { const m = room().mine; if (m) saved.who = { ...saved.who, name: m.name, color: m.color, photo: m.photo }; ui.peek = null; open('profile'); },
   colour: (d) => { saved.who.color = d.v; keepName(); later(); },
-  photo: () => $('#file').click(),
-  noPhoto: () => { saved.who.photo = null; keepName(); later(); },
+  photo: () => { ui.photoNow = !!$('dialog #whoName'); $('#file').click(); },
+  myPhoto: () => { ui.photoNow = true; $('#file').click(); },
+  noPhoto: () => { saved.who.photo = null; keepName(); if ($('dialog #whoName')) sharePhoto(); later(); },
   rename: () => open('rename'),
   theme: (d) => { saved.theme = d.v; keep(); later(); },
   lang: (d) => { saved.lang = d.v; setLang(d.v); keep(); for (const r of rooms.values()) if (!r.seat.demo) r.send({ t: 'me', lang: d.v }); later(); },
@@ -906,11 +1189,13 @@ const ACT = {
   install: async () => { if (IOS) return open('installIos'); installer?.prompt(); installer = null; later(); },
   other: () => { ui.ticket = null; room().send({ t: 'ticket' }); open('other'); },
   copyTicket: () => ui.ticket && copy(ui.ticket),
-  leave: async () => {
-    const r = room();
-    if (!(await confirmBox({ text: t('leaveSure', { g: r.group.name }), yes: t('leave'), no: t('cancel'), danger: true }))) return;
-    r.send({ t: 'leave' });
-    setTimeout(() => rooms.has(r.seat.gid) && leaveLocally(r), 700);
+  leave: () => { ui.keepPlaces = false; open('leave', { cls: 'small' }); },
+  leaveKeep: () => { ui.keepPlaces = !ui.keepPlaces; later(); },
+  leaveNow: () => {
+    const r = room(), seat = { gid: r.seat.gid, mid: r.seat.mid, token: r.seat.token, name: r.group.name, places: !ui.keepPlaces };
+    saved.leaving = [...saved.leaving.filter((x) => x.gid !== seat.gid), seat];
+    leaveLocally(r);
+    finishLeaving(seat, true);
   },
   kick: async ({ id }) => {
     const r = room(), m = r.members.get(id);
@@ -933,16 +1218,23 @@ const keepName = () => { const n = $('dialog #whoName') || $('#whoName'); if (n)
 
 function sendSos() {
   const r = room();
-  const go = () => r.send({ t: 'sos', on: true, ...(geo.fix && { loc: { ...geo.fix, ts: Date.now() + r.skew } }) });
   if (geo.id === null && !r.seat.demo) geo.start(true);
-  go();
-  geo.now();
+  must(r, 'sos', { on: true });
+  if (APP >= 2 && saved.bg && r.seat.link) NATIVE.sos(r.seat.link, true);   // goes on trying with the app closed
+  geo.now(true);
+  if (r.seat.demo && saved.sosSound) morse(1);
+}
+
+/** The new picture goes to every group at once, without another button to press. */
+function sharePhoto() {
+  keep();
+  for (const r of rooms.values()) r.send({ t: 'me', photo: saved.who.photo });
 }
 
 /** Hold for a second and a half, so an SOS never goes out from a pocket. */
 function holdToSend(el, done) {
   let timer;
-  const start = (e) => { if (e.type === 'keydown' && (e.repeat || !['Enter', ' '].includes(e.key))) return; e.preventDefault(); el.classList.add('down'); navigator.vibrate?.(40); clearTimeout(timer); timer = setTimeout(() => { navigator.vibrate?.(200); done(); }, 1500); };
+  const start = (e) => { if (e.type === 'keydown' && (e.repeat || !['Enter', ' '].includes(e.key))) return; e.preventDefault(); if (e.pointerId !== undefined) el.setPointerCapture?.(e.pointerId); el.classList.add('down'); navigator.vibrate?.(40); clearTimeout(timer); timer = setTimeout(() => { navigator.vibrate?.(200); done(); }, 1500); };
   const stop = () => { el.classList.remove('down'); clearTimeout(timer); };
   el.addEventListener('pointerdown', start);
   for (const e of ['pointerup', 'pointerleave', 'pointercancel', 'keyup', 'blur']) el.addEventListener(e, stop);
@@ -959,12 +1251,19 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'placeSize') { ui.draft.r = +e.target.value; later(); }
   if (e.target.id === 'placeName') ui.draft.name = e.target.value;
   if (e.target.id === 'whoName') { saved.who.name = e.target.value; later(); }
+  if (e.target.id === 'pin') {
+    ui.digits = e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
+    ui.err = '';
+    later();
+    if (ui.digits.length === 4) look(ui.digits);
+  }
 });
 
 document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const what = e.target.dataset.form, val = (id) => (e.target.querySelector(id)?.value || '').trim();
-  if (what === 'code') return look(val('#code'));
+  if (what === 'code') return look(ui.byLink ? val('#code') : ui.digits || '');
+  if (what === 'emoji') { const v = val('#emojiText'); if (v && !/[\p{L}]/u.test(v)) ACT.emoji({ v, id: ui.emojiTo }, e.target); return; }
   if (what === 'say') return ACT.say({ v: val('#sayText') }, e.target);
   if (what === 'rename') { if (val('#newName')) room().send({ t: 'rename', name: val('#newName') }); return e.target.closest('dialog').close(); }
   const name = val('#whoName');
@@ -985,48 +1284,63 @@ document.addEventListener('submit', async (e) => {
   geo.start();
 });
 
+document.addEventListener('paste', (e) => {
+  if (e.target.id !== 'pin') return;
+  const text = e.clipboardData?.getData('text') || '';
+  if (/join=/.test(text)) { e.preventDefault(); look(text); }          // a whole link pasted where the digits go
+});
+
 $('#file').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f) return;
-  try {
-    const img = await createImageBitmap(f), c = document.createElement('canvas'), s = Math.min(img.width, img.height);
-    c.width = c.height = 160;
-    c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 160, 160);
-    keepName();
-    saved.who.photo = c.toDataURL('image/jpeg', 0.82);
-    keep();
-    later();
-  } catch { /* not a picture this browser can read */ }
+  const photo = await crop(f);
+  if (!photo) return;
+  keepName();
+  saved.who.photo = photo;
+  keep();
+  if (ui.photoNow) sharePhoto();
+  later();
 });
 
 // ───────────── keeping things fresh ─────────────
 
 document.addEventListener('visibilitychange', () => {
-  for (const r of rooms.values()) { r.send({ t: 'seen', on: !document.hidden }); if (!document.hidden) r.live.check(true); }
-  if (!document.hidden) { geo.now(); awake(); later(); }
+  for (const r of rooms.values()) { r.send({ t: 'seen', on: !document.hidden }); if (!document.hidden) { r.live.check(true); insist(r); for (const m of r.members.values()) if (m.sos && m.id !== r.seat.mid) r.ring(m.id); } }
+  if (!document.hidden) { geo.now(); awake(); later(); } else hush();
 });
 addEventListener('online', () => { for (const r of rooms.values()) r.live.check(true); });
-addEventListener('offline', later);
+addEventListener('offline', () => { for (const r of rooms.values()) r.live.check(true); later(); });
 addEventListener('hashchange', address);
 addEventListener('pageshow', (e) => { if (e.persisted) for (const r of rooms.values()) r.live.check(true); });
 addEventListener('resize', () => { snap(ui.snap); later(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', later);
 wide.addEventListener('change', () => snap(ui.snap));
 setInterval(() => { for (const r of rooms.values()) r.live.check(); }, 25e3);
-setInterval(() => { if (!document.hidden) { if (geo.sent && Date.now() - geo.sent.at > 55e3) geo.now(); later(); } }, 15e3);
+setInterval(() => { if (!document.hidden) later(); }, 5e3);
+setInterval(() => { if (!document.hidden && geo.sent && Date.now() - geo.sent.at > 18e3) geo.now(); }, 9e3);
+// As long as somebody looks, the phones of the others report every second or two.
+setInterval(() => { if (!document.hidden) room()?.send({ t: 'look' }); }, 40e3);
+setInterval(() => { for (const r of rooms.values()) insist(r); }, 2500);
 
 if ('serviceWorker' in navigator && location.hostname !== 'app.parea.invalid') {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.open) location.hash = e.data.open.replace(/^.*#/, ''); });
 }
 
+// An SOS from a quarter of an hour ago must not go off now. But they should know it never went out.
+for (const [gid, q] of Object.entries(saved.todo)) {
+  if (q.sos?.on && Date.now() - q.sos.at > 15 * MIN) { const at = clock(q.sos.at); delete q.sos; keep(); setTimeout(() => toast(t('sosNever', { t: at }), { ic: 'sos', ms: 12000 }), 600); }
+  if (!saved.seats.some((s) => s.gid === gid)) delete saved.todo[gid];
+}
+for (const seat of saved.leaving) finishLeaving(seat);
 for (const seat of saved.seats) rooms.set(seat.gid, new Room(seat));
 if (!rooms.has(saved.at)) saved.at = saved.seats[0]?.gid || null;
 snap('half');
 awake();
 if (rooms.size) geo.start();
-if (NATIVE && saved.bg) { const links = saved.seats.map((s) => s.link).filter(Boolean); if (links.length) NATIVE.begin(links.join('\n')); }
+if (NATIVE && saved.bg && links()) NATIVE.begin(told = links());
+if (APP >= 2) NATIVE.quiet(!saved.sosSound);
 render();
 address();
 document.documentElement.classList.add('ready');

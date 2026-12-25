@@ -3,6 +3,7 @@ import { mapStyle } from './map-style.js';
 import { dist, ring, toLine } from './geo.js';
 import { html, icon, face, patch } from './ui.js';
 import { t } from './i18n.js';
+import { ride } from './rides.js';
 
 const HUES = {
   sky: '#3db2ff', blue: '#2f5bea', violet: '#7a45e6', magenta: '#c22fa6', rose: '#ff7fa8', orange: '#ff8a1f',
@@ -10,6 +11,7 @@ const HUES = {
 };
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const shape = (features) => ({ type: 'FeatureCollection', features });
+const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 const area = (p, r, c, o) => ({ type: 'Feature', properties: { c, o }, geometry: { type: 'Polygon', coordinates: [ring(p, r)] } });
 
 export class MapView {
@@ -25,6 +27,7 @@ export class MapView {
     this.map = new gl.Map({
       container: box, style: mapStyle(dark, lang), center: center || [22.944, 39.362], zoom: zoom ?? 5.6,
       attributionControl: false, dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 120,
+      locale: { 'Marker.Title': '' },
     });
     this.map.touchZoomRotate.disableRotation();
     this.map.keyboard.disableRotation();
@@ -35,6 +38,15 @@ export class MapView {
     this.map.on('click', (e) => { if (!e.originalEvent.target.closest('.mk, .pl')) this.on.tap(e.lngLat); });
     this.map.on('idle', () => this.on.idle());
     this.watchTiles();
+    this.words();
+  }
+
+  /** The names screen readers say, in the app's language. */
+  words() {
+    this.map.getCanvas().setAttribute('aria-label', t('mapLabel'));
+    const info = this.map.getContainer().querySelector('.maplibregl-ctrl-attrib-button');
+    info?.setAttribute('aria-label', t('mapInfo'));
+    info?.setAttribute('title', t('mapInfo'));
   }
 
   /** If the free map service is down, fall back to OpenStreetMap's plain picture tiles. */
@@ -56,6 +68,7 @@ export class MapView {
   look(dark, lang) {
     if (dark === this.dark && lang === this.lang) return;
     this.dark = dark; this.lang = lang;
+    this.words();
     if (!this.plain) this.map.setStyle(mapStyle(dark, lang));
   }
 
@@ -86,11 +99,16 @@ export class MapView {
     for (const id of this.spots.keys()) if (!alive.has(id)) this.spots.delete(id);
     for (const p of this.people) {
       const s = this.spots.get(p.id);
-      if (!s) this.spots.set(p.id, { lat: p.lat, lon: p.lon });
-      else if ((s.to || s).lat !== p.lat || (s.to || s).lon !== p.lon) {
-        if (calm.matches || document.hidden || dist(s, p) > 3000) this.spots.set(p.id, { lat: p.lat, lon: p.lon });
-        else Object.assign(s, { from: { lat: s.lat, lon: s.lon }, to: { lat: p.lat, lon: p.lon }, t0: now });
-      }
+      if (!s) { this.spots.set(p.id, { lat: p.lat, lon: p.lon, at: now }); continue; }
+      const last = s.to || s;
+      if (last.lat === p.lat && last.lon === p.lon) continue;
+      // While fresh positions keep coming they glide from one to the next without stopping.
+      const gap = now - s.at, live = gap < 5000;
+      const east = (p.lon - last.lon) * 111320 * Math.cos(p.lat * Math.PI / 180);
+      if (Math.abs(east) > 3) s.west = east < 0;
+      s.at = now;
+      if (calm.matches || document.hidden || dist(s, p) > 3000) Object.assign(s, { lat: p.lat, lon: p.lon, to: null });
+      else Object.assign(s, { from: { lat: s.lat, lon: s.lon }, to: { lat: p.lat, lon: p.lon }, t0: now, live, ms: live ? Math.max(600, Math.min(3000, gap * 1.15)) : 900 });
     }
     this.paint();
     this.later();
@@ -127,7 +145,7 @@ export class MapView {
     for (const p of this.people) {
       const s = this.spots.get(p.id);
       if (s.to) {
-        const k = Math.min(1, (now - s.t0) / 900), e = 1 - (1 - k) ** 3;
+        const k = Math.min(1, (now - s.t0) / s.ms), e = s.live ? k : 1 - (1 - k) ** 3;
         s.lat = s.from.lat + (s.to.lat - s.from.lat) * e;
         s.lon = s.from.lon + (s.to.lon - s.from.lon) * e;
         if (k === 1) s.to = null; else busy = true;
@@ -137,23 +155,28 @@ export class MapView {
       const g = !solo && groups.find((q) => !q.solo && Math.hypot(q.x - x, q.y - y) < 56);
       if (g) g.of.push(p); else groups.push({ x, y, solo, of: [p], at: s });
     }
+    // A pile stands in the middle of its people.
+    for (const g of groups) if (g.of.length > 1) Object.assign(g, m.project([mean(g.of.map((p) => this.spots.get(p.id).lon)), mean(g.of.map((p) => this.spots.get(p.id).lat))]));
     const wide = m.getZoom() > 11;
+    // A bubble needs room: not over somebody else's face.
+    for (const g of groups) g.says = g.of.length === 1 && !!g.of[0].say && (g.solo || (wide && !groups.some((q) => q !== g && Math.abs(q.x - g.x) < 92 && q.y - g.y > -128 && q.y - g.y < 0)));
     for (const p of this.places) {
       if (this.draft?.id === p.id) continue;
       const q = m.project([p.lon, p.lat]);
-      if (groups.some((g) => Math.abs(g.x - q.x) < 74 && q.y - g.y > -62 && q.y - g.y < 40)) continue;   // somebody's marker is there
+      if (groups.some((g) => Math.abs(g.x - q.x) < 74 && q.y - g.y > (g.says ? -108 : -62) && q.y - g.y < 40)) continue;   // somebody's marker is there
       this.mark('pl:' + p.id, p, wide ? 'pl' : 'pl dot', () => html`${icon(p.icon)}<span>${p.name}</span>`, p.name, () => this.on.place(p.id), 1);
       seen.add('pl:' + p.id);
     }
     for (const g of groups) {
       if (g.of.length === 1) {
         const p = g.of[0];
-        const cls = `mk${p.id === this.sel ? ' on' : ''}${p.old ? ' old' : ''}${p.sos ? ' sos' : ''}${p.me ? ' me' : ''}${p.rough ? ' rough' : ''}`;
-        this.mark(p.id, this.spots.get(p.id), cls, () => html`${face(p)}${p.at && html`<span class="spot">${icon(p.at.icon)}</span>`}<span class="tag">${p.tag || p.name}</span>`, p.name, () => this.on.person(p.id), p.sos ? 9 : p.id === this.sel ? 8 : p.me ? 4 : 5, p.color);
+        const cls = `mk${p.id === this.sel ? ' on' : ''}${p.old ? ' old' : ''}${p.sos ? ' sos' : ''}${p.me ? ' me' : ''}${p.rough ? ' rough' : ''}${p.mv ? ' ride' : ''}`;
+        const say = p.mood ? html`<span class="say big" data-k="mood${p.mood.n}">${p.mood.e}</span>` : g.says ? html`<span class="say" data-k="say">${p.say}</span>` : '';
+        this.mark(p.id, this.spots.get(p.id), cls, () => html`${say}${p.mv ? ride(p.mv, face(p), this.spots.get(p.id).west) : face(p)}${p.at && html`<span class="spot">${icon(p.at.icon)}</span>`}<span class="tag">${p.tag || p.name}</span>`, p.name, () => this.on.person(p.id), p.sos ? 9 : p.id === this.sel ? 8 : p.me ? 4 : 5, p.color);
         seen.add(p.id);
       } else {
         const of = g.of, id = 'pile:' + of.map((p) => p.id).sort().join();
-        const lat = of.reduce((s, p) => s + this.spots.get(p.id).lat, 0) / of.length, lon = of.reduce((s, p) => s + this.spots.get(p.id).lon, 0) / of.length;
+        const lat = mean(of.map((p) => this.spots.get(p.id).lat)), lon = mean(of.map((p) => this.spots.get(p.id).lon));
         const spot = of[0].at && of.every((p) => p.at === of[0].at) && of[0].at.name;
         const label = spot ? `${spot} · ${of.length}` : t('together', { n: of.length });
         this.mark(id, { lat, lon }, 'mk pile', () => html`<span class="faces">${of.slice(0, 3).map((p) => face(p))}${of.length > 3 && html`<span class="face more"><b>+${of.length - 3}</b></span>`}</span><span class="tag">${label}</span>`,
@@ -204,10 +227,39 @@ export class MapView {
     const box = this.map.getContainer(), room = Math.min(box.clientWidth - this.pad.left - this.pad.right, box.clientHeight - this.pad.top - this.pad.bottom);
     const k = Math.max(10, Math.min(44, room * 0.1));
     // Markers stand on their point, so they need more room above it than below.
-    this.map.fitBounds(b, { padding: { top: k + Math.min(46, room * 0.2), bottom: k, left: k, right: k }, maxZoom: max, duration: calm.matches ? 0 : 650 });
+    this.map.fitBounds(b, { padding: { top: k + Math.min(78, room * 0.3), bottom: k, left: k, right: k }, maxZoom: max, duration: calm.matches ? 0 : 650 });
   }
 
   center() { const c = this.map.getCenter(); return { lat: c.lat, lon: c.lng }; }
+
+  /** Where somebody's face is on the screen, or null if they are not in the part you can see. */
+  where(id) {
+    const s = this.spots.get(id);
+    if (!s) return null;
+    const { x, y } = this.map.project([s.lon, s.lat]), box = this.map.getContainer(), p = this.pad;
+    return x > p.left && x < box.clientWidth - p.right && y > p.top && y < box.clientHeight - p.bottom + 40 ? { x, y: y - 34 } : null;
+  }
+
+  /** A ring around a place somebody just reached. */
+  ping(id) {
+    const el = this.marks.get('pl:' + id)?.el;
+    if (!el) return;
+    el.classList.remove('hey');
+    void el.offsetWidth;
+    el.classList.add('hey');
+    setTimeout(() => el.classList.remove('hey'), 2600);
+  }
+
+  /** Is this point out on the water, rather than on a bridge or a quay? null when the map can't tell. */
+  afloat(p) {
+    if (this.plain || !this.map.getLayer('water')) return null;
+    const { x, y } = this.map.project([p.lon, p.lat]), box = this.map.getContainer(), near = this.map.getZoom() >= 13;
+    if (x < 14 || y < 14 || x > box.clientWidth - 14 || y > box.clientHeight - 14) return null;
+    const wet = (a, b) => this.map.queryRenderedFeatures([a, b], { layers: ['water'] }).length > 0;
+    if (!wet(x, y)) return false;
+    if (near) return !this.map.queryRenderedFeatures([[x - 13, y - 13], [x + 13, y + 13]], { layers: ['minor', 'mid', 'main', 'fast', 'path', 'rail', 'pier', 'pier-area'] }).length;
+    return [0, 1, 2, 3, 4, 5, 6, 7].every((i) => wet(x + 13 * Math.cos(i * Math.PI / 4), y + 13 * Math.sin(i * Math.PI / 4)));
+  }
 
   /** The nearest named street, read from the map tiles already on the phone. */
   street(p) {

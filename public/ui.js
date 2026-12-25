@@ -4,7 +4,7 @@ import { ICONS } from './icons.js';
 const ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ENT[c]);
 
-class Safe { constructor(s) { this.s = s; } }
+export class Safe { constructor(s) { this.s = s; } }
 const show = (v) => (v == null || v === false || v === true ? '' : v instanceof Safe ? v.s : Array.isArray(v) ? v.map(show).join('') : esc(v));
 
 /** A template whose inserted values are always treated as text, never as markup. */
@@ -23,17 +23,25 @@ export const face = (m, cls = '') => html`<span class="face ${cls}" data-c="${m.
 const key = (n) => (n.nodeType === 1 ? n.getAttribute('data-k') : null);
 
 function morph(a, b) {
-  const kept = new Map();
+  const wanted = [...b.childNodes], keys = new Set(wanted.map(key).filter(Boolean)), kept = new Map();
   for (const n of a.children) if (key(n)) kept.set(key(n), n);
   let cur = a.firstChild;
-  for (const want of [...b.childNodes]) {
+  // What is no longer wanted goes first, so that what stays never has to move:
+  // moving a field you are typing in takes the keyboard away.
+  const clear = (until) => {
+    while (cur && cur !== until && (key(cur) ? !keys.has(key(cur)) : until)) { const n = cur.nextSibling; cur.remove(); cur = n; }
+  };
+  for (const want of wanted) {
     const k = key(want);
+    if (k) clear(kept.get(k)); else clear(null);
     const have = k ? kept.get(k) : cur && !key(cur) && cur.nodeType === want.nodeType && cur.nodeName === want.nodeName ? cur : null;
     if (!have) { a.insertBefore(want, cur); continue; }
     if (have === cur) cur = cur.nextSibling; else a.insertBefore(have, cur);
     if (have.nodeType !== 1) { if (have.nodeValue !== want.nodeValue) have.nodeValue = want.nodeValue; continue; }
     if (have.isEqualNode(want) || have.hasAttribute('data-keep')) continue;
-    for (const { name } of [...have.attributes]) if (!want.hasAttribute(name)) have.removeAttribute(name);
+    // What the reader opened stays open: only they close it.
+    const theirs = have.nodeName === 'DETAILS' ? 'open' : '';
+    for (const { name } of [...have.attributes]) if (!want.hasAttribute(name) && name !== theirs) have.removeAttribute(name);
     for (const { name, value } of want.attributes) if (have.getAttribute(name) !== value) have.setAttribute(name, value);
     morph(have, want);
   }

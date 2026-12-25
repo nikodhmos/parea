@@ -7,4 +7,5 @@ public final class NotificationChannel {
     public void setVibrationPattern(long[] pattern) { }
     public void setSound(android.net.Uri sound, android.media.AudioAttributes attributes) { }
     public void setShowBadge(boolean on) { }
+    public int getImportance() { return 0; }
 }

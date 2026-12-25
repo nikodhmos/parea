@@ -24,17 +24,26 @@ final class Wire {
 
     interface Ear { void heard(String text); }
 
-    /** Returns the HTTP status, or -1 when there was no connection. */
-    static int post(String link, String json) {
+    /** The HTTP status, or -1 when there was no connection, and what the server said. */
+    static final class Answer {
+        final int code;
+        final String text;
+        Answer(int code, String text) { this.code = code; this.text = text; }
+    }
+
+    static int post(String link, String json) { return send(link, json).code; }
+
+    static Answer send(String link, String json) {
         HttpURLConnection c = null;
         try {
             byte[] body = json.getBytes("UTF-8");
             c = (HttpURLConnection) new URL(link).openConnection();
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(15000);
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(12000);
             c.setInstanceFollowRedirects(false);
             c.setRequestMethod("POST");
             c.setRequestProperty("Content-Type", "application/json");
+            c.setRequestProperty("X-Sent", String.valueOf(System.currentTimeMillis()));   // lets the server see if this clock is wrong
             c.setDoOutput(true);
             c.setFixedLengthStreamingMode(body.length);
             OutputStream out = c.getOutputStream();
@@ -42,15 +51,16 @@ final class Wire {
             out.close();
             int code = c.getResponseCode();
             InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
+            ByteArrayOutputStream said = new ByteArrayOutputStream();
             if (in != null) {
-                byte[] rest = new byte[1024];
-                while (in.read(rest) > 0) { /* finish it, so the connection can be reused */ }
+                byte[] part = new byte[1024];
+                for (int n; (n = in.read(part)) > 0; ) if (said.size() < 65536) said.write(part, 0, n);   // to the end, so the connection can be reused
                 in.close();
             }
-            return code;
+            return new Answer(code, said.toString("UTF-8"));
         } catch (Exception e) {
             if (c != null) c.disconnect();
-            return -1;
+            return new Answer(-1, "");
         }
     }
 
@@ -85,7 +95,7 @@ final class Wire {
             in = new BufferedInputStream(s.getInputStream());
             OutputStream o = s.getOutputStream();
             o.write(("GET " + u.getPath() + " HTTP/1.1\r\nHost: " + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "")
-                    + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
+                    + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Parea: 2\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
                     + base64(key) + "\r\n\r\n").getBytes("US-ASCII"));
             o.flush();
             String status = headerLine();
@@ -134,6 +144,11 @@ final class Wire {
             try { write(1, new byte[] { 'p', 'i', 'n', 'g' }); } catch (IOException e) { close(); }
         }
 
+        /** Say something on the open line. False if it could not be handed over. */
+        boolean say(String text) {
+            try { write(1, text.getBytes("UTF-8")); return true; } catch (IOException e) { close(); return false; }
+        }
+
         boolean isOpen() { return out != null; }
 
         void close() {
@@ -144,13 +159,15 @@ final class Wire {
 
         private synchronized void write(int op, byte[] body) throws IOException {
             OutputStream o = out;
-            if (o == null || body.length > 125) throw new IOException("closed");
-            byte[] mask = new byte[4], frame = new byte[6 + body.length];
+            if (o == null || body.length > 65535) throw new IOException("closed");
+            int head = body.length < 126 ? 2 : 4;
+            byte[] mask = new byte[4], frame = new byte[head + 4 + body.length];
             random.nextBytes(mask);
             frame[0] = (byte) (128 | op);
-            frame[1] = (byte) (128 | body.length);
-            System.arraycopy(mask, 0, frame, 2, 4);
-            for (int i = 0; i < body.length; i++) frame[6 + i] = (byte) (body[i] ^ mask[i & 3]);
+            frame[1] = (byte) (128 | (head == 2 ? body.length : 126));
+            if (head == 4) { frame[2] = (byte) (body.length >> 8); frame[3] = (byte) body.length; }
+            System.arraycopy(mask, 0, frame, head, 4);
+            for (int i = 0; i < body.length; i++) frame[head + 4 + i] = (byte) (body[i] ^ mask[i & 3]);
             o.write(frame);
             o.flush();
         }

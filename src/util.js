@@ -24,6 +24,12 @@ export const line = (v, max) =>
   [...String(v ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ').trim()].slice(0, max).join('');
 
+/** One emoji, or a few joined ones like flags and families. Nothing else. */
+export const emoji = (v) => {
+  const s = String(v ?? '').trim();
+  return s && [...s].length <= 12 && /^(\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[0-9#*]\ufe0f?\u20e3|[\u200d\ufe0f\u{e0020}-\u{e007f}])+$/u.test(s) ? s : null;
+};
+
 export const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 
 export const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };

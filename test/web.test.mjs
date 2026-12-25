@@ -39,3 +39,23 @@ test('2. during an SOS the screen says "exact", and that a pause waits for "I\'m
   await p.locator('[data-do=sosEnd]').click();
   assert.ok(await until(() => a.sees(b).mode === 'paused' && !a.sees(b).loc), 'the pause begins now');
 });
+
+test('3. "1 hour" pressed without a signal, signal found two hours later: seen again, and nothing is repeated', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(b) });
+  assert.ok(await until(() => a.sees(b).loc));
+  net.cut();
+  await p.locator('.self .chip').click();
+  await p.locator('dialog [data-do=pause][data-v="1"]').click();
+  await p.locator('dialog [data-do=close]').click();
+  assert.ok(await has(p, '.self', /Δεν ισχύει ακόμα η παύση/, 7000), await p.text('.self'));
+  await cloud.pass(2 * HOUR);
+  await p.clock.fastForward(2 * HOUR);
+  assert.ok(await until(async () => !/Δεν ισχύει ακόμα/.test(await p.text('.self')), 7000), `the hour is long over, but it still says: ${await p.text('.self')}`);
+  const n = net.sent.length;
+  net.mend();
+  assert.ok(await until(() => a.sees(b).mode === 'precise' && a.sees(b).loc?.ts > clock() - 20e3, 20000), JSON.stringify(a.sees(b)));
+  await wait(7000);
+  const repeats = net.sent.slice(n).filter((s) => s.body?.t === 'mode').length;
+  assert.ok(repeats <= 2, `${repeats} times the same message in a few seconds`);
+});

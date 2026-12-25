@@ -203,14 +203,17 @@ class Room {
 // confirms them, also after the app was closed. Until then the screen says so.
 
 const todo = (r) => saved.todo[r.seat.gid] || {};
+/** What they chose and the server has not confirmed. A timed pause that is over by now is nothing to wait for. */
+const over = (r, q) => q?.mode === 'paused' && q.until > 0 && q.until <= r.now;
+const chosen = (r) => { const q = todo(r).mode; return q && !over(r, q) ? q : null; };
 /** What the person chose to share, whether or not the server knows yet. During an SOS: what they go back to. */
-const sharing = (r) => todo(r).mode?.mode ?? r.me?.after?.mode ?? r.me?.mode ?? 'precise';
+const sharing = (r) => chosen(r)?.mode ?? r.me?.after?.mode ?? r.me?.mode ?? 'precise';
 /** An SOS shows the exact spot, whatever they chose before. */
 const calling = (r) => todo(r).sos?.on ?? !!r.me?.sos;
 const shows = (r) => (calling(r) ? 'precise' : sharing(r));
 const connected = (r) => r.live.link === 'on' && navigator.onLine !== false;
 /** A change the server has not confirmed: either there is no connection, or no answer. */
-const hanging = (r, what) => { const q = todo(r)[what]; return !!q && (!connected(r) || Date.now() - q.at > 4000); };
+const hanging = (r, what) => { const q = what === 'mode' ? chosen(r) : todo(r)[what]; return !!q && (!connected(r) || Date.now() - q.at > 4000); };
 
 function must(r, what, value) {
   if (r.seat.demo) return r.send({ t: what, ...value });
@@ -230,7 +233,11 @@ function insist(r) {
   }
   if (r.live.link !== 'on') return r.live.hurry();
   if (Date.now() - (sos || mode).at > 1500) r.live.check(true);    // no answer: is there really a connection?
-  if (mode) r.live.now({ t: 'mode', mode: mode.mode, until: mode.until });
+  if (mode && r.live.now({ t: 'mode', mode: mode.mode, until: mode.until }) && over(r, mode)) {   // said once, so that it also ends an older pause
+    delete saved.todo[r.seat.gid].mode;
+    keep();
+    later();
+  }
   if (sos) r.live.now({ t: 'sos', on: sos.on, ...(sos.on && geo.fix && { loc: { ...geo.fix, ts: geo.fix.ts + r.skew } }) });
 }
 
@@ -417,7 +424,7 @@ function gotLink(r, url) {
 const links = () => [...rooms.values()].filter((r) => r.seat.link && !r.seat.demo)
   .map((r) => {
     if (APP < 2) return r.seat.link;
-    const how = calling(r) ? 'precise' : r.me?.fake ? 'hand' : sharing(r), wait = todo(r).mode;
+    const how = calling(r) ? 'precise' : r.me?.fake ? 'hand' : sharing(r), wait = chosen(r);
     return [r.seat.link, how, (how === 'paused' && (wait ? wait.until : r.me?.resume)) || 0, (wait ? r.me?.mode : r.me?.back) === 'approx' ? 'approx' : 'precise'].join('\t');
   }).join('\n');
 let told = '';
@@ -432,7 +439,7 @@ function hold() {
   }
   const all = [...rooms.values()].filter((r) => r.me && !r.seat.demo);
   if (!all.length) return;
-  const ends = all.map((r) => todo(r).mode?.until ?? r.me.resume).filter(Boolean);
+  const ends = all.map((r) => chosen(r)?.until ?? r.me.resume).filter(Boolean);
   NATIVE.hold(all.every((r) => sharing(r) === 'paused') ? String(ends.length ? Math.min(...ends) : 0) : '-1');
 }
 
@@ -1322,6 +1329,7 @@ setInterval(() => { if (!document.hidden && geo.sent && Date.now() - geo.sent.at
 // As long as somebody looks, the phones of the others report every second or two.
 setInterval(() => { if (!document.hidden) room()?.send({ t: 'look' }); }, 40e3);
 setInterval(() => { for (const r of rooms.values()) insist(r); }, 2500);
+setInterval(() => { if (geo.id === null && rooms.size) geo.start(); }, 9e3);          // a timed pause may be over
 
 if ('serviceWorker' in navigator && location.hostname !== 'app.parea.invalid') {
   navigator.serviceWorker.register('/sw.js').catch(() => {});

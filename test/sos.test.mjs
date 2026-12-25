@@ -45,3 +45,30 @@ test('2. a timed pause chosen during an SOS that lasts longer than the pause: se
   await a.say('sos', { on: false });
   assert.equal(b.sees(a).mode, 'approx', 'the pause is over, and they are back to what they had before it');
 });
+
+// ───────────── 3. a timed pause ends, also when it arrives late ─────────────
+
+test('3. "for an hour" that reaches the server two hours later is no pause at all', async () => {
+  const [cloud, a, b] = await group('Α', 'Β');
+  await a.say('loc', at(...HOME));
+  await a.say('mode', { mode: 'paused', until: clock() - HOUR });
+  await cloud.pass(DAY);
+  assert.equal(b.sees(a).mode, 'precise', 'hidden for ever by a pause that was over before it began');
+  assert.ok(b.sees(a).loc);
+});
+
+test('3. it also ends an open-ended pause that it was meant to replace', async () => {
+  const [, a, b] = await group('Α', 'Β');
+  await a.say('mode', { mode: 'approx' });
+  await a.say('mode', { mode: 'paused', until: 0 });
+  await a.say('mode', { mode: 'paused', until: clock() - MIN });
+  assert.equal(b.sees(a).mode, 'approx');
+});
+
+test('3. the same while an SOS is on: back to normal after "I\'m OK"', async () => {
+  const [, a, b] = await group('Α', 'Β');
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  await a.say('mode', { mode: 'paused', until: clock() - MIN });
+  await a.say('sos', { on: false });
+  assert.equal(b.sees(a).mode, 'precise');
+});

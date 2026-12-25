@@ -767,19 +767,21 @@ const ACTIONS = {
 
   async mode(g, m, d) {
     if (!['precise', 'approx', 'paused'].includes(d.mode)) return;
-    if (m.sos) {                                                         // being found comes first: the choice waits for "I'm OK"
-      const u = (m.undo ??= { mode: 'precise', got: [] }), paused = d.mode === 'paused';
-      const back = u.mode === 'paused' ? u.back : u.mode;
-      Object.assign(u, { mode: d.mode, back: paused ? back : null, resume: paused && num(d.until, Date.now(), Date.now() + 7 * DAY) ? d.until : 0, fake: null });
+    const now = Date.now(), waits = !!m.sos, u = waits ? (m.undo ??= { mode: 'precise', got: [] }) : m;
+    // A timed pause that is already over when it gets here only means: seen again.
+    let { mode } = d;
+    if (mode === 'paused' && num(d.until, 1, now)) mode = (u.mode === 'paused' ? u.back : u.mode) || 'precise';
+    const back = u.mode === 'paused' ? u.back : u.mode, resume = mode === 'paused' && num(d.until, now, now + 7 * DAY) ? d.until : 0;
+    if (waits) {                                                         // being found comes first: the choice waits for "I'm OK"
+      Object.assign(u, { mode, back: mode === 'paused' ? back : null, resume, fake: null });
       g.save(m);
       return g.tell(m.id, { t: 'me', me: g.self(m) });
     }
-    if (d.mode === 'paused') {
-      if (m.mode !== 'paused') m.back = m.mode;
-      m.resume = num(d.until, Date.now(), Date.now() + 7 * DAY) ? d.until : 0;
-      m.loc = m.spot = m.place = null;
-      m.mode = 'paused';
-    } else if (d.mode === 'approx') g.blur(m);
+    if (mode === 'paused') {
+      Object.assign(m, { mode, back, resume, loc: null, spot: null, place: null });
+    } else if (mode === m.mode) {
+      return g.tell(m.id, { t: 'me', me: g.self(m) });
+    } else if (mode === 'approx') g.blur(m);
     else {
       if (m.mode === 'approx') m.loc = m.spot = null;                    // wait for a real position
       Object.assign(m, { mode: 'precise', back: null, resume: 0 });

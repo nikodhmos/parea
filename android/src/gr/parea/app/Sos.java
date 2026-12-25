@@ -1,7 +1,6 @@
 package gr.parea.app;
 
 import android.app.Activity;
-import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -35,6 +34,8 @@ public final class Sos extends Activity {
     static Intent press(Context c) { return screen(c).setAction("gr.parea.app.PRESS"); }
     /** Back to an SOS of mine that is under way. */
     static Intent mine(Context c) { return screen(c).setAction("gr.parea.app.MINE"); }
+    /** "I'm OK", pressed on the notice. */
+    static Intent fine(Context c) { return screen(c).setAction("gr.parea.app.FINE"); }
 
     static Intent alarm(Context c, String title, String body, String url) {
         return screen(c).setAction("gr.parea.app.ALARM").putExtra("title", title).putExtra("body", body).putExtra("url", url);
@@ -105,6 +106,7 @@ public final class Sos extends Activity {
         }
         hand.removeCallbacks(look);
         look.run();
+        if (fresh && "gr.parea.app.FINE".equals(i.getAction())) fine();
     }
 
     /** Follows what is really happening, four times a second. */
@@ -112,6 +114,7 @@ public final class Sos extends Activity {
         @Override public void run() {
             if (tag != null) return;
             if (Call.state == Call.OFF) { finish(); return; }
+            if (wants && Build.VERSION.SDK_INT < 26 && !Unlock.locked(Sos.this)) { unlocked(true); return; }
             String[] w = Note.words(Sos.this);
             if (!w[0].contentEquals(big.getText())) big.setText(w[0]);
             if (!w[1].contentEquals(small.getText())) small.setText(w[1]);
@@ -124,8 +127,33 @@ public final class Sos extends Activity {
         }
     };
 
+    private boolean wants;                                 // "I'm OK" was pressed, and the PIN pad is on the screen
+
+    /**
+     * Calling off the countdown is free: nothing has gone out yet. After that
+     * "I'm OK" counts only from somebody who can open this phone, because it
+     * may be in the wrong hands.
+     */
+    private void fine() {
+        if (Call.state == Call.OFF) return;
+        if (Call.state == Call.COUNTING || !Unlock.locked(this)) { Call.stop(this); finish(); return; }
+        wants = true;
+        if (Build.VERSION.SDK_INT >= 26) { Unlock.ask(this, this); return; }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);      // behind the lock, so Android asks for the PIN
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+        hand.postDelayed(new Runnable() { @Override public void run() { unlocked(false); } }, 30000);
+    }
+
+    /** The PIN was right, or they gave up. Then a later unlocking means nothing any more. */
+    void unlocked(boolean yes) {
+        if (!wants) return;
+        wants = false;
+        if (yes) { Call.stop(this); finish(); }
+        else if (Build.VERSION.SDK_INT < 26) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+    }
+
     private void firstPressed() {
-        if (tag == null) { Call.stop(this); finish(); return; }
+        if (tag == null) { fine(); return; }
         Note.saw(this, getIntent());
         leave(url);
     }
@@ -139,12 +167,7 @@ public final class Sos extends Activity {
     /** To the app itself. On a locked phone Android asks for the PIN first. */
     private void leave(String where) {
         startActivity(Note.app(this, where));
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                KeyguardManager.class.getMethod("requestDismissKeyguard", Activity.class, Class.forName("android.app.KeyguardManager$KeyguardDismissCallback"))
-                        .invoke(getSystemService(KEYGUARD_SERVICE), this, null);
-            } catch (Exception e) { /* it opens once the phone is unlocked */ }
-        }
+        if (Build.VERSION.SDK_INT >= 26) Unlock.ask(this, null);
         finish();
     }
 

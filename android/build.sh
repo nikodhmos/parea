@@ -14,7 +14,7 @@ cp assets/start.html out/assets/
 
 aapt package -f -m -J out/gen -M AndroidManifest.xml -S res -I "$RES"
 javac -nowarn --release 8 -Xlint:-options -cp "$SDK" -d out/stubs $(find stubs -name '*.java')
-javac -nowarn --release 8 -Xlint:-options -Xlint:deprecation -Xlint:-deprecation -cp "$SDK:out/stubs" -d out/classes $(find src out/gen -name '*.java')
+javac -nowarn --release 8 -Xlint:-options -Xlint:deprecation -Xlint:-deprecation -cp "out/stubs:$SDK" -d out/classes $(find src out/gen -name '*.java')
 dalvik-exchange --dex --min-sdk-version=24 --output=out/classes.dex out/classes
 aapt package -f -M AndroidManifest.xml -S res -A out/assets -I "$RES" -F out/raw.apk
 (cd out && zip -q -j raw.apk classes.dex)

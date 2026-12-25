@@ -11,7 +11,10 @@ public final class Boot extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
         String what = String.valueOf(i.getAction());
         if (what.equals(SOS)) { Call.arm(c, 5); return; }
-        if (what.equals(STOP)) { Call.stop(c); return; }
+        if (what.equals(STOP)) {                                                 // called off, in the last second perhaps
+            if (Call.state == Call.COUNTING || !Unlock.locked(c)) Call.stop(c); else c.startActivity(Sos.fine(c));
+            return;
+        }
         if (what.equals(SAW)) { Note.saw(c, i); return; }
         Beacon b = Beacon.self;
         if (b != null) b.tick();

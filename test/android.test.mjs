@@ -247,3 +247,56 @@ test('7. SOS sent from the computer, with the phone paused in the pocket: friend
   await p.walk(2 * MIN, () => HOME);
   assert.deepEqual([await call(p), positions(net, n).length], [0, 0], 'and paused again afterwards');
 });
+
+// ───────────── 8. "I'm OK" can only come from somebody who can unlock the phone ─────────────
+
+for (const sdk of [34, 29]) {
+  test(`8. the phone is in the wrong hands, locked, Android ${sdk === 34 ? 14 : 10}: "I'm OK" needs the PIN, in the notice and on the red screen`, need, async () => {
+    const { anna, nikos, p } = await pocket({ sdk }), on = async () => { await p.pass(5e3); return !!anna.sees(nikos).sos; };
+    await p.do('widget');
+    await p.do('tap 3');
+    await p.do('lock');
+    assert.ok(await on());
+    await p.do('press mine:3|Είμαι καλά');
+    assert.ok(await on(), 'ended from the notice on the locked screen');
+    await p.do('back');
+    await p.do('tap 2');
+    assert.ok(await on(), 'ended on the red screen, over the lock');
+    assert.ok(p.seen(/PIN\?/).length >= 2, 'it asks for the PIN both times');
+    await p.do('back');
+    await p.pass(20e3);
+    await p.do('unlock');
+    assert.ok(await on(), 'they gave up. Unlocking the phone later is not "I\'m OK"');
+    await p.do('lock');
+    await p.do('tap 2');
+    await p.do('pin');
+    assert.ok(!(await on()), 'with the PIN it ends');
+  });
+}
+
+test('8. from the notice, with the PIN: over at once. On a phone without a PIN too', need, async () => {
+  for (const order of ['pin', 'pinless']) {
+    const { anna, nikos, p } = await pocket();
+    if (order === 'pinless') await p.do('pinless');
+    await p.do('widget');
+    await p.do('tap 3');
+    await p.do('lock');
+    await p.pass(5e3);
+    assert.ok(anna.sees(nikos).sos);
+    await p.do('press mine:3|Είμαι καλά');
+    if (order === 'pin') await p.do('pin');
+    await p.pass(5e3);
+    assert.ok(!anna.sees(nikos).sos, order);
+  }
+});
+
+test('8. pressed by accident on the locked phone: the countdown is cancelled without a PIN, and nothing goes out', need, async () => {
+  const { anna, nikos, net, p } = await pocket();
+  await p.do('lock');
+  await p.do('press null:1|SOS');
+  await p.pass(2e3);
+  await p.do('press mine:3|Άκυρο');
+  await p.pass(10e3);
+  assert.equal(p.seen(/PIN\?/).length, 0);
+  assert.ok(!anna.sees(nikos).sos && !net.sent.some((s) => s.body?.on === true));
+});

@@ -34,7 +34,10 @@ public class Phone {
             case "late": Rig.late = Long.parseLong(x); break;
             case "location": { Rig.location = x.equals("on"); final android.location.LocationListener e = Rig.ear; if (e != null && !Rig.asked.isEmpty()) Rig.earHand.post(() -> { if (Rig.location) e.onProviderEnabled("gps"); else e.onProviderDisabled("gps"); }); break; }
             case "lock": Rig.locked = true; break;
-            case "unlock": Rig.locked = Rig.asking = false; break;
+            case "unlock": Rig.locked = false; break;                              // the owner, some other time
+            case "pin": KeyguardManager.typed(true); break;                        // on the PIN pad that is on the screen now
+            case "back": KeyguardManager.typed(false); break;
+            case "pinless": Rig.secure = false; break;
             case "server": Store.box(c).edit().putString("server", x).commit(); break;
             case "begin": Store.links(c, x.replace("\\n", "\n").replace("\\t", "\t")); Widget.refresh(c); Beacon.start(c); break;
             case "modes": Store.links(c, x.replace("\\n", "\n").replace("\\t", "\t")); if (Beacon.self != null) Beacon.self.sync(); break;
@@ -47,7 +50,7 @@ public class Phone {
             case "asked": Rig.say("ASKED " + new TreeMap<>(Rig.asked)); break;
             case "widget": Widget.refresh(c); android.appwidget.AppWidgetManager.last.tap.send(); break;
             case "shade": for (Map.Entry<String, Notification> e : new TreeMap<>(Rig.shade).entrySet()) Rig.say("SHADE " + e.getKey() + " " + e.getValue()); Rig.say("SHADE end"); break;
-            case "press": { String[] p = x.split("\\|"); Notification n = Rig.shade.get(p[0]); if (n == null) { Rig.say("NOTHING " + p[0]); break; } if (p.length < 2) { n.tap.send(); break; } boolean hit = false; for (Notification.Action t : n.actions) if (t.title.equals(p[1])) { hit = true; if (t.auth && Rig.locked && Rig.secure) Rig.say("PIN?"); else t.p.send(); } if (!hit) Rig.say("NOBUTTON"); break; }
+            case "press": { String[] p = x.split("\\|"); Notification n = Rig.shade.get(p[0]); if (n == null) { Rig.say("NOTHING " + p[0]); break; } if (p.length < 2) { n.tap.send(); break; } boolean hit = false; for (Notification.Action t : n.actions) if (t.title.equals(p[1])) { hit = true; if (Rig.locked && (t.auth && Rig.secure || t.p.kind.equals("activity"))) KeyguardManager.ask(t.p::send, null); else t.p.send(); } if (!hit) Rig.say("NOBUTTON"); break; }
             case "full": { Notification n = Rig.shade.get(x); n.fullTap.send(); break; }
             case "screen": { Activity a = Activity.top; if (a == null || a.gone) { Rig.say("SCREEN none"); break; } StringBuilder s = new StringBuilder("SCREEN"); for (android.view.View v : ((android.view.ViewGroup) a.view).kids) if (v.vis == 0) s.append(" [").append(((android.widget.TextView) v).getText()).append("]"); Rig.say(s.toString()); break; }
             case "tap": { Activity a = Activity.top; android.view.View v = ((android.view.ViewGroup) a.view).kids.get(Integer.parseInt(x)); new Handler().post(() -> v.l.onClick(v)); break; }

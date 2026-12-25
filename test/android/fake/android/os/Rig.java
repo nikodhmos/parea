@@ -58,7 +58,7 @@ public final class Rig {
     public static final Map<Integer, String> names = new HashMap<>();
     public static final Set<String> granted = Collections.synchronizedSet(new HashSet<String>());
     /** Notices allowed; no battery limit; the location switch; the lock screen, and whether it has a PIN. */
-    public static volatile boolean notify = true, unlimited = true, location = true, locked, secure = true, asking;
+    public static volatile boolean notify = true, unlimited = true, location = true, locked, secure = true;
     /** How much later than asked an ordinary alarm goes off. In deep sleep that can be an hour or more. */
     public static volatile long late;
     public static android.content.Context app;

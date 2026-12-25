@@ -211,7 +211,7 @@ final class Note {
                     .setStyle(new Notification.BigTextStyle().bigText(w[1])).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setColor(0xffcf2e25)
                     .setPriority(Notification.PRIORITY_MAX).setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setContentIntent(PendingIntent.getActivity(c, 5, Sos.mine(c), FLAGS))
-                    .addAction(button(c, Boot.STOP, Call.state == Call.ON ? R.string.im_ok : R.string.no)).build());
+                    .addAction(Call.state == Call.COUNTING ? button(c, Boot.STOP, R.string.no) : fine(c)).build());
         } catch (RuntimeException e) { /* notices are switched off; the screen still shows it */ }
     }
 
@@ -222,6 +222,13 @@ final class Note {
             manager(c).notify("never", 4, builder(c, NEWS).setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(why).setStyle(new Notification.BigTextStyle().bigText(why))
                     .setAutoCancel(true).setColor(0xffcf2e25).setPriority(Notification.PRIORITY_HIGH).setContentIntent(open(c, "", 6)).build());
         } catch (RuntimeException e) { /* notices are switched off */ }
+    }
+
+    /** "I'm OK" in the notice. Android asks for the PIN first, and our own screen does too, in case Android doesn't. */
+    private static Notification.Action fine(Context c) {
+        Notification.Action.Builder b = new Notification.Action.Builder(R.drawable.ic_stat, c.getString(Call.state == Call.ON ? R.string.im_ok : R.string.no), PendingIntent.getActivity(c, 8, Sos.fine(c), FLAGS));
+        if (Build.VERSION.SDK_INT >= 31) try { Notification.Action.Builder.class.getMethod("setAuthenticationRequired", boolean.class).invoke(b, true); } catch (Exception e) { /* our own screen asks */ }
+        return b.build();
     }
 
     private static volatile Ringtone playing;              // held on to, or Android may tidy it away in the middle

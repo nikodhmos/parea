@@ -59,3 +59,33 @@ test('3. "1 hour" pressed without a signal, signal found two hours later: seen a
   const repeats = net.sent.slice(n).filter((s) => s.body?.t === 'mode').length;
   assert.ok(repeats <= 2, `${repeats} times the same message in a few seconds`);
 });
+
+test('5. the sender reads where it rang and who has seen it, as two different things', need, async () => {
+  const { cloud, net } = await world(), [a, b, c] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await b.link();
+  await b.listen(3);
+  const p = await open(net, { storage: seatOf(a) });
+  assert.ok(await has(p, '#panel', /Νίκος/));
+  await a.say('sos', { on: true });
+  await b.line.send(JSON.stringify({ _type: 'got', of: a.id }));
+  assert.ok(await has(p, '.note.sos', /Χτυπάει σε: Νίκος/), await p.text('.note.sos'));
+  assert.doesNotMatch(await p.text('.note.sos'), /Το είδε/);
+  await b.line.send(JSON.stringify({ _type: 'saw', of: a.id }));
+  assert.ok(await has(p, '.note.sos', /Το είδε: Νίκος/), await p.text('.note.sos'));
+  assert.match(await p.text('.note.sos'), /Δεν έφτασε ακόμα: Μαρία/);
+});
+
+test('5. a friend\'s SOS on the screen counts as seen only after a tap, and sounds again until then', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(b) });
+  assert.ok(await has(p, '#panel', /Άννα/));
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  assert.ok(await has(p, 'dialog', /Άννα: χρειάζεται βοήθεια/));
+  assert.ok(await until(() => a.me.rang.length));
+  assert.deepEqual(a.me.saw, []);
+  const n = await p.evaluate(() => __sounds.length);
+  await p.clock.fastForward(3 * MIN);
+  assert.ok(await until(async () => (await p.evaluate(() => __sounds.length)) > n), 'sounds again after some minutes');
+  await p.locator('dialog [data-do=close]').click();
+  assert.ok(await until(() => a.me.saw.length));
+});

@@ -11,6 +11,7 @@ import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.os.Vibrator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -80,9 +81,8 @@ final class Note {
 
     private static PendingIntent open(Context c, String where, int id) { return PendingIntent.getActivity(c, id, app(c, where), FLAGS); }
 
-    private static Notification.Action button(Context c, String what, String tag, int label) {
-        Intent i = new Intent(c, Boot.class).setAction(what).putExtra("tag", tag);
-        return new Notification.Action.Builder(R.drawable.ic_stat, c.getString(label), PendingIntent.getBroadcast(c, (what + tag).hashCode(), i, FLAGS)).build();
+    private static Notification.Action button(Context c, String what, int label) {
+        return new Notification.Action.Builder(R.drawable.ic_stat, c.getString(label), PendingIntent.getBroadcast(c, what.hashCode(), new Intent(c, Boot.class).setAction(what), FLAGS)).build();
     }
 
     /** The notice that stays up while sharing. Its SOS button works on the locked screen too. */
@@ -90,15 +90,51 @@ final class Note {
         int text = "precise".equals(mood) ? R.string.sharing : "approx".equals(mood) ? R.string.rough : "hand".equals(mood) ? R.string.hand
                 : "off".equals(mood) ? R.string.gps_off : "signal".equals(mood) ? R.string.gps_signal : R.string.paused;
         return builder(c, QUIET).setSmallIcon(R.drawable.ic_stat).setContentTitle(c.getString(R.string.app))
-                .setContentText(c.getString(text)).setContentIntent(open(c, "", 1)).addAction(button(c, Boot.SOS, "", R.string.sos))
+                .setContentText(c.getString(text)).setContentIntent(open(c, "", 1)).addAction(button(c, Boot.SOS, R.string.sos))
                 .setOngoing(true).setShowWhen(false).setPriority(Notification.PRIORITY_LOW).setCategory(Notification.CATEGORY_SERVICE)
                 .setVisibility(Notification.VISIBILITY_PUBLIC).build();
     }
 
     // ───────── alerts from friends ─────────
 
-    /** Shows an alert from the server. True if it is really on the screen. */
-    static boolean alert(Context c, JSONObject d) {
+    /** Whose SOS this is, which one of theirs, and where to say that it was seen. Goes along with every button. */
+    private static Intent about(Intent i, String tag, String link, JSONObject d) {
+        return i.putExtra("tag", tag).putExtra("link", link).putExtra("of", d.optString("of")).putExtra("key", key(d));
+    }
+    private static String key(JSONObject d) { return d.optString("of") + "@" + d.optLong("ts"); }
+
+    private static PendingIntent sawIt(Context c, String tag, String link, JSONObject d) {
+        return PendingIntent.getBroadcast(c, ("saw" + tag).hashCode(), about(new Intent(c, Boot.class).setAction(Boot.SAW), tag, link, d), FLAGS);
+    }
+
+    /** This very SOS was already seen here, and the server just doesn't know yet: say it again instead of ringing. */
+    static boolean known(Context c, JSONObject d, String link) {
+        if (!Store.saw(c, key(d))) return false;
+        tell(link, d.optString("of"));
+        return true;
+    }
+
+    /** Somebody has done something about it: opened it, stopped the sound or swept it away. */
+    static void saw(Context c, Intent i) {
+        String tag = i.getStringExtra("tag"), link = i.getStringExtra("link"), of = i.getStringExtra("of"), key = i.getStringExtra("key");
+        if (tag == null || link == null || key == null) return;
+        Store.sawIt(c, key);
+        hush(c, tag, true);
+        tell(link, of);
+    }
+
+    /** Until the server has it, or for half an hour: after that it asks again by itself. */
+    private static void tell(final String link, final String of) {
+        new Thread("sos-saw") {
+            @Override public void run() {
+                String json = "{\"_type\":\"saw\",\"of\":\"" + of.replaceAll("[^\\w-]", "") + "\"}";
+                for (int n = 0; n < 90 && Wire.post(link, json) < 0; n++) SystemClock.sleep(n < 10 ? 3000 : 20000);
+            }
+        }.start();
+    }
+
+    /** Shows an alert from the server. True if it is really on the screen. `link` is the group it came from. */
+    static boolean alert(Context c, JSONObject d, String link) {
         String type = d.optString("type"), tag = d.optString("tag", "news"), title = d.optString("title", "Parea"), body = d.optString("body");
         String url = d.optString("url").startsWith("/#") ? d.optString("url") : "";
         boolean sos = "sos".equals(type);
@@ -112,12 +148,13 @@ final class Note {
         String channel = sos ? ALARM : NEWS;
         Notification.Builder b = builder(c, channel).setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body)).setWhen(d.optLong("ts", System.currentTimeMillis())).setShowWhen(true).setAutoCancel(true)
-                .setContentIntent(open(c, url, tag.hashCode())).setPriority(sos ? Notification.PRIORITY_MAX : Notification.PRIORITY_HIGH)
+                .setContentIntent(sos ? PendingIntent.getActivity(c, tag.hashCode(), about(app(c, url), tag, link, d), FLAGS) : open(c, url, tag.hashCode())).setPriority(sos ? Notification.PRIORITY_MAX : Notification.PRIORITY_HIGH)
                 .setCategory(sos ? Notification.CATEGORY_ALARM : Notification.CATEGORY_MESSAGE).setColor(sos ? 0xffcf2e25 : 0xff2f5bea);
         if (sos) {
-            b.addAction(button(c, Boot.HUSH, tag, R.string.hush)).setVisibility(Notification.VISIBILITY_PUBLIC);
+            PendingIntent saw = sawIt(c, tag, link, d);
+            b.addAction(new Notification.Action.Builder(R.drawable.ic_stat, c.getString(R.string.hush), saw).build()).setDeleteIntent(saw).setVisibility(Notification.VISIBILITY_PUBLIC);
             // On a locked phone this fills the screen, like a call.
-            b.setFullScreenIntent(PendingIntent.getActivity(c, tag.hashCode() + 1, Sos.alarm(c, title, body, url, tag), FLAGS), true);
+            b.setFullScreenIntent(PendingIntent.getActivity(c, tag.hashCode() + 1, about(Sos.alarm(c, title, body, url), tag, link, d), FLAGS), true);
         }
         if (Build.VERSION.SDK_INT < 26) {
             if (sos) b.setSound(morse(c), asAlarm()).setVibrate(MORSE);
@@ -125,21 +162,27 @@ final class Note {
         }
         Notification n = b.build();
         if (sos) n.flags |= Notification.FLAG_INSISTENT;                         // over and over, until somebody looks
-        try { manager(c).notify(tag, 2, n); } catch (RuntimeException e) { return false; }
-        if (sos) ringing.put(tag, new String[] { title, body, url });
+        try {
+            if (sos) manager(c).cancel(tag, 2);                                  // the quiet notice of the last time makes no sound again
+            manager(c).notify(tag, 2, n);
+        } catch (RuntimeException e) { return false; }
+        if (sos) ringing.put(tag, n);
         return open(c, channel);
     }
 
-    private static final Map<String, String[]> ringing = new ConcurrentHashMap<String, String[]>();   // friends' SOS that still make a sound here
+    private static final Map<String, Notification> ringing = new ConcurrentHashMap<String, Notification>();   // friends' SOS that make a sound here right now
 
-    /** Stop the sound but leave the notice, so it can still be tapped. */
-    static void hush(Context c, String tag) {
-        String[] l = ringing.remove(tag);
-        if (l == null) return;
+    /** Stop the sound but leave the notice, so it can still be tapped. Not `seen` yet? Then it says so, and rings again in a while. */
+    static void hush(Context c, String tag, boolean seen) {
+        Notification was = ringing.remove(tag);
+        if (was == null && !seen) return;
         NotificationManager m = manager(c);
         m.cancel(tag, 2);
-        m.notify(tag, 2, builder(c, QUIET).setSmallIcon(R.drawable.ic_stat).setContentTitle(l[0]).setContentText(l[1]).setAutoCancel(true)
-                .setContentIntent(open(c, l[2], tag.hashCode())).setColor(0xffcf2e25).setVisibility(Notification.VISIBILITY_PUBLIC).build());
+        if (was == null) return;
+        Notification.Builder b = builder(c, QUIET).setSmallIcon(R.drawable.ic_stat).setContentTitle(was.extras.getCharSequence(Notification.EXTRA_TITLE))
+                .setContentText(was.extras.getCharSequence(Notification.EXTRA_TEXT)).setAutoCancel(true).setContentIntent(was.contentIntent).setColor(0xffcf2e25).setVisibility(Notification.VISIBILITY_PUBLIC);
+        if (!seen) b.setDeleteIntent(was.deleteIntent).addAction(new Notification.Action.Builder(R.drawable.ic_stat, c.getString(R.string.saw_it), was.deleteIntent).build());
+        m.notify(tag, 2, b.build());
     }
 
     // ───────── my own SOS ─────────
@@ -151,8 +194,9 @@ final class Note {
             case Call.TRYING: return System.currentTimeMillis() - Call.since < 2500 ? new String[] { c.getString(R.string.my_sending), "" }
                     : new String[] { c.getString(R.string.my_not_yet), c.getString(R.string.my_not_yet_why) };
             case Call.ON:
-                String s = Call.got.length() > 0 ? c.getString(R.string.my_got, Call.got) : c.getString(R.string.my_nobody);
-                if (Call.waiting.length() > 0 && Call.got.length() > 0) s += " " + c.getString(R.string.my_waiting, Call.waiting);
+                String s = Call.saw.length() > 0 ? c.getString(R.string.my_saw, Call.saw) : Call.got.length() > 0 ? c.getString(R.string.my_unseen) : c.getString(R.string.my_nobody);
+                if (Call.got.length() > 0) s += " " + c.getString(R.string.my_rings, Call.got);
+                if (Call.waiting.length() > 0 && Call.got.length() + Call.saw.length() > 0) s += " " + c.getString(R.string.my_waiting, Call.waiting);
                 if (Beacon.trouble != null) s += " " + c.getString("off".equals(Beacon.trouble) ? R.string.my_gps_off : R.string.my_gps_signal);
                 return new String[] { c.getString(R.string.my_on), s };
             default: return new String[] { "", "" };
@@ -167,7 +211,7 @@ final class Note {
                     .setStyle(new Notification.BigTextStyle().bigText(w[1])).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setColor(0xffcf2e25)
                     .setPriority(Notification.PRIORITY_MAX).setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setContentIntent(PendingIntent.getActivity(c, 5, Sos.mine(c), FLAGS))
-                    .addAction(button(c, Boot.STOP, "", Call.state == Call.ON ? R.string.im_ok : R.string.no)).build());
+                    .addAction(button(c, Boot.STOP, Call.state == Call.ON ? R.string.im_ok : R.string.no)).build());
         } catch (RuntimeException e) { /* notices are switched off; the screen still shows it */ }
     }
 

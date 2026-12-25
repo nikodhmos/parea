@@ -482,12 +482,14 @@ public final class Beacon extends Service implements LocationListener {
             else if ("fix".equals(type)) on(new Runnable() { @Override public void run() { fix(); } });
             else if ("calm".equals(type)) Call.over(Beacon.this);
             else {
-                boolean seen = Note.alert(Beacon.this, d);
-                if ("sos".equals(type)) {
+                boolean sos = "sos".equals(type);
+                if (sos && Note.known(Beacon.this, d, link)) return;
+                boolean shown = Note.alert(Beacon.this, d, link);
+                if (sos) {
                     // A receipt, but only if it is really on this screen.
-                    if (seen) line.say("{\"_type\":\"got\",\"of\":\"" + d.optString("of").replaceAll("[^\\w-]", "") + "\"}");
+                    if (shown) line.say("{\"_type\":\"got\",\"of\":\"" + d.optString("of").replaceAll("[^\\w-]", "") + "\"}");
                     final String tag = d.optString("tag");
-                    hand.postDelayed(new Runnable() { @Override public void run() { Note.hush(Beacon.this, tag); } }, 75000);
+                    hand.postDelayed(new Runnable() { @Override public void run() { Note.hush(Beacon.this, tag, false); } }, 75000);   // the server makes it ring again until it is seen
                 } else if ("nudge".equals(type)) on(new Runnable() { @Override public void run() { if (!held) wake(); } });   // a friend is asking: look around, even at rest
             }
         }

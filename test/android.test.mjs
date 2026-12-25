@@ -92,3 +92,38 @@ test('4. the line has died without a word: noticed at the next sign of life, and
   await p.pass(14 * MIN);
   assert.ok(p.seen(/^NOTIFY sos-/).length, 'a quarter of an hour later it still has not rung');
 });
+
+// ───────────── 5. it rings until somebody has really seen it ─────────────
+
+test('5. silent after a while, then it rings again, until the friend does something about it', need, async () => {
+  const { anna, nikos, net, p } = await pocket();
+  await anna.say('sos', { on: true, loc: at(...HOME) });
+  await p.pass(10 * MIN, 15e3);
+  const rings = p.seen(/^NOTIFY sos-.*LOOP/).length;
+  assert.ok(rings >= 4, `rang ${rings} time(s) in ten minutes`);
+  assert.deepEqual([anna.me.rang, anna.me.saw], [[nikos.id], []]);
+  await p.do(`press sos-${anna.id}:2|Σταμάτα τον ήχο`);
+  await p.pass(5e3);
+  assert.deepEqual(anna.me.saw, [nikos.id]);
+  const n = p.mark();
+  await p.pass(10 * MIN);
+  assert.equal(p.seen(/LOOP/, n).length, 0, 'seen: it is quiet now');
+  assert.ok(net.sent.some((s) => s.body?._type === 'saw'));
+});
+
+test('5. stopped in a tunnel: that SOS does not ring again there, and the news goes out later', need, async () => {
+  const { anna, nikos, net, p } = await pocket();
+  await anna.say('sos', { on: true, loc: at(...HOME) });
+  await p.pass(10e3);
+  net.cut();
+  await p.do('lock');
+  await p.do(`full sos-${anna.id}:2`);
+  await p.do('tap 3');                                                     // "stop the sound", on the red screen
+  const n = p.mark();
+  await p.pass(MIN);
+  net.mend();
+  await p.do('net');
+  await p.pass(6 * MIN);
+  assert.equal(p.seen(/LOOP/, n).length, 0);
+  assert.deepEqual(anna.me.saw, [nikos.id]);
+});

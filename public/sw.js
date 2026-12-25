@@ -29,14 +29,18 @@ self.addEventListener('push', (e) => {
   const dot = [110, 110], dash = [330, 110], gap = (x) => [...x, ...x, x[0], 330], sos = [...gap(dot), ...gap(dash), ...gap(dot)];
   e.waitUntil(self.registration.showNotification(d.title || 'Parea', {
     body: d.body || '', tag: d.tag, renotify: !!d.tag, icon: '/icon-192.png', badge: '/badge.png', timestamp: d.ts,
-    requireInteraction: urgent, vibrate: urgent ? [...sos, ...sos, ...sos] : [120, 60, 120], data: { url: d.url || '/' },
-  // Tells the friend who sent an SOS that it is really on this screen.
-  }).then(() => d.ack && fetch('/api/got', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d.ack) }).catch(() => {})));
+    requireInteraction: urgent, vibrate: urgent ? [...sos, ...sos, ...sos] : [120, 60, 120], data: { url: d.url || '/', ack: d.ack },
+  // Tells the friend who sent an SOS that it has rung here.
+  }).then(() => receipt(d.ack)));
 });
+const receipt = (ack, saw) => ack && fetch('/api/got', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...ack, saw }) }).catch(() => {});
+// Swept away: that is somebody who has seen it.
+self.addEventListener('notificationclose', (e) => e.waitUntil(Promise.resolve(receipt(e.notification.data?.ack, true))));
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const url = e.notification.data?.url || '/';
+  e.waitUntil(Promise.resolve(receipt(e.notification.data?.ack, true)));
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((all) => {
     const open = all.find((c) => 'focus' in c);
     if (!open) return self.clients.openWindow(url);

@@ -25,7 +25,7 @@ final class Call {
 
     static volatile int state = OFF;
     static volatile int left;                              // seconds until it goes
-    static volatile String got = "", waiting = "";         // names
+    static volatile String got = "", saw = "", waiting = "";   // names: where it rings, who has seen it, whom it has not reached
     static volatile long since;                            // when it was pressed
     private static volatile String only;                   // the one group it is for, or null for all of them
 
@@ -72,7 +72,7 @@ final class Call {
             if (state != OFF) return;
             state = first;
             left = seconds;
-            got = waiting = "";
+            got = saw = waiting = "";
             since = when;
             only = to;
             mine = ++turn;
@@ -153,7 +153,7 @@ final class Call {
         while (mine(turn)) {
             List<Link> links = targets(c, to);
             if (links.isEmpty()) { stop(c); return; }                            // removed from the group, or switched off
-            Set<String> yes = new LinkedHashSet<String>(), no = new LinkedHashSet<String>();
+            Set<String> yes = new LinkedHashSet<String>(), eyes = new LinkedHashSet<String>(), no = new LinkedHashSet<String>();
             boolean all = true, ended = false;
             for (Link l : links) {
                 if (!mine(turn)) return;
@@ -165,6 +165,7 @@ final class Call {
                     JSONObject o = new JSONObject(a.text);
                     if (o.optLong("sos") > 0) have.add(l.url); else if (have.contains(l.url)) ended = true;
                     names(o.optJSONArray("got"), yes);
+                    names(o.optJSONArray("saw"), eyes);
                     names(o.optJSONArray("wait"), no);
                 } catch (JSONException e) { all = false; }
             }
@@ -172,7 +173,8 @@ final class Call {
             if (!mine(turn)) return;
             if (!have.isEmpty()) {
                 no.removeAll(yes);
-                if (all) { got = join(yes); waiting = join(no); }
+                yes.removeAll(eyes);
+                if (all) { got = join(yes); saw = join(eyes); waiting = join(no); }
                 boolean first;
                 synchronized (bell) { first = mine(turn) && state == TRYING; if (first) state = ON; }
                 if (first && !shown()) {

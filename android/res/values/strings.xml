@@ -28,11 +28,14 @@
     <string name="my_not_yet">The SOS has NOT gone out yet</string>
     <string name="my_not_yet_why">No connection. It keeps trying.</string>
     <string name="my_on">SOS is on</string>
-    <string name="my_got">It reached: %1$s.</string>
-    <string name="my_waiting">No answer yet: %1$s.</string>
-    <string name="my_nobody">It hasn’t reached a phone yet.</string>
+    <string name="my_saw">Seen by: %1$s.</string>
+    <string name="my_unseen">Nobody has seen it yet.</string>
+    <string name="my_rings">Ringing at: %1$s.</string>
+    <string name="my_waiting">Hasn’t reached: %1$s.</string>
+    <string name="my_nobody">It hasn’t rung on a phone yet.</string>
     <string name="gps_off">Location is switched off. Friends see your last position.</string>
     <string name="gps_signal">No GPS signal. Friends see your last position.</string>
     <string name="my_gps_off">They only see your last position: switch the location on.</string>
     <string name="my_gps_signal">They only see your last position: there is no GPS signal.</string>
+    <string name="saw_it">I’ve seen it</string>
 </resources>

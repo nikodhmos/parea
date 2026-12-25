@@ -179,7 +179,10 @@ class Room {
     burst(e.e, at.x, at.y);
   }
 
-  /** Somebody needs help: fills the screen, sounds SOS, and tells them their call is on this screen. */
+  /** Somebody here has done something about a friend's SOS: only then does it count as seen. */
+  saw(mid) { this.send({ t: 'got', of: mid, saw: true }); }
+
+  /** Somebody needs help: fills the screen, sounds SOS, and tells them that it rings here. */
   ring(mid) {
     const m = this.members.get(mid), id = `${this.seat.gid}.${mid}.${m?.sos}`;
     if (!m?.sos) return;
@@ -188,12 +191,13 @@ class Room {
     saved.rang = [...saved.rang.slice(-20), id];
     saved.at = this.seat.gid;
     keep();
-    if (!document.hidden) morse(16);
+    const sound = () => { if (!document.hidden) morse(16); }, again = setInterval(sound, 150e3);   // until somebody does something about it
+    sound();
     const d = dialog(() => {
       const x = this.members.get(mid) || m;
       return html`<div class="alarm">${face(x, 'big')}<h2>${t('sosFrom', { n: x.name })}</h2><p>${status(this, { ...x, sos: 0 }).text}</p>
         <button class="btn main" data-do="showSos" data-id="${mid}">${icon('pin')}${t('showWhere')}</button><button class="btn" data-do="close">${t('sosHush')}</button></div>`;
-    }, { cls: 'small sosdlg', onClose: () => { this.alarm = null; hush(); } });
+    }, { cls: 'small sosdlg', onClose: () => { this.alarm = null; clearInterval(again); hush(); if (this.members.get(mid)?.sos) this.saw(mid); } });
     this.alarm = { mid, d };
   }
 }
@@ -536,7 +540,7 @@ async function address() {
     keep();
     later();
     const p = q.get('p');
-    if (p && room().members.has(p) && p !== room().seat.mid) ACT.person({ id: p });
+    if (p && room().members.has(p) && p !== room().seat.mid) { if (room().members.get(p).sos) room().saw(p); ACT.person({ id: p }); }
   }
 }
 
@@ -812,9 +816,9 @@ function sosNote(r) {
   if (q?.on) return note('waiting', [hanging(r, 'sos') && Date.now() - q.at > 1200 ? t('sosOffline') : t('sosSending')], 'sosDrop', t('cancel'));
   if (q && r.me?.sos) return note('ending', [t('sosEnding')], 'sosEnd', t('sosEnd'));
   if (!(r.me?.sos || (r.seat.demo && mine?.sos))) return '';
-  const all = others(r), got = all.filter((m) => r.me.rang?.includes(m.id)), rest = all.filter((m) => !got.includes(m)), names = (l) => l.map((m) => m.name).join(', ');
+  const all = others(r), saw = all.filter((m) => r.me.saw?.includes(m.id)), rings = all.filter((m) => r.me.rang?.includes(m.id) && !saw.includes(m)), rest = all.filter((m) => !saw.includes(m) && !rings.includes(m)), names = (l) => l.map((m) => m.name).join(', ');
   const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t(mine.lost === 'off' ? 'sosOldOff' : 'sosOld', { t: since(l.ts, r.now) }) : t('sosSee');
-  return note('on', [!all.length ? t('sosAlone') : got.length ? t('sosGot', { n: names(got) }) : t('sosNobody'), got.length && rest.length ? t('sosWait', { n: names(rest) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'));
+  return note('on', [!all.length ? t('sosAlone') : saw.length ? t('sosSaw', { n: names(saw) }) : rings.length ? t('sosUnseen') : t('sosNobody'), rings.length ? t('sosRings', { n: names(rings) }) : '', (saw.length || rings.length) && rest.length ? t('sosWait', { n: names(rest) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'));
 }
 
 function drawMap(r, dark) {

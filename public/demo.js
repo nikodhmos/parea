@@ -75,7 +75,7 @@ export function demoRoom(on) {
   });
   const news = events.sort((a, b) => a.ago - b.ago).map(({ ago, ...e }, i) => ({ id: 90 - i, ts: now - ago * M, name: nameOf(e.mid), ...e }));
 
-  const me = { id: 'me', admin: true, mode: 'precise', resume: 0, prefs: { places: true, checkins: true, route: true }, ot: false, line: false, pinged: 0, push: false, sos: 0, rang: [] };
+  const me = { id: 'me', admin: true, mode: 'precise', resume: 0, prefs: { places: true, checkins: true, route: true }, ot: false, line: false, pinged: 0, push: false, sos: 0, rang: [], saw: [] };
   const group = { id: 'DEMO22', name: N.g, code: 'DEMO22DEMO22' };
 
   const timer = setInterval(() => {
@@ -113,8 +113,8 @@ export function demoRoom(on) {
         checkin: () => say('checkin', 'me', { text: d.text }),
         emoji: () => { say('emoji', 'me', { e: d.e, ...(d.to && { to: d.to, toName: nameOf(d.to) }) }); setTimeout(() => say('emoji', d.to || 'm3', { e: ['😂', '❤️', '👋', '🔥'][next % 4] }), 1900); },
         sos: () => {
-          me.sos = mine.sos = d.on ? Date.now() : 0; me.rang = []; tellMe(); on({ t: 'member', m: { ...mine } }); say(d.on ? 'sos' : 'safe');
-          if (d.on) ['m1', 'm3', 'm2', 'm5'].forEach((id, i) => setTimeout(() => { if (me.sos) { me.rang = [...me.rang, id]; tellMe(); } }, 900 + i * 700));
+          me.sos = mine.sos = d.on ? Date.now() : 0; me.rang = []; me.saw = []; tellMe(); on({ t: 'member', m: { ...mine } }); say(d.on ? 'sos' : 'safe');
+          if (d.on) ['m1', 'm3', 'm2', 'm5'].forEach((id, i) => { setTimeout(() => { if (me.sos) { me.rang = [...me.rang, id]; tellMe(); } }, 900 + i * 700); if (i < 2) setTimeout(() => { if (me.sos) { me.saw = [...me.saw, id]; tellMe(); } }, 4200 + i * 1500); });
         },
         mode: () => { me.mode = mine.mode = d.mode; me.resume = d.until || 0; tellMe(); on({ t: 'member', m: { ...mine, loc: d.mode === 'paused' ? null : mine.loc } }); },
         me: () => { Object.assign(mine, d.name && { name: d.name }, d.color && { color: d.color }, 'photo' in d && { photo: d.photo }); Object.assign(me.prefs, d.prefs); on({ t: 'member', m: { ...mine } }); tellMe(); },

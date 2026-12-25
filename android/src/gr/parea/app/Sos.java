@@ -28,7 +28,7 @@ public final class Sos extends Activity {
     private final Handler hand = new Handler();
     private TextView big, small;
     private Button first, second;
-    private String tag, url;                               // of a friend's SOS; null for my own
+    private String tag, url;                               // of a friend's SOS; null for my own. The rest of it is in the intent.
     private int drawn = -1;
 
     /** The button on the home screen. */
@@ -36,8 +36,8 @@ public final class Sos extends Activity {
     /** Back to an SOS of mine that is under way. */
     static Intent mine(Context c) { return screen(c).setAction("gr.parea.app.MINE"); }
 
-    static Intent alarm(Context c, String title, String body, String url, String tag) {
-        return screen(c).setAction("gr.parea.app.ALARM").putExtra("title", title).putExtra("body", body).putExtra("url", url).putExtra("tag", tag);
+    static Intent alarm(Context c, String title, String body, String url) {
+        return screen(c).setAction("gr.parea.app.ALARM").putExtra("title", title).putExtra("body", body).putExtra("url", url);
     }
 
     private static Intent screen(Context c) { return new Intent(c, Sos.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP); }
@@ -126,12 +126,12 @@ public final class Sos extends Activity {
 
     private void firstPressed() {
         if (tag == null) { Call.stop(this); finish(); return; }
-        Note.hush(this, tag);
+        Note.saw(this, getIntent());
         leave(url);
     }
 
     private void secondPressed() {
-        if (tag != null) { Note.hush(this, tag); second.setVisibility(View.GONE); return; }
+        if (tag != null) { Note.saw(this, getIntent()); second.setVisibility(View.GONE); return; }
         if (Call.state == Call.COUNTING) { Call.now(); return; }
         leave("");
     }

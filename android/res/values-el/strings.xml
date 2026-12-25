@@ -24,11 +24,14 @@
     <string name="my_not_yet">Το SOS ΔΕΝ έχει φύγει ακόμα</string>
     <string name="my_not_yet_why">Δεν υπάρχει σύνδεση. Ξαναδοκιμάζω συνέχεια.</string>
     <string name="my_on">Το SOS είναι ανοιχτό</string>
-    <string name="my_got">Έφτασε σε: %1$s.</string>
-    <string name="my_waiting">Δεν απάντησε ακόμα: %1$s.</string>
-    <string name="my_nobody">Δεν έχει φτάσει ακόμα σε κινητό.</string>
+    <string name="my_saw">Το είδε: %1$s.</string>
+    <string name="my_unseen">Δεν το έχει δει κανείς ακόμα.</string>
+    <string name="my_rings">Χτυπάει σε: %1$s.</string>
+    <string name="my_waiting">Δεν έφτασε ακόμα: %1$s.</string>
+    <string name="my_nobody">Δεν έχει χτυπήσει ακόμα σε κινητό.</string>
     <string name="gps_off">Η τοποθεσία είναι κλειστή. Βλέπουν την τελευταία σου θέση.</string>
     <string name="gps_signal">Χωρίς σήμα GPS. Βλέπουν την τελευταία σου θέση.</string>
     <string name="my_gps_off">Βλέπουν μόνο την τελευταία σου θέση: άνοιξε την τοποθεσία.</string>
     <string name="my_gps_signal">Βλέπουν μόνο την τελευταία σου θέση: δεν υπάρχει σήμα GPS.</string>
+    <string name="saw_it">Το είδα</string>
 </resources>

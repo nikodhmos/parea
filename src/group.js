@@ -307,7 +307,7 @@ export class Group extends DurableObject {
       id: m.id, admin: !!m.admin, mode: m.mode, resume: m.resume || 0, back: m.back || null,
       prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false },
       ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
-      sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [],                 // whose phone has confirmed the SOS
+      sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [],   // where the SOS has rung, and who has really seen it
       after: m.sos && m.undo ? { mode: m.undo.mode || 'precise', resume: m.undo.resume || 0 } : null,   // how they will share again once it's over
       ...(m.owner && { granted: [...this.members.values()].filter((x) => x.mayfake).map((x) => x.id) }), ...(session && { push: !!session.push }),
     };
@@ -433,13 +433,19 @@ export class Group extends DurableObject {
     if (type !== 'battery' && Date.now() - ts < 15 * MIN) this.alert(type, m, data, data.to);
   }
 
-  /** Phones that have not confirmed an SOS get it again, for as long as it is on. */
+  /**
+   * An SOS rings again for everyone who has not seen it, for as long as it is
+   * on: every two and a half minutes at first, then more slowly. Where it has
+   * not rung at all it is tried more often during the first minute.
+   */
   insist(from) {
     const u = from.undo, now = Date.now(), age = now - from.sos;
     if (!from.sos || !u?.next || u.next > now) return;
-    u.next = now + (age < MIN ? 15e3 : age < 5 * MIN ? MIN : age < HOUR ? 5 * MIN : 15 * MIN);
+    const saw = u.saw || [], loud = now - (u.loud || from.sos) >= 140e3;
+    if (loud) u.loud = now;
+    u.next = age < MIN ? now + 15e3 : (u.loud || from.sos) + (age < 30 * MIN ? 150e3 : age < 3 * HOUR ? 10 * MIN : 30 * MIN);
     this.save(from);
-    this.alert('sos', from, {}, null, u.got);
+    this.alert('sos', from, {}, null, loud ? saw : [...saw, ...u.got]);
   }
 
   /** A phone is there: does it know about every SOS that is on? `fresh`: it has only just come on the line. */
@@ -490,19 +496,27 @@ export class Group extends DurableObject {
   /** The receipt a phone hands back once it has shown an SOS. Nobody else can make one up. */
   async stub(to, from) { return (await sha(`${this.meta.keys}|${to}|${from.id}|${from.sos}`)).slice(0, 22); }
 
-  async receipt({ m: to, of, k }) {
+  async receipt({ m: to, of, k, saw }) {
     const from = this.members.get(of);
     if (!from?.sos || !this.members.has(to) || k !== (await this.stub(to, from))) return { error: 'nothing' };
-    this.got(to, from);
+    this.got(to, from, saw === true);
     return { ok: true };
   }
 
-  /** `to` has an SOS on their screen: tell the one who sent it. */
-  got(to, from) {
+  /** The same for the phone of whoever sent it, in names: it has no list of friends. */
+  receipts(m) {
+    const { got = [], saw = [] } = m.undo || {}, rest = [...this.members.values()].filter((x) => x !== m), names = (f) => rest.filter(f).map((x) => x.name);
+    return { sos: m.sos || 0, got: names((x) => got.includes(x.id)), saw: names((x) => saw.includes(x.id)), wait: names((x) => !got.includes(x.id)) };
+  }
+
+  /** An SOS has rung on `to`'s phone, or they have even done something about it (`saw`): tell the one who sent it. */
+  got(to, from, saw) {
     if (!from?.sos || to === from.id || !this.members.has(to)) return;
     const u = (from.undo ??= { got: [] });
-    if (u.got.includes(to)) return;
-    u.got.push(to);
+    u.saw ??= [];
+    if (saw ? u.saw.includes(to) : u.got.includes(to)) return;
+    if (!u.got.includes(to)) u.got.push(to);
+    if (saw) u.saw.push(to);
     this.save(from);
     this.tell(from.id, { t: 'me', me: this.self(from) });
   }
@@ -679,10 +693,9 @@ export class Group extends DurableObject {
     const kind = body?._type;
     if (kind === 'sos') {                                                // the SOS button outside the app
       if ('on' in body) await ACTIONS.sos(this, m, { on: !!body.on, loc: num(body.lat, -90, 90) ? { lat: body.lat, lon: body.lon, acc: body.acc, ts: body.tst ? body.tst * 1000 + off : Date.now() } : null });
-      const got = m.undo?.got || [], rest = [...this.members.values()].filter((x) => x !== m);
-      return { sos: m.sos || 0, got: rest.filter((x) => got.includes(x.id)).map((x) => x.name), wait: rest.filter((x) => !got.includes(x.id)).map((x) => x.name) };
+      return this.receipts(m);
     }
-    if (kind === 'got') { this.got(m.id, this.members.get(body.of)); return []; }
+    if (kind === 'got' || kind === 'saw') { this.got(m.id, this.members.get(body.of), kind === 'saw'); return []; }
     if (kind === 'alive') {                                              // every 12 minutes, also in deep sleep
       m.pinged = Date.now();
       for (const ws of this.ctx.getWebSockets('bg:' + m.id)) try { ws.send('pong'); } catch { /* gone */ }
@@ -858,7 +871,7 @@ const ACTIONS = {
       g.happen('safe', m);
       return g.plan();
     }
-    m.undo = { mode: m.mode, back: m.back, resume: m.resume, fake: m.fake, got: [], next: Date.now() + 15e3 };
+    m.undo = { mode: m.mode, back: m.back, resume: m.resume, fake: m.fake, got: [], saw: [], next: Date.now() + 15e3 };
     m.sos = Date.now();
     m.fake = null;                                                       // an SOS always shows the real spot
     if (m.mode !== 'precise') {                                          // being found matters more than hiding
@@ -874,8 +887,8 @@ const ACTIONS = {
     g.liven({ type: 'watch', ms: 20 * MIN }, { only: m.id });
   },
 
-  /** An app that is open has put someone's SOS on the screen. */
-  got(g, m, d) { g.got(m.id, g.members.get(d.of)); },
+  /** An app that is open has put someone's SOS on the screen, or somebody has tapped it there. */
+  got(g, m, d) { g.got(m.id, g.members.get(d.of), d.saw === true); },
 
   /** An emoji for everyone, or for one friend; then only the two of them see it. */
   emoji(g, m, d) {

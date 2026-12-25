@@ -106,6 +106,7 @@ public final class Main extends Activity {
     // ───────── where to go ─────────
 
     private void route(Intent i, boolean fresh) {
+        Note.saw(this, i);                                                      // opened from a friend's SOS
         String server = Store.server(this), open = i.getStringExtra("open");
         Uri u = i.getData();
         if (u != null && "parea".equals(u.getScheme())) {                       // "Open in the app" on the web page

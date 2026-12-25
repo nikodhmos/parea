@@ -159,3 +159,50 @@ test('4. "is OK" takes the place of an SOS alert that is still on its way', asyn
   assert.ok(sos.topic && sos.topic === safe.topic, 'a phone that comes on later would hear of an SOS that is over');
   assert.match(sos.topic, /^[A-Za-z0-9_-]{1,32}$/);
 });
+
+// ───────────── 5. it rings until somebody has really seen it ─────────────
+
+test('5. rings again every two or three minutes until that friend has seen it, and "rang" is not "seen"', async () => {
+  const [cloud, a, b] = await group('Α', 'Β');
+  await b.link();
+  await b.listen(APP);
+  await b.close();
+  confirms(b);
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  assert.deepEqual([a.me.rang, a.me.saw], [[b.id], []], 'it rang there, and that is all we know');
+  await cloud.pass(15 * MIN);
+  assert.ok(b.rung.length >= 5, `rang ${b.rung.length} time(s) in a quarter of an hour`);
+  const gaps = b.rung.slice(1).map((r, i) => r.at - b.rung[i].at);
+  assert.ok(Math.min(...gaps) >= 2 * MIN && Math.max(...gaps) <= 3 * MIN, gaps.join());
+  await b.line.send(JSON.stringify({ _type: 'saw', of: a.id }));
+  assert.deepEqual([a.me.rang, a.me.saw], [[b.id], [b.id]]);
+  const n = b.rung.length;
+  await cloud.pass(2 * HOUR);
+  assert.equal(b.rung.length, n, 'seen: it is quiet now');
+});
+
+test('5. one friend has seen it: the others go on hearing it', async () => {
+  const [cloud, a, b, c] = await group('Α', 'Β', 'Γ');
+  for (const p of [b, c]) { await p.link(); await p.listen(APP); await p.close(); confirms(p); }
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  await b.line.send(JSON.stringify({ _type: 'saw', of: a.id }));
+  await cloud.pass(10 * MIN);
+  assert.equal(b.rung.length, 1);
+  assert.ok(c.rung.length >= 4);
+});
+
+test('5. seen in the app or by tapping the alert: the same', async () => {
+  const [cloud, a, b, c] = await group('Α', 'Β', 'Γ');
+  await b.subscribe();
+  await b.close();
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  const { ack } = b.pushed[0];
+  assert.equal((await cloud.fetch('/api/got', { body: { ...ack, k: 'made-up', saw: true } })).body.error, 'nothing');
+  await cloud.fetch('/api/got', { body: ack });
+  assert.deepEqual([a.me.rang, a.me.saw], [[b.id], []]);
+  await cloud.fetch('/api/got', { body: { ...ack, saw: true } });
+  await c.say('got', { of: a.id });
+  assert.deepEqual([a.me.rang, a.me.saw], [[b.id, c.id], [b.id]]);
+  await c.say('got', { of: a.id, saw: true });
+  assert.deepEqual(a.me.saw, [b.id, c.id]);
+});

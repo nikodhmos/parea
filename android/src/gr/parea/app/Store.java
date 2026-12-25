@@ -50,6 +50,14 @@ final class Store {
         e.commit();
     }
 
+    /** Friends' SOS that somebody has seen on this phone, so that they don't ring here again. The last few are enough. */
+    static boolean saw(Context c, String key) { return (" " + box(c).getString("saw", "") + " ").contains(" " + key + " "); }
+    static synchronized void sawIt(Context c, String key) {
+        if (saw(c, key)) return;
+        String all = box(c).getString("saw", "") + " " + key;
+        box(c).edit().putString("saw", all.length() > 600 ? all.substring(all.indexOf(' ', all.length() - 600) + 1) : all.trim()).commit();
+    }
+
     /** May this phone make a sound when its owner sends an SOS? */
     static boolean quiet(Context c) { return box(c).getBoolean("quiet", false); }
 

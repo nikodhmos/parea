@@ -210,7 +210,7 @@ test('a handful of positions from a day without a connection: arrivals get the t
   const news = () => anna.log.filter((d) => d.t === 'event' && d.e.place).map((d) => [d.e.type, Math.round((now - d.e.ts) / MIN)]);
   assert.deepEqual(news(), [['arrive', 80], ['leave', 30], ['arrive', 4]]);
   assert.equal(cloud.pushes.filter((p) => p.type === 'arrive' || p.type === 'leave').length, 1, 'one alert, for the last one');
-  assert.ok((await story(anna, nikos)).pts.length >= 6, 'and the route has it');
+  assert.ok((await story(anna, nikos)).pts.length >= 5, 'and the route has it');
 });
 
 test('a battery that runs low is told, also when nothing else has changed', async () => {

@@ -108,3 +108,13 @@ test('but whoever is somewhere else for half an hour is there, even if no satell
   assert.ok(away(o, 914, 390) < 40, `${Math.round(away(o, 914, 390))} m from where they are`);
   assert.ok(o.acc >= 100, 'and it says that this is only a guess');
 });
+
+test('the page is opened after an hour, and the phone first says where it was an hour ago: put right within seconds', () => {
+  const s = {};
+  go(s, [[0, 0, 0, 8, 0], [10, 2, 1, 8, 0], [20, -1, 2, 9, 0]], 'page');
+  go(s, [[3700, 3, -2, 10, 0]], 'page');                                  // out of its memory; in truth they are at work by now
+  const o = go(s, Array.from({ length: 6 }, (_, i) => [3701 + i, 2400 + i, 1500 - i, 9, 0.1]), 'page');
+  assert.ok(away(o, 2403, 1497) < 30, `${Math.round(away(o, 2403, 1497))} m from where they are`);
+  const later = go(s, Array.from({ length: 4 }, (_, i) => [3720 + i, 2290, 1420, 30, 1.5]), 'page');   // and an echo between the walls does not take them away again
+  assert.ok(away(later, 2403, 1497) < 30, `${Math.round(away(later, 2403, 1497))} m`);
+});

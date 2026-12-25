@@ -66,7 +66,7 @@ function still(s, f, good, gap, from) {
     if (dist(at, s.fine) > Math.max(10, at.acc * 0.35)) Object.assign(at, s.fine);
     if (f.acc < at.acc) at.acc = f.acc * 0.3 + at.acc * 0.7;
     at.ts = f.ts;
-    at.votes = Math.min(at.votes + 1, 24);
+    at.votes = gap > 4 * MIN && from === 'page' ? 1 : Math.min(at.votes + 1, 24);   // the first word after a silence is only one voice
     if (good) at.sure = true;
     if (at.sure) s.odd = [];
     return show(s);
@@ -96,6 +96,8 @@ function still(s, f, good, gap, from) {
   const l = agree(s.odd, f), long = f.ts - l[0].ts, sats = l.filter(solid);
   // Nobody was looking for minutes: a page that was closed, or a phone without a connection. Who knows where they went.
   if (gap > 4 * MIN && (from === 'page' ? f.acc <= 200 : good && d > 300)) return settle(s, f, f.ts, good);
+  // One or two that something else contradicts at once were a memory of the phone, not a measurement.
+  if (at.votes <= 2 && sats.length > at.votes + 1 && f.ts - sats[0].ts >= 1500) return settle(s, mean(sats), at.since, true, sats.length);
   if (sats.length >= 3 && f.ts - sats[0].ts >= (s.hurry ? 10 : 45) * S) return settle(s, mean(sats), at.sure ? l[0].ts : at.since, true);   // nobody saw them walk: it was wifi that was wrong
   // Wifi alone has to insist for longer, and a phone that repeats its last guess word for word has not measured again.
   if (long >= 25 * MIN && new Set(l.map((p) => `${p.lat},${p.lon}`)).size >= 3) return settle(s, mean(l), l[0].ts, false, l.length);
@@ -207,7 +209,7 @@ function moving(s, f, good, gap, from) {
   if (l.length >= 3 && long >= 35) {
     const c = mean(l), r = Math.max(18, 8 + 0.9 * c.acc), out = l.filter((p) => dist(c, p) > r).length;
     const slow = s.told ? (middle(l.map((p) => p.spd).filter((x) => x !== null)) ?? 0) < 0.6 : dist(l[0], f) < r * 0.8;
-    if (out <= l.length * 0.12 && slow) return settle(s, c, l[0].ts, true);
+    if (out <= l.length * 0.12 && slow) return settle(s, c, l[0].ts, true, l.length);
   }
   // Only wifi: it has nothing to say while satellites do. When they have been silent for
   // a while, the last thing they saw was the door through which somebody went in.

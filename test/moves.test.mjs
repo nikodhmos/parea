@@ -6,7 +6,7 @@ import { Day, HOME, spot } from './walks.mjs';
 import { live, worst, told } from './live.mjs';
 import { steady } from '../public/steady.js';
 
-const HOUSE = ['Σπίτι', HOME, 100], CASES = [['app', true], ['app', false], ['page', true], ['tracks', true]];
+const HOUSE = ['Σπίτι', HOME, 100], CASES = [['app', true], ['app', false], ['page', true], ['mute', true], ['tracks', true]];
 const share = (saw, f) => saw.filter(f).length / Math.max(1, saw.length);
 /** While they were on the way, without the first seconds: nobody can know at once. */
 const during = (r, leg, late = 40) => r.saw.filter((s) => s.t >= leg.from + late && s.t < leg.to);
@@ -18,7 +18,7 @@ for (const [kind, watched] of CASES) {
       const r = await live(new Day(seed).stay(2 * 3600), kind, { seed, watched, places: [HOUSE] }), say = `${kind} ${seed} ${JSON.stringify(told(r))}`;
       const calm = r.saw.filter((s) => s.t > (watched ? 300 : 2500));       // the first minutes indoors may be a guess; an old app at rest is asked every ten
       assert.ok(worst(calm, 0.99) <= (kind === 'tracks' ? 80 : 50), `away from where they are: ${say}`);
-      assert.ok(share(calm, (s) => s.m.loc?.mv) <= 0.004, `moves while sitting: ${say}`);
+      assert.ok(share(calm, (s) => s.m.loc?.mv) <= (kind === 'mute' ? 0.02 : 0.004), `moves while sitting: ${say}`);
       assert.deepEqual(r.news.filter((n) => n.t > 300), [], `news about nothing: ${say}`);
       assert.deepEqual([r.story.length, r.story[0]?.kind], [1, 'stop'], `history: ${say}`);
       near((r.story[0].end - r.story[0].start) / MIN, 120 - (r.saw.find((s) => s.m.loc)?.t || 0) / 60, 12, `minutes at home, ${say}`);
@@ -40,6 +40,17 @@ for (const [how, m, kmh] of TRIPS) {
     }
   });
 }
+
+test('a browser that never tells a speed: they are still seen to move, and how', async () => {
+  for (const [how, m, kmh] of TRIPS) for (const seed of [1, 2, 3]) {
+    const day = new Day(seed).stay(900).go(how, m, kmh, { lights: how === 'car' }).stay(900), r = await live(day, 'mute', { seed });
+    const way = during(r, day.legs[1], 60), say = `${how} ${seed} ${JSON.stringify(told(r))}`, go = share(way, (s) => s.m.loc.mv), wheels = share(way, (s) => ['bike', 'car'].includes(s.m.loc.mv));
+    assert.ok(go >= (kmh < 5 ? 0.6 : 0.85), `${Math.round(go * 100)}% on the way: ${say}`);
+    assert.ok(how === 'walk' ? wheels <= 0.02 : how === 'car' ? wheels >= 0.9 : true, `${Math.round(wheels * 100)}% on wheels: ${say}`);
+    assert.ok(worst(way, 0.95) <= 40 + 8 * kmh / 3.6, `off the road: ${say}`);
+    assert.deepEqual(r.story.map((s) => s.kind), ['stop', 'trip', 'stop'], `history: ${say}`);
+  }
+});
 
 test('arrivals and departures: each once, and with the time when it happened', async () => {
   for (const kind of ['app', 'page', 'tracks']) for (const seed of [1, 2, 3]) {

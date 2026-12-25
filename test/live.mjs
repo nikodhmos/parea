@@ -32,6 +32,11 @@ export const PHONES = {
       return f;
     };
   },
+  // the same in a browser that never tells a speed
+  mute(day, radio) {
+    const next = PHONES.page(day, radio);
+    return (t) => { const f = next(t); return f && { ...f, spd: null }; };
+  },
   // OwnTracks on an iPhone: every few hundred metres, or a few times an hour. Indoors it goes by wifi, and that well
   tracks(day, radio, d) {
     let last = null, sent = -999;
@@ -49,12 +54,12 @@ export const PHONES = {
 export async function live(day, kind, { seed = 1, watched = true, places = [], every = 5 } = {}) {
   const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), radio = new Radio(day, seed), start = clock();
   for (const [name, at, r] of places) await anna.say('place', { name, icon: 'home', ...at, r });
-  if (kind !== 'page') { await nikos.link(kind === 'app'); if (kind === 'app') await nikos.listen(2); await nikos.close(); }
+  if (kind !== 'page' && kind !== 'mute') { await nikos.link(kind === 'app'); if (kind === 'app') await nikos.listen(2); await nikos.close(); }
   const next = PHONES[kind](day, radio, radio.d), saw = [], from = anna.log.length;
   for (let t = 0; t < day.now; t++) {
     const f = next(t, watched);
     if (f) {
-      if (kind === 'page') await nikos.say('loc', { ...f, spd: f.spd ?? undefined, ts: clock() });
+      if (kind === 'page' || kind === 'mute') await nikos.say('loc', { ...f, spd: f.spd ?? undefined, ts: clock() });
       else await nikos.report({ _type: 'location', tst: clock() / 1000, lat: f.lat, lon: f.lon, acc: f.acc, ...(f.spd !== null && { vel: f.spd * 3.6 }) });
     }
     await cloud.pass(1000);

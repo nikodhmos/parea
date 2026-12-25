@@ -27,11 +27,14 @@ const solid = (f) => (f.spd !== null && f.acc <= 50) || f.acc <= 12;
  * During an SOS, `s.hurry`, a new place is believed sooner.
  */
 export function steady(s, f, from = 'page') {
-  const good = solid(f), gap = s.heard ? f.ts - s.heard : Infinity;
+  if (f.spd !== null) Object.assign(s, { told: 1, trail: 0, steps: [] });
+  const mute = from === 'page' && !s.told && f.acc <= 25;                  // exact, but it tells no speed: some browsers never do
+  const good = solid(f) || (mute && !!s.trail), gap = s.heard ? f.ts - s.heard : Infinity;
   s.heard = f.ts;
   if (!s.at) { s.first = f.ts; return settle(s, f, f.ts, good || from === 'rare'); }
   if (from === 'sos') return good || !s.at.sure || f.ts - s.at.ts > 5 * MIN ? settle(s, f, f.ts, good) : show(s);
-  s.run = [...(s.run || []).filter((p) => f.ts - p.ts < 90 * S), ...(good ? [f] : [])].slice(-40);
+  if (mute) s.steps = [...(s.steps || []).filter((p) => f.ts - p.ts <= 45 * S), { lat: f.lat, lon: f.lon, acc: f.acc, ts: f.ts }].slice(-15);
+  s.run = [...(s.run || []).filter((p) => f.ts - p.ts < 3 * MIN), ...(good ? [f] : [])].slice(-40);
   return s.go ? moving(s, f, good, gap, from) : still(s, f, good, gap, from);
 }
 
@@ -91,7 +94,8 @@ function still(s, f, good, gap, from) {
   s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < 45 * MIN), f].slice(-30);
   // Positions that keep agreeing with each other and never with the old one.
   const l = agree(s.odd, f), long = f.ts - l[0].ts, sats = l.filter(solid);
-  if (gap > 4 * MIN && from === 'page' && f.acc <= 200) return settle(s, f, f.ts, good);   // the page was closed; who knows where they went
+  // Nobody was looking for minutes: a page that was closed, or a phone without a connection. Who knows where they went.
+  if (gap > 4 * MIN && (from === 'page' ? f.acc <= 200 : good && d > 300)) return settle(s, f, f.ts, good);
   if (sats.length >= 3 && f.ts - sats[0].ts >= (s.hurry ? 10 : 45) * S) return settle(s, mean(sats), at.sure ? l[0].ts : at.since, true);   // nobody saw them walk: it was wifi that was wrong
   // Wifi alone has to insist for longer, and a phone that repeats its last guess word for word has not measured again.
   if (long >= 25 * MIN && new Set(l.map((p) => `${p.lat},${p.lon}`)).size >= 3) return settle(s, mean(l), l[0].ts, false, l.length);
@@ -111,6 +115,7 @@ function agree(list, f) {
  * well this phone sees the sky: indoors a position wanders about by itself.
  */
 function going(s, f) {
+  if (!s.told) return trail(s, f);
   const l = s.run.filter((p) => f.ts - p.ts <= 45 * S && p.acc <= 40);
   if (l.at(-1)?.ts !== f.ts) return false;
   let sum = 0, path = 0;
@@ -125,6 +130,25 @@ function going(s, f) {
       if (was && f.ts - was.ts < 40 * S) { if (f.ts - was.ts >= 2500 && away - was.away >= 0.4 * v * (f.ts - was.ts) / S && away - was.away >= 5) { s.maybe = null; return true; } } else s.maybe = { ts: f.ts, away };
       return false;
     }
+  }
+  return false;
+}
+
+/**
+ * The same without a speed to go by: exact positions in a row, each one further
+ * along the same way. A jump to the next street and back is one big step, and
+ * proves nothing.
+ */
+function trail(s, f) {
+  const l = s.steps || [];
+  if (l.length < 4 || l.at(-1).ts !== f.ts) return false;
+  for (let i = l.length - 4; i >= 0; i--) {
+    const d = dist(l[i], f), long = (f.ts - l[i].ts) / S, wide = middle(l.slice(i).map((p) => p.acc)), steps = l.slice(i + 1).map((p, k) => dist(l[i + k], p));
+    if (long < 8 || d < Math.max(28, 2.4 * wide) || dist(s.at, f) < Math.max(28, 2 * wide)) continue;
+    if (d < 0.75 * steps.reduce((a, b) => a + b, 0) || Math.max(...steps) > 0.55 * d || d / long < 0.7) continue;
+    if (l.slice(i + 1).some((p, k) => dist(p, f) > dist(l[i + k], f) + 0.5 * wide)) continue;   // always closer to where they are now
+    s.trail = 1;
+    return true;
   }
   return false;
 }
@@ -177,10 +201,13 @@ function moving(s, f, good, gap, from) {
     if (s.back >= 3) return never(s, f, s.go);
   } else s.back = 0;
   // Around one spot for a while, and slow: that is where they are now.
-  const l = s.run.filter((p) => f.ts - p.ts <= 45 * S), long = l.length ? (f.ts - l[0].ts) / S : 0;
+  let l = s.run.filter((p) => f.ts - p.ts <= 45 * S);
+  if (l.length < 3) l = s.run.slice(-3);                                   // a phone that reports once a minute
+  const long = l.length ? (f.ts - l[0].ts) / S : 0;
   if (l.length >= 3 && long >= 35) {
     const c = mean(l), r = Math.max(18, 8 + 0.9 * c.acc), out = l.filter((p) => dist(c, p) > r).length;
-    if (out <= l.length * 0.12 && (middle(l.map((p) => p.spd).filter((x) => x !== null)) ?? 0) < 0.6) return settle(s, c, l[0].ts, true);
+    const slow = s.told ? (middle(l.map((p) => p.spd).filter((x) => x !== null)) ?? 0) < 0.6 : dist(l[0], f) < r * 0.8;
+    if (out <= l.length * 0.12 && slow) return settle(s, c, l[0].ts, true);
   }
   // Only wifi: it has nothing to say while satellites do. When they have been silent for
   // a while, the last thing they saw was the door through which somebody went in.

@@ -198,3 +198,27 @@ test('18. somebody who has not sent a position for a week: the last one goes', a
   const row = cloud.sql(nikos.seat.gid, 'SELECT loc, spot, track FROM members WHERE id = ?', nikos.id)[0];
   assert.deepEqual([row.loc, row.spot, row.track], [null, null, null], 'also on the disk');
 });
+
+test('a handful of positions from a day without a connection: arrivals get the time they happened, and phones ring only for what is recent', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await cloud.pass(3 * HOUR);
+  await anna.say('place', { name: 'Σχολή', icon: 'school', lat: 39.40, lon: 22.90, r: 150 }); await anna.subscribe('anna'); await anna.say('seen', { on: false });
+  await nikos.link(); await nikos.close();
+  const now = clock(), old = (m, lat) => ({ _type: 'location', lat, lon: 22.90, acc: 10, tst: (now - m * MIN) / 1000, vel: 0 });
+  await nikos.report([old(90, 39.38), old(80, 39.40), old(79, 39.4001), old(30, 39.42), old(4, 39.40)]);
+  await cloud.pass(MIN);
+  const news = () => anna.log.filter((d) => d.t === 'event' && d.e.place).map((d) => [d.e.type, Math.round((now - d.e.ts) / MIN)]);
+  assert.deepEqual(news(), [['arrive', 80], ['leave', 30], ['arrive', 4]]);
+  assert.equal(cloud.pushes.filter((p) => p.type === 'arrive' || p.type === 'leave').length, 1, 'one alert, for the last one');
+  assert.ok((await story(anna, nikos)).pts.length >= 6, 'and the route has it');
+});
+
+test('a battery that runs low is told, also when nothing else has changed', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.say('loc', at(...HOME, { bat: 30, chg: false }));
+  await cloud.pass(1000);
+  await nikos.say('loc', at(...HOME, { bat: 14, chg: false }));
+  await cloud.pass(1000);
+  await nikos.say('loc', at(...HOME, { bat: 13, chg: false }));
+  assert.equal(anna.log.filter((d) => d.t === 'event' && d.e.type === 'battery').length, 1);
+});

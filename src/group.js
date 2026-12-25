@@ -456,9 +456,10 @@ export class Group extends DurableObject {
 
     if (turned || before !== m.place || !m.savedAt || now - m.savedAt > (m.spot?.go ? 30e3 : 5 * MIN)) this.save(m);
     const { loc } = m, same = prev && prev.lat === loc.lat && prev.lon === loc.lon && prev.mv === loc.mv && before === m.place;
-    if (same && now - (m.shown || 0) < 4000) return;                    // nothing new to see
-    m.shown = now;
-    this.cast({ t: 'loc', id: m.id, loc, place: m.place, bg: !!m.ot && !!m.pinged, lost: m.lost?.why || null, ...this.stay(m) });
+    if (!same || now - (m.shown || 0) >= 4000) {                        // otherwise there is nothing new to see
+      m.shown = now;
+      this.cast({ t: 'loc', id: m.id, loc, place: m.place, bg: !!m.ot && !!m.pinged, lost: m.lost?.why || null, ...this.stay(m) });
+    }
     if (loc.bat !== null && loc.bat <= 15 && !loc.chg && prev && (prev.bat === null || prev.bat > 15)) this.happen('battery', m, { bat: loc.bat }, fix.ts);
   }
 
@@ -542,6 +543,7 @@ export class Group extends DurableObject {
    */
   fence(m, { quiet, sure }) {
     const { loc } = m;
+    if (m.due && loc.ts - m.due.ts >= DWELL) this.announce(m);           // nothing in between has said otherwise
     let here = m.place && this.places.get(m.place);
     if (!here) m.place = null;
     if (here && dist(loc, here) > here.r + Math.max(30, Math.min(loc.acc, 100))) {
@@ -1109,6 +1111,7 @@ const ACTIONS = {
   fix(g, m, d, ws) {
     if (Date.now() - (g.asked.get('fix' + m.id) || 0) < 2000) return;
     g.asked.set('fix' + m.id, Date.now());
+    for (const x of g.members.values()) if (!d.of || x.id === d.of) x.shown = 0;   // whoever asked hears every answer, also "nothing new"
     g.liven({ type: 'fix' }, { only: d.of, not: m.id });
     for (const s of g.ctx.getWebSockets('app')) if (s !== ws && (!d.of || s.deserializeAttachment()?.mid === d.of)) say(s, { t: 'fix' });
   },

@@ -108,7 +108,7 @@ class Room {
         const m = this.members.get(d.id);
         if (!m) return;
         const went = m.place !== d.place || m.since !== d.since;
-        Object.assign(m, { loc: d.loc, place: d.place, since: d.since, off: d.off, bg: d.bg, fake: false, lost: d.lost || null });
+        Object.assign(m, { loc: d.loc, place: d.place, since: d.since, off: d.off, bg: d.bg, fake: false, lost: d.lost || null, heard: this.now });
         if (ui.sel === d.id && this === room()) retrace(this, went);
       },
       member: () => {
@@ -1221,7 +1221,7 @@ const ACT = {
     const r = room(), at = r.now;
     if (ui.fixing) return;
     const ask = others(r).filter((m) => (!id || m.id === id) && m.mode === 'precise' && !m.fake);
-    const missing = () => ask.filter((m) => !(r.members.get(m.id)?.loc?.ts > at - 2500));
+    const missing = () => ask.filter((m) => { const x = r.members.get(m.id); return !(x?.loc?.ts > at - 2500 || x?.heard >= at); });
     r.send({ t: 'fix', of: id });
     geo.now(true);
     ui.fixing = true;

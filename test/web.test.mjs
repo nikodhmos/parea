@@ -421,3 +421,18 @@ test('13. a window that nobody has touched for a while no longer keeps everybody
   await p.locator('#panel').click({ position: { x: 5, y: 5 } });
   assert.ok(await until(() => looks() > n), 'one touch and it is live again');
 });
+
+test('refresh: a phone that answers has answered, also when its answer is "somewhere else, says the wifi"', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  for (let i = 0; i < 4; i++) { await b.say('loc', at(...HOME, { spd: 0 })); await cloud.pass(20e3); }
+  const p = await open(net, { storage: seatOf(a) });
+  assert.ok(await has(p, '#panel', /Νίκος/));
+  await wait(600);
+  await p.locator('[data-do=refresh]').first().click();
+  assert.ok(await until(() => b.last('fix')), 'his phone is asked');
+  await b.say('loc', at(HOME[0] + 0.003, HOME[1], { acc: 60 }));
+  assert.ok(await has(p, '.toast', /Ενημερώθηκαν όλοι|Δεν απάντησε/, 12000));
+  assert.match(await p.text('.toast'), /Ενημερώθηκαν όλοι/);
+  assert.ok(near(a.sees(b).loc), 'and he has not moved');
+});
+const near = (l) => Math.hypot((l.lat - HOME[0]) * 110540, (l.lon - HOME[1]) * 86091) < 30;

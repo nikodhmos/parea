@@ -178,3 +178,50 @@ test('23. a check-in and an emoji without a signal survive closing the app', nee
   await wait(2500);
   assert.equal(words().length, 2, 'once each');
 });
+
+const look = (p, on) => p.evaluate((v) => { Object.defineProperty(document, 'hidden', { value: !v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+
+test('25. an SOS that came in while the page was hidden sounds as soon as somebody looks', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(a) });
+  assert.ok(await has(p, '#panel', /Νίκος/));
+  await look(p, false);
+  await b.say('sos', { on: true });
+  assert.ok(await has(p, 'dialog', /χρειάζεται βοήθεια/));
+  await wait(800);
+  assert.equal(await p.evaluate(() => __sounds.length), 0);
+  await look(p, true);
+  assert.ok(await until(() => p.evaluate(() => __sounds.length > 0), 3000), 'they come back to the tab, and it stays silent');
+  await p.locator('dialog [data-do=close]').click();
+  const n = await p.evaluate(() => __sounds.length);
+  await look(p, false);
+  await look(p, true);
+  await wait(800);
+  assert.equal(await p.evaluate(() => __sounds.length), n, 'seen: no more of it');
+});
+
+/** What a push service does: hand a message to the service worker, whether the page is open or not. */
+async function pushes(p) {
+  const cdp = await p.context().newCDPSession(p), ids = [];
+  cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => ids.push(...e.registrations.filter((r) => !r.isDeleted).map((r) => r.registrationId)));
+  await cdp.send('ServiceWorker.enable');
+  assert.ok(await until(() => ids.length), 'the service worker is there');
+  await p.evaluate(() => navigator.serviceWorker.ready.then(() => 1));
+  return { push: (d) => cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(p.url()).origin, registrationId: ids[0], data: JSON.stringify(d) }),
+    shown: () => p.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.tag).sort()) };
+}
+
+test('33. "I\'m OK" takes the SOS notice away, on an iPhone and on a computer too', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(a), sw: true, permissions: ['geolocation', 'notifications'] }), s = await pushes(p), sos = `sos-${b.id}`, safe = `safe-${b.id}`;
+  await s.push({ type: 'sos', tag: sos, title: 'SOS', body: '…', url: '/' });
+  assert.ok(await until(async () => (await s.shown()).includes(sos)));
+  await s.push({ type: 'safe', tag: safe, title: 'OK', body: '…', url: '/' });
+  assert.ok(await until(async () => (await s.shown()).includes(safe)));
+  assert.deepEqual(await s.shown(), [safe], 'both are there: help is needed, and all is well');
+  await b.say('sos', { on: true });
+  await s.push({ type: 'sos', tag: sos, title: 'SOS', body: '…', url: '/' });
+  assert.ok(await until(async () => (await s.shown()).includes(sos)));
+  await b.say('sos', { on: false });                                       // with the page open no alert comes
+  assert.ok(await until(async () => !(await s.shown()).includes(sos)), 'the page is open and knows that it is over, but the notice stays');
+});

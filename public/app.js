@@ -97,6 +97,7 @@ class Room {
         for (const m of this.out) this.utter(m);
         if (ui.sel && this === room()) retrace(this, ui.sel, true);
         for (const m of d.members) if (m.sos && m.id !== this.seat.mid) this.ring(m.id);
+        tidy(this);
       },
       loc: () => {
         const m = this.members.get(d.id);
@@ -106,7 +107,9 @@ class Room {
         if (ui.sel === d.id && this === room()) retrace(this, d.id, went);
       },
       member: () => {
+        const calling = this.members.get(d.m.id)?.sos;
         this.members.set(d.m.id, d.m);
+        if (calling && !d.m.sos) tidy(this);
         if (!d.m.sos && this.alarm?.mid === d.m.id) this.alarm.d.close();
       },
       members: () => { this.members = new Map(d.list.map((m) => [m.id, m])); },
@@ -206,7 +209,7 @@ class Room {
       return html`<div class="alarm">${face(x, 'big')}<h2>${t('sosFrom', { n: x.name })}</h2><p>${status(this, { ...x, sos: 0 }).text}</p>
         <button class="btn main" data-do="showSos" data-id="${mid}">${icon('pin')}${t('showWhere')}</button><button class="btn" data-do="close">${t('sosHush')}</button></div>`;
     }, { cls: 'small sosdlg', onClose: () => { this.alarm = null; clearInterval(again); hush(); if (this.members.get(mid)?.sos) this.saw(mid); } });
-    this.alarm = { mid, d };
+    this.alarm = { mid, d, sound };
   }
 }
 
@@ -391,6 +394,14 @@ async function subscribe(list) {
     for (const r of list) r.send({ t: 'push', sub: sub.toJSON() });
     return true;
   } catch { return false; }
+}
+
+/** An SOS that is over leaves no notice behind on this phone. */
+async function tidy(r) {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    for (const n of await reg?.getNotifications() || []) { const m = r.members.get(n.tag.replace(/^sos-/, '')); if (m && !m.sos) n.close(); }
+  } catch { /* no alerts in this browser */ }
 }
 
 async function alertsOn() {
@@ -1364,7 +1375,7 @@ $('#file').addEventListener('change', async (e) => {
 // ───────────── keeping things fresh ─────────────
 
 document.addEventListener('visibilitychange', () => {
-  for (const r of rooms.values()) { r.send({ t: 'seen', on: !document.hidden }); if (!document.hidden) { r.live.check(true); insist(r); for (const m of r.members.values()) if (m.sos && m.id !== r.seat.mid) r.ring(m.id); } }
+  for (const r of rooms.values()) { r.send({ t: 'seen', on: !document.hidden }); if (!document.hidden) { r.live.check(true); insist(r); r.alarm?.sound(); for (const m of r.members.values()) if (m.sos && m.id !== r.seat.mid) r.ring(m.id); } }
   if (!document.hidden) { geo.now(); awake(); later(); } else hush();
 });
 addEventListener('online', () => { for (const r of rooms.values()) r.live.check(true); });

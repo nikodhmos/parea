@@ -30,8 +30,8 @@ self.addEventListener('push', (e) => {
   e.waitUntil(self.registration.showNotification(d.title || 'Parea', {
     body: d.body || '', tag: d.tag, renotify: !!d.tag, icon: '/icon-192.png', badge: '/badge.png', timestamp: d.ts,
     requireInteraction: urgent, vibrate: urgent ? [...sos, ...sos, ...sos] : [120, 60, 120], data: { url: d.url || '/', ack: d.ack },
-  // Tells the friend who sent an SOS that it has rung here.
-  }).then(() => receipt(d.ack)));
+  // Tells the friend who sent an SOS that it has rung here. "Is OK" takes the SOS away.
+  }).then(() => receipt(d.ack)).then(() => d.type === 'safe' && self.registration.getNotifications({ tag: d.tag.replace(/^safe-/, 'sos-') }).then((all) => all.forEach((n) => n.close()))));
 });
 const receipt = (ack, saw) => ack && fetch('/api/got', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...ack, saw }) }).catch(() => {});
 // Swept away: that is somebody who has seen it.

@@ -22,32 +22,26 @@ const solid = (f) => (f.spd !== null && f.acc <= 50) || f.acc <= 12;
  * 'app' an Android app that also reports what wifi says, 'page' a browser,
  * 'rare' a phone that reports now and then and means it, 'sos' counts at once.
  * Returns what to show: {lat, lon, acc, ts, spd, go, mv}: `go` when moving, and
- * then `mv` says how: walk, run, bike or car. `f.mot` comes from phones that
- * feel it themselves: 'step' for steps, 'ride' for wheels, 'rest'. If it turns
- * out that they never left, `s.undo` says since when the rest was a mistake.
+ * then `mv` says how: walk, run, bike or car. If it turns out that they never
+ * left, `s.undo` says since when the rest was a mistake.
  * During an SOS, `s.hurry`, a new place is believed sooner.
  */
 export function steady(s, f, from = 'page') {
   const good = solid(f), gap = s.heard ? f.ts - s.heard : Infinity;
   s.heard = f.ts;
-  if (!s.at) return settle(s, f, f.ts, good || from === 'rare');
+  if (!s.at) { s.first = f.ts; return settle(s, f, f.ts, good || from === 'rare'); }
   if (from === 'sos') return good || !s.at.sure || f.ts - s.at.ts > 5 * MIN ? settle(s, f, f.ts, good) : show(s);
   s.run = [...(s.run || []).filter((p) => f.ts - p.ts < 90 * S), ...(good ? [f] : [])].slice(-40);
-  if (f.mot) return felt(s, f);
   return s.go ? moving(s, f, good, gap, from) : still(s, f, good, gap, from);
 }
 
-/** The phone has sorted it out already, with sensors that no server has. */
-function felt(s, f) {
-  if (f.mot !== 'rest') return s.go ? move(s, f) : leave(s, f);
-  if (s.go || dist(s.at, f) > Math.max(25, f.acc)) return settle(s, f, s.go ? s.at.ts : f.ts, true);
-  Object.assign(s.at, { ts: f.ts, sure: true });
-  return show(s);
-}
-
-/** They are here now, and stay until proven otherwise. `sure`: satellites say so, not just wifi. */
+/**
+ * They are here now, and stay until proven otherwise. `sure`: satellites say so,
+ * not just wifi. Where they were before stays in mind, in case this turns out to
+ * be a mistake; but not after a longer way, because then they have really left.
+ */
 function settle(s, p, since, sure, votes = 1) {
-  if (s.at?.sure) s.was = { ...s.at };
+  if (!s.go) { if (s.at?.sure) Object.assign(s, { was: { ...s.at }, left: since }); } else if (s.heard - s.go > 4 * MIN) s.was = null; else s.left = s.go;
   Object.assign(s, { at: { lat: p.lat, lon: p.lon, acc: p.acc, since, ts: s.heard, w: 1 / Math.max(6, p.acc) ** 2, sure: !!sure, votes }, go: 0, odd: [], fine: null });
   return show(s);
 }
@@ -69,35 +63,38 @@ function still(s, f, good, gap, from) {
     if (dist(at, s.fine) > Math.max(10, at.acc * 0.35)) Object.assign(at, s.fine);
     if (f.acc < at.acc) at.acc = f.acc * 0.3 + at.acc * 0.7;
     at.ts = f.ts;
-    at.votes++;
+    at.votes = Math.min(at.votes + 1, 24);
     if (good) at.sure = true;
     if (at.sure) s.odd = [];
     return show(s);
   }
   if (from === 'rare' && f.acc <= 200) return settle(s, f, f.ts, true);         // it only speaks up when something has changed
-  // Only a guess by wifi so far: the first satellite fix knows better, and until then most of the votes win.
-  if (!at.sure && (at.votes < 4 || at.ts - at.since < 5 * MIN)) {
-    if (good) return settle(s, f, at.since, true);
+  // Only a guess by wifi so far. Satellites know better, unless wifi has been saying the same for minutes; until
+  // then it is a vote: every position from elsewhere counts against this one, and then the biggest group wins.
+  if (!at.sure && (!good || at.votes < 4 || at.ts - at.since < 5 * MIN)) {
+    if (good || f.acc < at.acc / 3) return settle(s, f, at.since, good);
     if (f.acc < 200) {
       s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < 30 * MIN), f].slice(-60);
-      const l = s.odd.filter((p) => dist(p, f) < Math.max(40, 20 + p.acc));
-      if (l.length > at.votes) return settle(s, mean(l), at.since, false, l.length);
+      at.votes -= 0.7;
+      const l = s.odd.map((q) => s.odd.filter((p) => dist(p, q) < Math.max(40, 20 + p.acc))).sort((x, y) => y.length - x.length)[0];
+      if (at.votes <= 0 && l.length > 1) return settle(s, mean(l), at.since, false, l.length);
     }
     return show(s);
   }
   // Somewhere else, says this one. Back at the spot from before? Then the last move was the mistake.
   if (good && s.was && dist(s.was, f) < Math.max(35, 20 + 1.3 * f.acc) && f.ts - at.since < 15 * MIN) {
     s.back = (s.back || 0) + 1;
-    if (s.back >= 3) return never(s, f, at.since);
+    if (s.back >= 3) return never(s, f, s.left);
   } else s.back = 0;
   if (going(s, f)) return leave(s, f);
   if (f.acc > 200) return show(s);                                         // a cell tower knows the town, not the street
-  s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < 15 * MIN), f].slice(-30);
+  s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < 45 * MIN), f].slice(-30);
   // Positions that keep agreeing with each other and never with the old one.
   const l = agree(s.odd, f), long = f.ts - l[0].ts, sats = l.filter(solid);
   if (gap > 4 * MIN && from === 'page' && f.acc <= 200) return settle(s, f, f.ts, good);   // the page was closed; who knows where they went
-  if (sats.length >= 3 && f.ts - sats[0].ts >= (s.hurry ? 10 : 45) * S) return settle(s, mean(sats), l[0].ts, true);
-  if (l.length >= 3 && long >= 10 * MIN) return settle(s, mean(l), l[0].ts, false, l.length);
+  if (sats.length >= 3 && f.ts - sats[0].ts >= (s.hurry ? 10 : 45) * S) return settle(s, mean(sats), at.sure ? l[0].ts : at.since, true);   // nobody saw them walk: it was wifi that was wrong
+  // Wifi alone has to insist for longer, and a phone that repeats its last guess word for word has not measured again.
+  if (long >= 25 * MIN && new Set(l.map((p) => `${p.lat},${p.lon}`)).size >= 3) return settle(s, mean(l), l[0].ts, false, l.length);
   return show(s);
 }
 
@@ -162,11 +159,10 @@ function pace(s, f, v) {
   s.hot = both >= RUN ? (s.hot || 0) + dt : 0;
   if (s.hot >= 4) s.wheels = f.ts;
   s.slow = v >= FOOT ? 0 : (s.slow || 0) + (v >= 0.6 ? dt : 0);             // seconds at a walking pace
-  const since = (t) => (t ? f.ts - t : Infinity), ride = f.mot === 'ride';
-  if (f.mot === 'step') Object.assign(s, { car: 0, wheels: 0 });
-  s.mv = since(s.car) < 5 * MIN && s.slow < (ride ? 180 : 40) ? 'car'
-    : since(s.wheels) < 3 * MIN && s.slow < (ride ? 60 : 9) ? 'bike'
-      : ride ? (s.mv === 'car' ? 'car' : 'bike') : both >= FOOT || (s.mv === 'run' && s.slow < 6) ? 'run' : 'walk';
+  const since = (t) => (t ? f.ts - t : Infinity);
+  s.mv = since(s.car) < 5 * MIN && s.slow < 40 ? 'car'
+    : since(s.wheels) < 3 * MIN && s.slow < 9 ? 'bike'
+      : both >= FOOT || (s.mv === 'run' && s.slow < 6) ? 'run' : 'walk';
 }
 
 function moving(s, f, good, gap, from) {
@@ -189,8 +185,10 @@ function moving(s, f, good, gap, from) {
   // Only wifi: it has nothing to say while satellites do. When they have been silent for
   // a while, the last thing they saw was the door through which somebody went in.
   if (!good) return f.ts - at.ts < 2 * MIN ? hold(s) : settle(s, at, at.ts, true);
-  // Nobody jumps. A position that is out of reach has to be backed by others, for as long as an echo between walls lasts.
-  if (d > 40 + 1.5 * f.acc && d / dt > Math.max(14, 3 * (s.v || 0) + 8)) {
+  // Nobody jumps, least of all on foot. A position that is out of reach has to be backed by others, for as
+  // long as an echo between walls lasts; or by speeds that agree with it, if they have just got into a car.
+  const foot = s.mv === 'walk' || s.mv === 'run', reach = foot ? Math.max(5, 2.5 * (s.v || 0) + 3) : Math.max(14, 3 * (s.v || 0) + 8);
+  if (d > 40 + 1.5 * f.acc && d / dt > reach && !going(s, f)) {
     s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < MIN), f];
     const a = agree(s.odd, f);
     if (a.length < 3 || f.ts - a[0].ts < (s.hurry ? 6 : 25) * S) return hold(s);

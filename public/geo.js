@@ -51,7 +51,7 @@ export function segments(pts, now = Date.now()) {
     P.push(p);
   }
   const endTrip = (to) => {
-    if (trip && trip.m > 150) { const { by, ...rest } = trip; out.push({ ...rest, end: to.ts, mv: Object.keys(by).sort((x, y) => by[y] - by[x])[0] || null }); }
+    if (trip && trip.m > 150) { const { by, from, ...rest } = trip; out.push({ ...rest, end: to.ts, mv: Object.keys(by).sort((x, y) => by[y] - by[x])[0] || null }); }
     trip = null;
   };
   const move = (a, b) => {
@@ -61,21 +61,24 @@ export function segments(pts, now = Date.now()) {
       out.push({ kind: 'gap', start: a.ts, end: b.ts });
       return;
     }
-    trip ||= { kind: 'trip', start: a.ts, m: 0, top: 0, by: {} };
+    trip ||= { kind: 'trip', start: a.ts, m: 0, top: 0, by: {}, from: a, far: 0 };
     trip.m += d;
+    trip.far = Math.max(trip.far, dist(trip.from, b));
     if (b.mv || a.mv) trip.by[b.mv || a.mv] = (trip.by[b.mv || a.mv] || 0) + d;   // on foot to the car, and then ten kilometres: that was by car
     trip.top = Math.max(trip.top, b.spd, a.spd);
   };
 
   for (let i = 0; i < P.length;) {
-    let j = i, a = -1, b = -1;                                             // around here until j; from a to b without a move
+    let j = i, a = -1, b = -1, busy = 0;                                   // around here until j; from a to b without a move
     for (; j + 1 < P.length && dist(P[i], P[j + 1]) <= NEAR; j++) {
+      if (P[j + 1].mv) busy++;
       if (P[j + 1].ts - P[j].ts < REST) continue;
       if (a < 0) a = j;
       b = j + 1;
     }
     const last = P.length - 1, on = Math.max(P[last].ts, Math.min(now, P[last].ts + GAP));
-    if (a < 0 || (b === last ? on : P[b].ts) - P[a].ts < STOP) { a = i; b = j; }          // no long rest, but maybe they are busy around here
+    // No long rest, but maybe they are busy around here; not if they were seen walking all the time, round and round the block.
+    if (a < 0 || (b === last ? on : P[b].ts) - P[a].ts < STOP) { a = i; b = busy > (j - i) / 2 && j < last ? i : j; }
     const end = b === last ? on : P[b].ts;
     if (end - P[a].ts >= STOP) {
       for (let k = i; k < a; k++) move(P[k], P[k + 1]);
@@ -106,7 +109,7 @@ export function segments(pts, now = Date.now()) {
 
 /**
  * Give every stop its place, and join stops that are really one visit: moving
- * about a campus is not leaving it. `m` is the person as the group sees them now;
+ * about a campus is not leaving it, but going to the kiosk round the corner is. `m` is the person as the group sees them now;
  * the stop they are at must say the same as their status does.
  */
 export function visits(segs, places, m) {
@@ -116,7 +119,7 @@ export function visits(segs, places, m) {
     if (s.kind === 'stop') {
       s.place = s.open && m ? places.find((p) => p.id === m.place) || null
         : places.map((p) => [dist(p, s), p]).filter(([d, p]) => d <= p.r + 40).sort((a, b) => a[0] - b[0])[0]?.[1] || null;
-      const trip = out.at(-1)?.kind === 'trip' && out.at(-1).m < 600 ? out.at(-1) : null, last = trip ? out.at(-2) : out.at(-1);
+      const trip = out.at(-1)?.kind === 'trip' && out.at(-1).m < 600 && !(out.at(-1).far > (s.place?.r || 0) + 60) ? out.at(-1) : null, last = trip ? out.at(-2) : out.at(-1);
       if (s.place && last?.kind === 'stop' && last.place?.id === s.place.id) {
         if (trip) out.pop();
         Object.assign(last, { end: s.end, open: s.open });

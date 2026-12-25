@@ -403,7 +403,6 @@ export class Group extends DurableObject {
     const fix = {
       lat: +raw.lat.toFixed(6), lon: +raw.lon.toFixed(6), ts: Math.min(raw.ts, now),
       acc: num(raw.acc, 0, 1e5) ? Math.round(raw.acc) : 100, spd: num(raw.spd, 0, 140) ? +raw.spd.toFixed(1) : null,
-      ...(['rest', 'step', 'ride'].includes(raw.mot) && { mot: raw.mot }),
     };
     const own = {
       bat: num(raw.bat, 0, 100) ? Math.round(raw.bat) : prev?.bat ?? null, chg: typeof raw.chg === 'boolean' ? raw.chg : prev?.chg ?? null,
@@ -435,7 +434,7 @@ export class Group extends DurableObject {
       }
       if (out.go) m.spot = { ...m.spot, go: 1 };
       else if (turned) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: s.at.since, off: m.spot?.off || null, ...(m.place && m.spot?.in && { in: m.spot.in }) };
-      this.fence(m, { quiet: !prev || same, sure: !out.go && from !== 'rare' });
+      this.fence(m, { quiet: !prev || (same && s.at.since === s.first), sure: !out.go && from !== 'rare' && s.at.ts - s.at.since >= 75e3 });   // longer than a red light
     }
 
     if (turned || before !== m.place || !m.savedAt || now - m.savedAt > (m.spot?.go ? 30e3 : 5 * MIN)) this.save(m);
@@ -522,7 +521,7 @@ export class Group extends DurableObject {
    * only when it is certain: they have stopped there, or two minutes have
    * passed. Whoever only drives past, or is back before that, has neither
    * arrived nor left. The time that is told is always when it really happened.
-   * `quiet`: they have not moved, it has only become clearer where they are.
+   * `quiet`: they have not moved since we know them, it has only become clearer where they are.
    */
   fence(m, { quiet, sure }) {
     const { loc } = m;
@@ -914,7 +913,7 @@ export class Group extends DurableObject {
       lat: body.lat, lon: body.lon, acc: body.acc, hdg: body.cog, bat: body.batt,
       ts: live ? Date.now() - (num(body.age, 0, 600) ? body.age * 1000 : 0) : body.tst * 1000 + off,
       spd: num(body.vel, 0, 500) ? body.vel / 3.6 : undefined,
-      chg: body.bs === 2 || body.bs === 3 ? true : body.bs === 1 ? false : undefined, mot: body.mot,
+      chg: body.bs === 2 || body.bs === 3 ? true : body.bs === 1 ? false : undefined,
     }, true);
     if (first) {
       this.save(m);

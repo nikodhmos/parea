@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { MIN } from './cloud.mjs';
 import { Day, HOME, spot } from './walks.mjs';
 import { live, worst, told } from './live.mjs';
+import { steady } from '../public/steady.js';
 
 const HOUSE = ['Σπίτι', HOME, 100], CASES = [['app', true], ['app', false], ['page', true], ['tracks', true]];
 const share = (saw, f) => saw.filter(f).length / Math.max(1, saw.length);
@@ -75,4 +76,24 @@ test('the history says how long somebody was where', async () => {
     const mins = r.story.filter((s) => s.kind === 'stop').map((s) => (s.end - s.start) / MIN);
     [60, 240, 30].forEach((want, i) => near(mins[i], want, 12, `stop ${i + 1}, ${say}`));
   }
+});
+
+// ───────── one position after the other, for what no pretend day brings about by itself ─────────
+
+const go = (s, list, from = 'app') => list.map(([t, x, y, acc, spd = null]) => steady(s, { ...spot(x, y), acc, spd, ts: 1e12 + t * 1000 }, from)).at(-1);
+const away = (o, x = 0, y = 0) => { const p = spot(x, y); return Math.hypot((o.lat - p.lat) * 110540, (o.lon - p.lon) * 86091); };
+
+test('a phone that repeats its last wrong guess word for word does not move anybody', () => {
+  const s = {};
+  go(s, [[0, 0, 0, 8, 0], [10, 2, 1, 8, 0], [20, -1, 2, 9, 0]]);
+  const o = go(s, Array.from({ length: 20 }, (_, i) => [600 + i * 720, 310, 90, 40]));     // four hours of the same line
+  assert.ok(away(o) < 20, `${Math.round(away(o))} m away`);
+});
+
+test('but whoever is somewhere else for half an hour is there, even if no satellite saw them go', () => {
+  const s = {};
+  go(s, [[0, 0, 0, 8, 0], [10, 2, 1, 8, 0], [20, -1, 2, 9, 0]]);
+  const o = go(s, Array.from({ length: 5 }, (_, i) => [4000 + i * 600, 900 + i * 7, 400 - i * 5, 35]));
+  assert.ok(away(o, 914, 390) < 40, `${Math.round(away(o, 914, 390))} m from where they are`);
+  assert.ok(o.acc >= 100, 'and it says that this is only a guess');
 });

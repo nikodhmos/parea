@@ -305,6 +305,7 @@ export class Group extends DurableObject {
       prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false },
       ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
       sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [],                 // whose phone has confirmed the SOS
+      after: m.sos && m.undo ? { mode: m.undo.mode || 'precise', resume: m.undo.resume || 0 } : null,   // how they will share again once it's over
       ...(m.owner && { granted: [...this.members.values()].filter((x) => x.mayfake).map((x) => x.id) }), ...(session && { push: !!session.push }),
     };
   }
@@ -766,6 +767,13 @@ const ACTIONS = {
 
   async mode(g, m, d) {
     if (!['precise', 'approx', 'paused'].includes(d.mode)) return;
+    if (m.sos) {                                                         // being found comes first: the choice waits for "I'm OK"
+      const u = (m.undo ??= { mode: 'precise', got: [] }), paused = d.mode === 'paused';
+      const back = u.mode === 'paused' ? u.back : u.mode;
+      Object.assign(u, { mode: d.mode, back: paused ? back : null, resume: paused && num(d.until, Date.now(), Date.now() + 7 * DAY) ? d.until : 0, fake: null });
+      g.save(m);
+      return g.tell(m.id, { t: 'me', me: g.self(m) });
+    }
     if (d.mode === 'paused') {
       if (m.mode !== 'paused') m.back = m.mode;
       m.resume = num(d.until, Date.now(), Date.now() + 7 * DAY) ? d.until : 0;
@@ -776,7 +784,6 @@ const ACTIONS = {
       if (m.mode === 'approx') m.loc = m.spot = null;                    // wait for a real position
       Object.assign(m, { mode: 'precise', back: null, resume: 0 });
     }
-    if (m.undo) for (const k of ['mode', 'back', 'resume', 'fake']) delete m.undo[k];   // chosen during an SOS: this is what stays
     g.save(m);
     g.cast({ t: 'member', m: g.view(m) });
     g.tell(m.id, { t: 'me', me: g.self(m) });

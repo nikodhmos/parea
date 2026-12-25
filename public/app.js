@@ -203,8 +203,8 @@ class Room {
 // confirms them, also after the app was closed. Until then the screen says so.
 
 const todo = (r) => saved.todo[r.seat.gid] || {};
-/** What the person chose to share, whether or not the server knows yet. */
-const sharing = (r) => todo(r).mode?.mode ?? r.me?.mode ?? 'precise';
+/** What the person chose to share, whether or not the server knows yet. During an SOS: what they go back to. */
+const sharing = (r) => todo(r).mode?.mode ?? r.me?.after?.mode ?? r.me?.mode ?? 'precise';
 /** An SOS shows the exact spot, whatever they chose before. */
 const calling = (r) => todo(r).sos?.on ?? !!r.me?.sos;
 const shows = (r) => (calling(r) ? 'precise' : sharing(r));
@@ -238,8 +238,8 @@ function insist(r) {
 function confirmed(r) {
   const q = saved.todo[r.seat.gid];
   if (!q || !r.me) return;
-  const was = JSON.stringify(q);
-  if (q.mode && r.me.mode === q.mode.mode && (q.mode.mode !== 'paused' || Math.abs((r.me.resume || 0) - (q.mode.until || 0)) < 2000)) delete q.mode;
+  const was = JSON.stringify(q), now = r.me.after || r.me;
+  if (q.mode && now.mode === q.mode.mode && (q.mode.mode !== 'paused' || Math.abs((now.resume || 0) - (q.mode.until || 0)) < 2000)) delete q.mode;
   if (q.sos && !!r.me.sos === q.sos.on) {
     if (q.sos.on) { if (saved.sosSound) morse(1); else navigator.vibrate?.(200); }
     delete q.sos;
@@ -636,8 +636,8 @@ const apk = () => (APP === 1 ? `${location.protocol}//update@${location.host}/pa
 const bgOn = (r) => (NATIVE ? saved.bg && !!phone().on : !!(r.me?.ot && (r.me.pinged || r.me.line)));
 
 function peopleTab(r) {
-  const mode = sharing(r), waits = hanging(r, 'mode'), off = r.seat.share === false && !r.seat.demo && !bgOn(r), hand = r.me?.fake;
-  const line = off ? t('viewOnly') : hand ? t('byHand') : waits ? t(mode === 'paused' ? 'pausePending' : 'modePending')
+  const mode = shows(r), waits = hanging(r, 'mode'), off = r.seat.share === false && !r.seat.demo && !bgOn(r), hand = r.me?.fake;
+  const line = off ? t('viewOnly') : calling(r) ? t('sharingSos') : hand ? t('byHand') : waits ? t(mode === 'paused' ? 'pausePending' : 'modePending')
     : mode === 'paused' ? (r.me?.resume ? t('pausedUntil', { t: when(r.me.resume, r.now) }) : t('sharingPaused'))
       : geo.state === 'looking' && !r.mine?.loc ? t('noGps') : mode === 'approx' ? t('sharingRough') : t('sharingExact');
   return html`${nextStep(r)}
@@ -972,8 +972,8 @@ const DIALOG = {
 
   mode: (r) => {
     const m = sharing(r), opt = (v, ic, a, b) => html`<button class="item opt${m === v ? ' on' : ''}" role="radio" aria-checked="${String(m === v)}" data-do="setMode" data-v="${v}">${icon(ic)}<span class="txt"><b>${a}</b><span class="sub">${b}</span></span>${m === v && icon('check', 'go')}</button>`;
-    return html`${head(t('shareTitle'))}<div class="list" role="radiogroup">${opt('precise', 'exact', t('mExact'), t('mExactWhy'))}${opt('approx', 'rough', t('mRough'), t('mRoughWhy'))}
-      <div class="item opt${m === 'paused' ? ' on' : ''}">${icon('pause')}<span class="txt"><b>${t('mPause')}</b><span class="sub">${m !== 'paused' ? t('mPauseWhy') : hanging(r, 'mode') ? t('pausePending') : r.me.resume ? t('pausedUntil', { t: when(r.me.resume, r.now) }) : t('sharingPaused')}</span></span>${m === 'paused' && icon('check', 'go')}</div>
+    return html`${head(t('shareTitle'))}${calling(r) && html`<p>${t('afterSos')}</p>`}<div class="list" role="radiogroup">${opt('precise', 'exact', t('mExact'), t('mExactWhy'))}${opt('approx', 'rough', t('mRough'), t('mRoughWhy'))}
+      <div class="item opt${m === 'paused' ? ' on' : ''}">${icon('pause')}<span class="txt"><b>${t('mPause')}</b><span class="sub">${m !== 'paused' ? t('mPauseWhy') : hanging(r, 'mode') ? t('pausePending') : (r.me.after || r.me).resume ? t('pausedUntil', { t: when((r.me.after || r.me).resume, r.now) }) : t('sharingPaused')}</span></span>${m === 'paused' && icon('check', 'go')}</div>
       <div class="pauses">${btn(t('p1h'), 'pause', '', '1')}${btn(t('pTomorrow'), 'pause', '', 'am')}${btn(t('pOff'), 'pause', '', '0')}</div></div>
       <div class="list">${toggle(r.me?.prefs.route, 'pref', 'route', t('keepRoute'), t('keepRouteWhy'))}${(PHONE || r.me?.ot) && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}</div>`;
   },

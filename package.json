@@ -7,10 +7,14 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node --test --no-warnings test/*.test.mjs"
+    "test": "node --test --no-warnings test/*.test.mjs",
+    "test:server": "node --test --no-warnings test/privacy.test.mjs test/sos.test.mjs",
+    "test:android": "node --test --no-warnings test/android.test.mjs",
+    "test:web": "node --test --no-warnings test/web.test.mjs"
   },
   "devDependencies": {
     "miniflare": "5.20261210.0",
+    "playwright-core": "1.66.1",
     "wrangler": "4.174.0"
   }
 }

@@ -12,7 +12,8 @@ export async function until(f, ms = 5000) { for (let n = 0; n < ms; n += 50) { c
 let chrome, beat;
 export async function start() {
   if (!CHROME) return null;
-  const { chromium } = await import('playwright-core');
+  const { chromium } = await import('playwright-core').catch(() => ({}));
+  if (!chromium) return null;
   chrome = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--disable-gpu', '--disable-3d-apis', '--autoplay-policy=no-user-gesture-required'] });
   flow();
   return chrome;

@@ -44,6 +44,7 @@ const EN = {
   sosEnd: 'I’m OK', sosFrom: '{n} needs help', show: 'Show', showWhere: 'See where',
   // sharing dialog
   shareTitle: 'What friends see', mExact: 'Exact spot', mExactWhy: 'Live on the map, with arrivals and your route.', mRough: 'Rough area', mRoughWhy: 'Within about 1 km. No arrivals, no route. The exact spot never leaves this phone.', mPause: 'Pause', mPauseWhy: 'You disappear from the map and the GPS goes off.',
+  sharingSos: 'While the SOS is on, they see exactly where you are', afterSos: 'The SOS shows exactly where you are. What you choose here starts when you press “I’m OK”.',
   p1h: '1 hour', pTomorrow: 'Until morning', pOff: 'Until I turn it on',
   keepRoute: 'Keep my route for 24 hours', keepRouteWhy: 'Turning this off deletes it now.', bgRow: 'Background sharing', bgRowOff: 'Off: only while Parea is open', bgRowOn: 'On, last signal {t}', bgRowWait: 'Waiting for the first signal',
   // background dialog
@@ -135,6 +136,7 @@ const EL = {
   sos: 'SOS', sosTitle: 'Στείλε SOS στην παρέα', sosWhy: 'Οι φίλοι σου παίρνουν επείγουσα ειδοποίηση με την ακριβή σου θέση, ακόμα κι αν είσαι σε παύση.', sosHold: 'Κράτα το για αποστολή', sosNote: 'Πάει μόνο στους φίλους σου και θέλει σύνδεση. Θα δεις σε ποιου το κινητό έφτασε.', 
   sosEnd: 'Είμαι καλά', sosFrom: '{n}: χρειάζεται βοήθεια', show: 'Δες', showWhere: 'Δες πού είναι',
   shareTitle: 'Τι βλέπουν οι φίλοι σου', mExact: 'Ακριβές σημείο', mExactWhy: 'Ζωντανά στον χάρτη, με αφίξεις και διαδρομή.', mRough: 'Περίπου', mRoughWhy: 'Σε ακτίνα 1 χλμ. Χωρίς αφίξεις και διαδρομή. Το ακριβές σημείο δεν φεύγει από το κινητό.', mPause: 'Παύση', mPauseWhy: 'Εξαφανίζεσαι από τον χάρτη και κλείνει το GPS.',
+  sharingSos: 'Όσο είναι ανοιχτό το SOS, φαίνεται ακριβώς πού είσαι', afterSos: 'Το SOS δείχνει ακριβώς πού είσαι. Ό,τι διαλέξεις εδώ ισχύει μόλις πατήσεις «Είμαι καλά».',
   p1h: '1 ώρα', pTomorrow: 'Ως το πρωί', pOff: 'Μέχρι να το ανοίξω',
   keepRoute: 'Κράτα τη διαδρομή μου για 24 ώρες', keepRouteWhy: 'Αν το κλείσεις, διαγράφεται αμέσως.', bgRow: 'Στο παρασκήνιο', bgRowOff: 'Κλειστό: μόνο όσο το Parea είναι ανοιχτό', bgRowOn: 'Ανοιχτό, τελευταίο σήμα {t}', bgRowWait: 'Περιμένω το πρώτο σήμα',
   bgTitle: 'Με κλειδωμένο το κινητό', bgWhy: 'Οι browsers σταματούν όταν κλειδώνει η οθόνη. Το OwnTracks είναι δωρεάν εφαρμογή ανοιχτού κώδικα που συνεχίζει και στέλνει μόνο στην παρέα σου.',

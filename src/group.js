@@ -207,14 +207,33 @@ export class Group extends DurableObject {
     const origin = new URL(req.url).origin;
     if (origin !== this.meta.origin) this.set('origin', origin);
     m.seen = Date.now();
-    if (m.admin && !this.meta.settled) {                                 // is this the app's owner? Asked until there is one
-      const yes = await this.hub().crown(this.meta.gid).catch(() => null);
-      if (yes !== null) this.set('settled', 1);
-      if (yes) m.owner = 1;
-    }
+    await this.crown(m);
     this.save(m);
     say(server, this.state(m, session));
     return reply();
+  }
+
+  /**
+   * Is this the owner of the app? Usually whoever started its first group, asked
+   * until there is one. Whoever runs this copy can name somebody else in
+   * Cloudflare, as OWNER = "group.person": then it is that person and nobody else.
+   */
+  async crown(m) {
+    const named = this.env.OWNER || '', { gid, settled } = this.meta;
+    if (named && settled !== named) {
+      for (const x of this.members.values()) {
+        if (!x.owner && !x.mayfake) continue;
+        Object.assign(x, { owner: 0, mayfake: 0, ...(x.fake && { fake: null, loc: null, spot: null, place: null }) });
+        this.save(x);
+        this.cast({ t: 'member', m: this.view(x) });
+        this.tell(x.id, { t: 'me', me: this.self(x) });
+      }
+      this.set('settled', named);
+    }
+    if (named ? m.owner || named !== `${gid}.${m.id}` : !m.admin || settled) return;
+    const yes = await this.hub().crown(gid, named).catch(() => null);
+    if (yes !== null && !named) this.set('settled', 1);
+    if (yes) m.owner = 1;
   }
 
   /** The Android app keeps this open with the phone locked, to hear alerts at once. */

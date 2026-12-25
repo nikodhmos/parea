@@ -269,6 +269,25 @@ test('9. that right belongs to whoever started the first group in use, not a gro
   } finally { await mf.dispose(); server.resourcePersistencePath = was; await start(); rmSync(fresh, { recursive: true, force: true }); }
 });
 
+test('9. or to the one person that OWNER names, also if they did not start the group', async () => {
+  const was = server.resourcePersistencePath, fresh = mkdtempSync(join(tmpdir(), 'parea-'));
+  await mf.dispose(); server.resourcePersistencePath = fresh; await start();
+  try {
+    const [boss, me, friend] = await crew('Boss', 'Me', 'Friend');           // the boss has had the right from the first moment
+    assert.equal(boss.state.me.mayfake, true);
+    await boss.say('fake', { lat: 40, lon: 23 });
+    await mf.dispose(); server.bindings.OWNER = `${me.seat.gid}.${me.seat.mid}`; await start();
+    assert.deepEqual([(await me.open()).me.owner, me.state.me.mayfake], [true, true]);
+    assert.deepEqual([(await boss.open()).me.owner, boss.state.me.mayfake, boss.state.me.fake], [false, false, false], 'and to nobody else');
+    assert.equal((await friend.open()).me.mayfake, false);
+    await me.say('owner');
+    const { key } = me.last('owner'), other = new Phone((await send('/api/groups', { group: 'Another', name: 'Me' })).body);
+    assert.equal((await other.open()).me.mayfake, false);
+    await other.say('owner', { key });
+    assert.equal(other.last('me').me.mayfake, true, 'in their other groups the key proves it, as before');
+  } finally { await mf.dispose(); delete server.bindings.OWNER; server.resourcePersistencePath = was; await start(); rmSync(fresh, { recursive: true, force: true }); }
+});
+
 // ───────────── 10. deletion ─────────────
 
 test('10. routes go after 24 hours, the news after 7 days', async () => {

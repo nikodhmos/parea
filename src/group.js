@@ -17,6 +17,7 @@ const KEEP_IDLE = 90 * DAY;      // a group nobody opens, after 90 days
 const KEEP_WAITING = HOUR;       // an alert for a phone that was out of reach; an SOS waits as long as it is on
 const SOS_ENDS = 12 * HOUR;
 const SHARP = 150;               // metres: anything vaguer counts neither as an arrival nor for the route
+const NAP = 8e3;                 // Cloudflare puts a group to sleep after ten quiet seconds, and only what is on disk survives
 const DWELL = 2 * MIN;           // in a place, or away from it, for this long: then friends are told
 const MAX_MEMBERS = 30, MAX_PLACES = 40;
 
@@ -93,7 +94,7 @@ export class Group extends DurableObject {
     if (old) {
       for (const m of this.members.values()) {
         if (m.owner) m.prefs.days = LONG;                                // whoever runs the app asked for five days; everybody else is asked
-        this.smooth(m);
+        try { this.smooth(m); } catch (e) { console.error('smooth', e); }  // a route that can't be cleaned must not keep anybody out
       }
       this.set('schema', SCHEMA);
     }
@@ -416,7 +417,7 @@ export class Group extends DurableObject {
     if (!num(raw.lat, -90, 90) || !num(raw.lon, -180, 180)) return;
     if (!num(raw.ts, now - DAY, now + 5 * MIN)) return;
     if (from === 'page' && this.covered(m)) return;
-    const prev = m.loc, before = m.place, exact = m.mode === 'precise';
+    const prev = m.loc, before = m.place, { due } = m, exact = m.mode === 'precise';
     const fix = {
       lat: +raw.lat.toFixed(6), lon: +raw.lon.toFixed(6), ts: Math.min(raw.ts, now),
       acc: num(raw.acc, 0, 1e5) ? Math.round(raw.acc) : 100, spd: num(raw.spd, 0, 140) ? +raw.spd.toFixed(1) : null,
@@ -454,7 +455,7 @@ export class Group extends DurableObject {
       this.fence(m, { quiet: !prev || (same && s.at.since === s.first), sure: !out.go && from !== 'rare' && s.at.ts - s.at.since >= 75e3 });   // longer than a red light
     }
 
-    if (turned || before !== m.place || !m.savedAt || now - m.savedAt > (m.spot?.go ? 30e3 : 5 * MIN)) this.save(m);
+    if (turned || before !== m.place || due !== m.due || !m.savedAt || now - m.savedAt >= NAP) this.save(m);
     const { loc } = m, same = prev && prev.lat === loc.lat && prev.lon === loc.lon && prev.mv === loc.mv && before === m.place;
     if (!same || now - (m.shown || 0) >= 4000) {                        // otherwise there is nothing new to see
       m.shown = now;
@@ -480,8 +481,11 @@ export class Group extends DurableObject {
       this.sql.exec('UPDATE route SET lat = ?, lon = ? WHERE mid = ? AND ts = ?', was.lat, was.lon, m.id, was.since);   // by now it is clearer where that was
       this.remember(m, was, true);
     }
-    if (out.go) this.remember(m, out);
-    else if (came) {
+    if (out.go) {
+      // By now it is certain that they have left: what came in since the door belongs to the way.
+      if (left) for (const p of s.run) if (p.ts > was.ts && p.ts < fix.ts) this.remember(m, { ...p, mv: out.mv });
+      this.remember(m, out);
+    } else if (came) {
       if (went) this.unremember(m, s.at.since, fix.ts);                 // it took a moment to see that they had stopped
       this.remember(m, { ...out, ts: s.at.since }, true);
     }

@@ -27,7 +27,7 @@ export function bar(list, day, now, wide, on, color) {
   const H = 46, x = (ts) => ((ts - day.from) / (day.to - day.from)) * wide, at = (h) => { const d = new Date(day.from); d.setHours(h); return h === 24 ? wide : x(+d); };
   const r = (n) => +n.toFixed(1);
   const stay = (s, i) => {
-    const a = x(s.start), w = Math.max(4, x(s.end) - a), room = Math.floor((w - 9) / 7.1), name = s.name || '', time = short(s.end - s.start);
+    const a = x(s.start), w = Math.max(4, x(s.end) - a), room = Math.floor((w - 8) / 7.9), name = s.name || '', time = short(s.end - s.start);
     const label = name && room >= Math.min(name.length, 5) ? (name.length > room ? `${name.slice(0, room - 1)}…` : name) : '', brief = time.length * 6.3 < w - 5;
     return html`<g class="stay${i === on ? ' on' : ''}" data-do="stopAt" data-i="${i}"><rect x="${r(a)}" y="1" width="${r(w)}" height="${H - 2}" rx="${r(Math.min(8, w / 2))}"/>
       ${label && html`<text class="nm" x="${r(a + w / 2)}" y="${brief ? 20 : 28}">${label}</text>`}${brief && html`<text x="${r(a + w / 2)}" y="${label ? 36 : 28}">${time}</text>`}</g>`;

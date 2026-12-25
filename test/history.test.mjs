@@ -222,3 +222,14 @@ test('a battery that runs low is told, also when nothing else has changed', asyn
   await nikos.say('loc', at(...HOME, { bat: 13, chg: false }));
   assert.equal(anna.log.filter((d) => d.t === 'event' && d.e.type === 'battery').length, 1);
 });
+
+test('the way begins at the door, not where it became certain that they had left', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.listen();
+  const say = (lat, vel) => nikos.report({ _type: 'location', lat, lon: HOME[1], acc: 8, tst: clock() / 1000, vel });
+  for (let i = 0; i < 8; i++) { await say(HOME[0], 0); await cloud.pass(MIN); }
+  for (let i = 1; i <= 8; i++) { await say(HOME[0] + i * 0.0015, 40); await cloud.pass(15e3); }        // by car, and the phone reports four times a minute
+  await anna.say('route', { of: nikos.id });
+  const lats = anna.last('route').pts.map(([, lat]) => Math.round((lat - HOME[0]) / 0.0015)).filter((n, i, l) => n !== l[i - 1]);
+  assert.deepEqual(lats, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+});

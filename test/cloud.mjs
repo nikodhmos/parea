@@ -79,11 +79,12 @@ class Ctx {
     end.tags = tags;
     this.sockets.push(end);
     end.wire.up = (text) => {
-      if (text === this.auto?.ask) { end.pinged = clock(); if (!end.wire.dead) { end.other.heard.push(this.auto.answer); } return undefined; }
+      if (text === this.auto?.ask) { end.pinged = clock(); if (!end.wire.dead) { end.other.heard.push(this.auto.answer); } return undefined; }   // this does not wake it
+      this.touched = clock();
       return this.object.webSocketMessage(end, text);
     };
     end.wire.forget = () => { this.sockets = this.sockets.filter((s) => s !== end); };
-    end.wire.gone = (code) => { end.wire.forget(); return this.object.webSocketClose?.(end, code); };
+    end.wire.gone = (code) => { this.touched = clock(); end.wire.forget(); return this.object.webSocketClose?.(end, code); };
   }
   getWebSockets(tag) { return this.sockets.filter((s) => s.open && (!tag || s.tags.includes(tag))); }
   setWebSocketAutoResponse(p) { this.auto = p; }
@@ -99,7 +100,7 @@ export class Cloud {
     this.jobs = [];
     this.pushes = [];
     this.timers = [];
-    const place = (Class) => ({ idFromName: (name) => name, get: (name) => new Proxy({}, { get: (_, k) => async (...args) => this.object(Class, name)[k](...args) }) });
+    const place = (Class) => ({ idFromName: (name) => name, get: (name) => new Proxy({}, { get: (_, k) => async (...args) => { const o = this.object(Class, name); o.ctx.touched = clock(); return o[k](...args); } }) });
     this.env = { GROUPS: place(Group), HUB: place(Hub), MAX_GROUPS: '20', PUSH_TEST_HOST: 'push.test', ...vars };
     this.phones = {};
     globalThis.fetch = async (url, init) => { const p = this.phones[new URL(url).pathname.slice(1)]; this.pushes.push({ to: p.name, at: clock(), ttl: +init.headers.TTL, topic: init.headers.Topic, ...open(p, Buffer.from(init.body)) }); return new Plain(null, { status: 201 }); };
@@ -115,7 +116,10 @@ export class Cloud {
   sql(gid, q, ...args) { return this.group(gid).ctx.storage.sql.exec(q, ...args).toArray(); }
 
   /** Durable Objects are put to sleep between messages: only what is on disk and on the sockets survives. */
-  sleep(gid) { const o = this.group(gid), { ctx } = o; ctx.object = new Group(ctx, this.env); this.objects.set(`Group:${gid}`, ctx.object); }
+  sleep(gid) { this.nap(`Group:${gid}`); }
+  nap(id) { const { ctx } = this.objects.get(id); ctx.object = new (id.startsWith('Hub') ? Hub : Group)(ctx, this.env); ctx.touched = 0; this.objects.set(id, ctx.object); }
+  /** It happens by itself after ten seconds in which nothing came in. */
+  doze() { for (const [id, { ctx }] of this.objects) if (ctx.touched && clock() - ctx.touched > 10e3) this.nap(id); }
 
   async fetch(path, { body, headers = {}, method } = {}) {
     const res = await worker.fetch(new Request(`https://parea.test${path}`, { method: method || (body === undefined ? 'GET' : 'POST'), headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) }), this.env);
@@ -132,13 +136,15 @@ export class Cloud {
     if (from) from = wall();
     for (;;) {
       const next = [...this.timers.map((t) => [t.at, async () => { t.at += t.ms; await t.f(); }]),
-        ...[...this.objects.values()].filter((o) => o.ctx.due !== null).map((o) => [Math.max(o.ctx.due, now), async () => { o.ctx.due = null; await o.alarm(); }])].sort((a, b) => a[0] - b[0])[0];
+        ...[...this.objects.values()].filter((o) => o.ctx.due !== null).map((o) => [Math.max(o.ctx.due, now), async () => { o.ctx.due = null; o.ctx.touched = clock(); await o.ctx.object.alarm(); }])].sort((a, b) => a[0] - b[0])[0];
       if (!next || next[0] > end) break;
       now = Math.max(now, next[0]);
+      this.doze();
       await next[1]();
       await this.settle();
     }
     now = end;
+    this.doze();
   }
   async settle() { while (this.jobs.length) await Promise.allSettled(this.jobs.splice(0)); }
 }

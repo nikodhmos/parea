@@ -260,7 +260,7 @@ test('26. only the rough location is allowed: the screen says so, and asks for t
 test('31. every Android app older than the newest one hears that there is a new one, whatever its version', need, async () => {
   const { cloud, net } = await world(), [, b] = await crew(cloud, 'Άννα', 'Νίκος'), card = /Βγήκε νέα έκδοση/;
   const { LATEST } = await import('../public/version.js').catch(() => ({ LATEST: 3 }));
-  const old = await open(net, { storage: seatOf(b, { bg: true }), native: { v: 2 } });
+  const old = await open(net, { storage: seatOf(b, { bg: true }), native: { v: 2, app: undefined } });
   assert.ok(await has(old, '.card', card), `version 2.0 hears nothing: ${await old.text('.card')}`);
   assert.match(await old.locator('.card a.main').getAttribute('href'), /parea\.apk/);
   await old.locator('.card [data-do=later][data-v=app]').click();

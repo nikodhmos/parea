@@ -88,7 +88,7 @@ final class Note {
     /** The notice that stays up while sharing. Its SOS button works on the locked screen too. */
     static Notification ongoing(Context c, String mood) {
         int text = "precise".equals(mood) ? R.string.sharing : "approx".equals(mood) ? R.string.rough : "hand".equals(mood) ? R.string.hand
-                : "off".equals(mood) ? R.string.gps_off : "signal".equals(mood) ? R.string.gps_signal : "saver".equals(mood) ? R.string.gps_saver : R.string.paused;
+                : "off".equals(mood) ? R.string.gps_off : "signal".equals(mood) ? R.string.gps_signal : "saver".equals(mood) ? R.string.gps_saver : "mock".equals(mood) ? R.string.gps_mock : R.string.paused;
         return builder(c, QUIET).setSmallIcon(R.drawable.ic_stat).setContentTitle(c.getString(R.string.app))
                 .setContentText(c.getString(text)).setContentIntent(open(c, "", 1)).addAction(button(c, Boot.SOS, R.string.sos))
                 .setOngoing(true).setShowWhen(false).setPriority(Notification.PRIORITY_LOW).setCategory(Notification.CATEGORY_SERVICE)
@@ -226,7 +226,7 @@ final class Note {
                 String s = !Call.answered ? "" : Call.saw.length() > 0 ? c.getString(R.string.my_saw, Call.saw) : Call.got.length() > 0 ? c.getString(R.string.my_unseen) : c.getString(R.string.my_nobody);
                 if (Call.got.length() > 0) s += " " + c.getString(R.string.my_rings, Call.got);
                 if (Call.waiting.length() > 0 && Call.got.length() + Call.saw.length() > 0) s += " " + c.getString(R.string.my_waiting, Call.waiting);
-                if (Beacon.trouble != null) s += " " + c.getString("off".equals(Beacon.trouble) ? R.string.my_gps_off : "saver".equals(Beacon.trouble) ? R.string.my_gps_saver : R.string.my_gps_signal);
+                if (Beacon.trouble != null) s += " " + c.getString("off".equals(Beacon.trouble) ? R.string.my_gps_off : "saver".equals(Beacon.trouble) ? R.string.my_gps_saver : "mock".equals(Beacon.trouble) ? R.string.my_gps_mock : R.string.my_gps_signal);
                 else if (!Store.exact(c)) s += " " + c.getString(R.string.my_vague);
                 return new String[] { c.getString(R.string.my_on), s.trim() };
             default: return new String[] { "", "" };

@@ -20,15 +20,22 @@ aapt package -f -M AndroidManifest.xml -S res -A out/assets -I "$RES" -F out/raw
 (cd out && zip -q -j raw.apk classes.dex)
 zipalign -f 4 out/raw.apk out/aligned.apk
 
-# The key must stay the same, or phones refuse the update.
+# The key must stay the same, or phones refuse the update. Neither it nor its password belongs into the repo.
 if [ ! -f parea.keystore ]; then
   if [ "$NEW_KEY" != 1 ]; then
-    echo "parea.keystore is missing. Copy it here from parea.zip, or run NEW_KEY=1 ./build.sh (everyone will then have to reinstall the app)." >&2
+    echo "parea.keystore is missing. Copy it and keystore.pass here from parea-key.zip, or run NEW_KEY=1 ./build.sh (everyone will then have to reinstall the app)." >&2
     exit 1
   fi
-  keytool -genkeypair -keystore parea.keystore -storepass pareapass -keypass pareapass -alias parea -keyalg RSA -keysize 2048 -validity 12000 -dname "CN=Parea"
+  [ -s keystore.pass ] || (umask 077 && head -c 24 /dev/urandom | base64 | tr -d '/+=\n' > keystore.pass)
+  PAREA_KEY_PASS=${PAREA_KEY_PASS:-$(cat keystore.pass)} && export PAREA_KEY_PASS
+  keytool -genkeypair -keystore parea.keystore -storepass:env PAREA_KEY_PASS -keypass:env PAREA_KEY_PASS -alias parea -keyalg RSA -keysize 2048 -validity 12000 -dname "CN=Parea"
 fi
-apksigner sign --ks parea.keystore --ks-pass pass:pareapass --ks-key-alias parea --min-sdk-version 24 --out ../public/parea.apk out/aligned.apk
+if [ -z "$PAREA_KEY_PASS" ]; then
+  [ -s keystore.pass ] || { echo "The password of parea.keystore is missing: put it into android/keystore.pass, or into PAREA_KEY_PASS." >&2; exit 1; }
+  PAREA_KEY_PASS=$(cat keystore.pass)
+fi
+export PAREA_KEY_PASS
+apksigner sign --ks parea.keystore --ks-pass env:PAREA_KEY_PASS --ks-key-alias parea --min-sdk-version 24 --out ../public/parea.apk out/aligned.apk
 rm -f ../public/parea.apk.idsig
 apksigner verify --min-sdk-version 24 --print-certs ../public/parea.apk | head -3
 ls -la ../public/parea.apk

@@ -13,6 +13,13 @@ test('31. the version the server calls the newest is the one in the APK', async 
   if (!r.error) assert.equal(+r.stdout.match(/versionCode='(\d+)'/)[1], LATEST, 'public/parea.apk is an older one: run android/build.sh');
 });
 
+test('34. neither the signing key nor its password is in the repo', () => {
+  const r = spawnSync('git', ['ls-files'], { encoding: 'utf8', cwd: new URL('..', import.meta.url) }), files = r.stdout?.split('\n') || [];
+  assert.deepEqual(files.filter((f) => /keystore|\.jks$|\.pass$/.test(f)), []);
+  assert.doesNotMatch(read('android/build.sh'), /pass(word)?[: =]+["']?pareapass/, 'written into the script');
+  assert.match(read('.gitignore'), /^keystore\.pass$/m);
+});
+
 test('the service worker keeps every file the page needs to open without a connection', () => {
   const shell = read('public/sw.js').match(/SHELL = \[([^\]]+)\]/)[1];
   for (const f of readdirSync(new URL('../public/', import.meta.url)).filter((x) => /\.(js|css)$/.test(x) && x !== 'sw.js')) assert.ok(shell.includes(`'/${f}'`), f);

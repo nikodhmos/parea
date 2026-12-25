@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Cloud, clock, flow } from './cloud.mjs';
 import { network } from './network.mjs';
+import { LATEST } from '../public/version.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const CHROME = [process.env.CHROME, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && existsSync(p));
@@ -31,7 +32,7 @@ export async function world() {
 /** What the page can see of the Android app: a stand-in for Bridge in Main.java that writes down what it is told. */
 export const bridge = (state = {}) => `{
   const said = JSON.parse(sessionStorage.said || '[]'), say = (...a) => { said.push(a); sessionStorage.said = JSON.stringify(said); };
-  window.__state = ${JSON.stringify({ v: 3, on: true, line: true, maker: 'samsung', pin: true, loc: 'always', exact: true, battery: true, alerts: true, server: true, sosOff: 0, ...state })};
+  window.__state = ${JSON.stringify({ v: 4, app: LATEST, mock: false, on: true, line: true, maker: 'samsung', pin: true, loc: 'always', exact: true, battery: true, alerts: true, server: true, sosOff: 0, ...state })};
   window.__said = said;
   window.Native = { state: () => JSON.stringify(__state) };
   for (const k of ['begin', 'modes', 'end', 'sos', 'quiet', 'pin', 'ask', 'share', 'copy', 'theme', 'awake', 'connect']) Native[k] = (...a) => say(k, ...a);

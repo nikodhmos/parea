@@ -49,8 +49,8 @@ public class Phone {
             case "begin": Store.links(c, x.replace("\\n", "\n").replace("\\t", "\t")); Widget.refresh(c); Beacon.start(c); break;
             case "modes": Store.links(c, x.replace("\\n", "\n").replace("\\t", "\t")); if (Beacon.self != null) Beacon.self.sync(); break;
             case "end": Store.links(c, ""); Widget.refresh(c); c.stopService(new Intent(c, Beacon.class)); break;
-            case "at": {
-                String[] p = x.split(" "); final Location l = new Location(p.length > 4 ? p[4] : "gps"); l.lat = Double.parseDouble(p[0]); l.lon = Double.parseDouble(p[1]); l.acc = Float.parseFloat(p[2]); if (p.length > 3) l.speed = Float.parseFloat(p[3]);
+            case "mock": case "at": {
+                String[] p = x.split(" "); final Location l = new Location(p.length > 4 ? p[4] : "gps"); l.lat = Double.parseDouble(p[0]); l.lon = Double.parseDouble(p[1]); l.acc = Float.parseFloat(p[2]); if (p.length > 3) l.speed = Float.parseFloat(p[3]); l.mock = what.equals("mock");
                 Rig.last = l; final android.location.LocationListener e = Rig.ear; if (Rig.asked.isEmpty() || e == null || !Rig.location) { Rig.say("DEAF"); break; } Rig.earHand.post(() -> e.onLocationChanged(l)); break;
             }
             case "known": { String[] p = x.split(" "); Location l = new Location("gps"); l.lat = Double.parseDouble(p[0]); l.lon = Double.parseDouble(p[1]); l.acc = 10; l.at -= Long.parseLong(p[2]) * 1000000L; Rig.last = l; break; }

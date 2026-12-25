@@ -341,16 +341,24 @@ export class Group extends DurableObject {
   /**
    * Alerts for a phone go down its line and stay here until its next sign of
    * life on that same line. If there comes a new line instead, nobody knows
-   * whether they arrived, and they go out again.
+   * whether they arrived, and they go out again. Versions of the app before 2.1
+   * give no such sign: there it is enough that the line is not an old one.
    */
   hand(m, ws) {
-    const a = ws.deserializeAttachment(), sent = a.sent || [];
+    const a = ws.deserializeAttachment(), sent = a.sent || [], tells = a.v >= 3;
+    if (!tells && !this.lately(ws)) return;
     for (const r of this.sql.exec('SELECT id, msg FROM waiting WHERE mid = ? AND ts > ? ORDER BY id LIMIT 60', m.id, Date.now() - KEEP_WAITING).toArray()) {
       if (sent.includes(r.id)) continue;
       try { ws.send(r.msg); } catch { break; }
-      sent.push(r.id);
+      if (tells) sent.push(r.id); else this.sql.exec('DELETE FROM waiting WHERE id = ?', r.id);
     }
     ws.serializeAttachment({ ...a, sent });
+  }
+
+  /** Has anything been heard on that line in the last quarter of an hour? */
+  lately(ws) {
+    const a = ws.deserializeAttachment();
+    return Date.now() - Math.max(a.since, a.heard || 0, +this.ctx.getWebSocketAutoResponseTimestamp(ws) || 0) <= 15 * MIN;
   }
 
   /** Something came in on that line, so everything we had sent on it has arrived. */
@@ -852,10 +860,7 @@ export class Group extends DurableObject {
     this.served(to.id, message.tag);
     this.sql.exec('INSERT INTO waiting (mid, ts, msg) VALUES (?, ?, ?)', to.id, now, text);
     for (const ws of lines) this.hand(to, ws);
-    return lines.some((ws) => {
-      const a = ws.deserializeAttachment();
-      return now - Math.max(a.since, a.heard || 0, +this.ctx.getWebSocketAutoResponseTimestamp(ws) || 0) <= 15 * MIN;
-    });
+    return lines.some((ws) => this.lately(ws));
   }
 
   /** That alert needs no more delivering to this person. */

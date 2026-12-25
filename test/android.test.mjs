@@ -654,3 +654,46 @@ test('Parea is opened after Android had stopped it: it goes on', need, async () 
   await p.do('open');
   await p.hears();
 });
+
+test('24. paused where there is no signal, and Parea is closed or even the phone restarted: friends hear it as soon as there is a signal', need, async () => {
+  const { anna, nikos, net, p } = await pocket(), url = net.base + nikos.url;
+  await p.walk(5 * MIN, () => HOME);
+  net.cut();
+  await p.walk(3 * MIN, (s) => [HOME[0] + s * 1e-4, HOME[1], 11]);          // these wait on the phone
+  const chosen = clock();
+  await p.do(`modes ${url}\\tpaused\\t0\\tprecise\\t${chosen}\\tpaused\\t0`);
+  await p.pass(40 * MIN);
+  await p.off(); await p.on(); await p.do('boot');
+  await p.pass(5 * MIN);
+  assert.equal(anna.sees(nikos).mode, 'precise', 'they can\'t know yet');
+  const n = net.sent.length;
+  net.mend();
+  await p.do('net');
+  await p.pass(MIN, 5e3);
+  assert.deepEqual([anna.sees(nikos).mode, anna.sees(nikos).loc], ['paused', null]);
+  const told = () => net.sent.slice(n).map((s) => s.body).filter((b) => b?._type === 'mode');
+  assert.equal(told().length, 1);
+  assert.ok(Math.abs(told()[0].age - 45 * 60) < 120, `chosen ${Math.round(told()[0].age / 60)} minutes ago`);
+  await p.pass(30 * MIN);
+  await p.off(); await p.on(); await p.do('boot'); await p.pass(15 * MIN);
+  assert.equal(told().length, 1, 'said once');
+});
+
+test('27. an app that makes the position up is running: friends hear so, and see the last real one, in an SOS too', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(8 * MIN, () => HOME);
+  const last = clock();
+  for (let i = 0; i < 30; i++) { await p.do('mock 48.85 2.35 5 0 gps'); await p.pass(10e3, 10e3); }
+  let seen = anna.sees(nikos);
+  assert.deepEqual([seen.lost, Math.round(seen.loc.lat * 100) / 100], ['mock', 39.36]);
+  assert.ok(seen.loc.ts <= last);
+  assert.match(await p.ask('shade', /^SHADE null:1/), /ψεύτικη/, 'and whoever carries it reads why');
+  await p.do('widget'); await p.do('tap 3');
+  for (let i = 0; i < 12; i++) { await p.do('mock 48.85 2.35 5 0 gps'); await p.pass(10e3, 10e3); }
+  seen = anna.sees(nikos);
+  assert.ok(seen.sos);
+  assert.ok(Math.abs(seen.loc.lat - 39.36) < 0.01, `an SOS from ${seen.loc.lat}`);
+  await p.walk(MIN, () => [39.37, 22.94, 0]);                               // the other app is closed
+  assert.equal(anna.sees(nikos).lost, null);
+  assert.ok(Math.abs(anna.sees(nikos).loc.lat - 39.37) < 1e-3);
+});

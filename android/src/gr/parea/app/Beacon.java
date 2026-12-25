@@ -68,8 +68,9 @@ public final class Beacon extends Service implements LocationListener {
     private volatile boolean deaf;                         // Android shows none of our notices, so no SOS can ring here
     private String tuned = "", shown = "";
     private volatile String told;                          // the trouble with the position that friends already know about
-    static volatile String trouble;                        // "off", "signal", "saver", or null: why this phone can't say where it is
+    static volatile String trouble;                        // "off", "signal", "saver", "mock", or null: why this phone can't say where it is
     private long liveUntil, gpsAt, saidAt;
+    private static volatile long fakeAt = -1;              // when another app last made this phone's position up
     private double saidLat, saidLon;
     private float speed = -1, course = -1;
 
@@ -216,6 +217,21 @@ public final class Beacon extends Service implements LocationListener {
         told = null;                                                             // a group that was paused may not know yet
         reweigh();
         listen();
+        choices();
+    }
+
+    /** Paused, say, where there was no signal, and the page that would have passed it on is closed by now: then the server hears it from here. */
+    private void choices() {
+        for (final Link l : links) {
+            if (Store.told(this, l)) continue;
+            send(new Runnable() {
+                @Override public void run() {
+                    if (Store.told(Beacon.this, l)) return;
+                    String age = String.valueOf(Math.max(0, System.currentTimeMillis() - l.wishAt) / 1000.0);
+                    if (done(l.url, post(l.url, "{\"_type\":\"mode\",\"mode\":\"" + l.wish + "\",\"until\":" + l.wishUntil + ",\"back\":\"" + ("approx".equals(l.back) ? "approx" : "precise") + "\",\"age\":" + age + "}"))) Store.tell(Beacon.this, l);
+                }
+            });
+        }
     }
 
     /** While paused nobody was looking, so the old position means nothing any more. */
@@ -304,6 +320,12 @@ public final class Beacon extends Service implements LocationListener {
     @Override public void onLocationChanged(Location l) {
         long now = up();
         if (l == null || held || age(l) > 2 * MINUTE) return;
+        if (l.isFromMockProvider()) {                                            // that is not where it is. Friends hear so, and see the last real one with its time
+            boolean news = !faked();
+            fakeAt = now;
+            if (news) { motion.doubt(now); check(); }
+            return;
+        }
         boolean sky = "gps".equals(l.getProvider());
         if (sky) gpsAt = now;
         else if (motion.has && now - gpsAt < 8000) return;                       // cell towers and wifi only fill the gaps
@@ -323,6 +345,9 @@ public final class Beacon extends Service implements LocationListener {
     @Override public void onProviderDisabled(String p) { on(new Runnable() { @Override public void run() { check(); } }); }
     @Override public void onStatusChanged(String p, int status, Bundle extras) { }
 
+    /** Does another app make this phone's position up? */
+    static boolean faked() { return fakeAt >= 0 && up() - fakeAt < 3 * MINUTE; }
+
     /** Is the location switched on in Android's own settings? */
     static boolean located(Context c) {
         LocationManager m = (LocationManager) c.getSystemService(LOCATION_SERVICE);
@@ -337,7 +362,7 @@ public final class Beacon extends Service implements LocationListener {
         long now = System.currentTimeMillis();
         boolean on = located(this);
         if (!on) motion.doubt(up());
-        trouble = held ? null : !on ? "off" : motion.lost(up()) > 2 * MINUTE ? Store.saver(this) ? "saver" : "signal" : null;
+        trouble = held ? null : !on ? "off" : faked() && !motion.sure ? "mock" : motion.lost(up()) > 2 * MINUTE ? Store.saver(this) ? "saver" : "signal" : null;
         String mood = mood();
         if (!mood.equals(shown)) Note.manager(this).notify(1, Note.ongoing(this, shown = mood));
         final String why = trouble;
@@ -401,7 +426,7 @@ public final class Beacon extends Service implements LocationListener {
         for (String p : new String[] { "gps", "fused", "network", "passive" }) {
             try {
                 Location l = m.getLastKnownLocation(p);
-                if (l != null && (best == null || l.getElapsedRealtimeNanos() > best.getElapsedRealtimeNanos())) best = l;
+                if (l != null && !l.isFromMockProvider() && (best == null || l.getElapsedRealtimeNanos() > best.getElapsedRealtimeNanos())) best = l;
             } catch (RuntimeException e) { /* not allowed, or no such provider on this phone */ }
         }
         return best;
@@ -507,6 +532,7 @@ public final class Beacon extends Service implements LocationListener {
 
     /** There is a connection again: send what was kept. */
     private void flush() {
+        choices();
         send(new Runnable() { @Override public void run() { for (Link l : links) if (unsent.has(l.url)) deliver(l.url, null); } });
     }
 

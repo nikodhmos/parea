@@ -40,6 +40,22 @@ test('sent down a line that had died without a word: it comes again on the next 
   assert.equal(heard(nikos, 'emoji').length, 2, 'confirmed by the next sign of life: not a third time');
 });
 
+test('the version before that can\'t say that something has arrived: it hears it once, and not again with every new line', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.close(); await nikos.listen(2);
+  await anna.say('emoji', { e: '👋' });
+  await cloud.pass(5 * MIN);
+  await nikos.listen(2);
+  assert.equal(heard(nikos, 'emoji').length, 1);
+  await cloud.pass(40 * MIN);                                              // nothing has been heard on that line for long: it may be dead
+  await anna.say('emoji', { e: '🎉' });
+  assert.equal(heard(nikos, 'emoji').length, 1);
+  await nikos.listen(2);
+  assert.equal(heard(nikos, 'emoji').length, 2, 'so it comes with the next one');
+  await nikos.listen(2);
+  assert.equal(heard(nikos, 'emoji').length, 2);
+});
+
 test('nothing waits for longer than an hour', async () => {
   const { cloud, anna, nikos } = await pair();
   nikos.line.wire.dead = true;

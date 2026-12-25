@@ -4,17 +4,26 @@ package gr.parea.app;
 final class Link {
     final String url, how, back;
     final long until;
+    final String wish;                                     // what this person chose while there was no signal, or null when the server knows it
+    final long wishUntil, wishAt;
 
-    /** "address, tab, precise|approx|paused|hand, tab, paused until, tab, and then precise|approx". Older versions stored only the address. */
+    /**
+     * "address, tab, precise|approx|paused|hand, tab, paused until, tab, and then
+     * precise|approx", and perhaps "tab, chosen at, tab, what, tab, until".
+     * Older versions stored only the address.
+     */
     Link(String line) {
         String[] p = line.split("\t");
         url = p[0];
         how = p.length > 1 ? p[1] : "precise";
-        long t = 0;
-        try { if (p.length > 2) t = Long.parseLong(p[2]); } catch (NumberFormatException e) { /* until switched on again */ }
-        until = t;
+        until = number(p, 2);
         back = p.length > 3 ? p[3] : "precise";
+        wishAt = number(p, 4);
+        wish = wishAt > 0 && p.length > 5 && ("precise".equals(p[5]) || "approx".equals(p[5]) || "paused".equals(p[5])) ? p[5] : null;
+        wishUntil = number(p, 6);
     }
+
+    private static long number(String[] p, int i) { try { return p.length > i ? Long.parseLong(p[i]) : 0; } catch (NumberFormatException e) { return 0; } }
 
     /** What this group may know at this moment. A timed pause ends by itself. */
     String now(long t) { return "paused".equals(how) && until > 0 && until <= t ? back : how; }

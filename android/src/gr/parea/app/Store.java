@@ -40,6 +40,10 @@ final class Store {
         box(c).edit().putString("links", s.toString()).apply();
     }
 
+    /** Has the server heard what was chosen there without a signal? */
+    static boolean told(Context c, Link l) { return l.wish == null || box(c).getLong("told " + l.url, 0) >= l.wishAt; }
+    static void tell(Context c, Link l) { box(c).edit().putLong("told " + l.url, l.wishAt).commit(); }
+
     /** When my own SOS was pressed, 0 when there is none, and the one group it is for, if not all. */
     static long sos(Context c) { return box(c).getLong("sos", 0); }
     static String sosTo(Context c) { String s = box(c).getString("sosTo", ""); return s.length() == 0 ? null : s; }

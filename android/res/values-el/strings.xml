@@ -32,10 +32,12 @@
     <string name="gps_off">Η τοποθεσία είναι κλειστή. Βλέπουν την τελευταία σου θέση.</string>
     <string name="gps_signal">Χωρίς σήμα GPS. Βλέπουν την τελευταία σου θέση.</string>
     <string name="gps_saver">Η εξοικονόμηση μπαταρίας κρύβει τη θέση όταν σβήνει η οθόνη. Βλέπουν την τελευταία.</string>
+    <string name="gps_mock">Άλλη εφαρμογή δίνει ψεύτικη θέση. Βλέπουν την τελευταία αληθινή.</string>
     <string name="my_gps_off">Βλέπουν μόνο την τελευταία σου θέση: άνοιξε την τοποθεσία.</string>
     <string name="my_gps_signal">Βλέπουν μόνο την τελευταία σου θέση: δεν υπάρχει σήμα GPS.</string>
     <string name="stopped">Το Parea σταμάτησε</string>
     <string name="stopped_why">Οι φίλοι σου δεν βλέπουν πού είσαι και δεν θα χτυπήσει SOS εδώ. Πάτα για να συνεχίσει.</string>
+    <string name="my_gps_mock">Βλέπουν μόνο την τελευταία αληθινή σου θέση: κλείσε την εφαρμογή με την ψεύτικη.</string>
     <string name="my_gps_saver">Βλέπουν μόνο την τελευταία σου θέση: κλείσε την εξοικονόμηση μπαταρίας.</string>
     <string name="saw_it">Το είδα</string>
     <string name="my_never">Το SOS που πάτησες στις %1$s δεν στάλθηκε ποτέ</string>

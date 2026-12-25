@@ -12,6 +12,7 @@ import android.os.SystemClock;
 public final class Boot extends BroadcastReceiver {
     static final String TICK = "gr.parea.app.TICK", SOS = "gr.parea.app.SOS", STOP = "gr.parea.app.STOP", SAW = "gr.parea.app.SAW";
     private static final long EVERY = 12 * 60000L;
+    private static PowerManager.WakeLock start;            // kept here, because Android complains about one that is forgotten while it is on
     private static volatile long next;                     // when the alarm is due; 0 in a process that has not set one yet
 
     @Override public void onReceive(Context c, Intent i) {
@@ -35,7 +36,8 @@ public final class Boot extends BroadcastReceiver {
         Beacon b = Beacon.self;
         if (b != null) { b.tick(); return; }
         PowerManager p = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
-        p.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parea:start").acquire(30000);   // or the phone falls asleep before the service is up
+        if (start == null) (start = p.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parea:start")).setReferenceCounted(false);
+        start.acquire(30000);                                                    // or the phone falls asleep before the service is up
         if (!Store.always(c) || !Beacon.start(c)) Note.stopped(c);
     }
 

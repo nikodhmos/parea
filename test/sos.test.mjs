@@ -242,3 +242,22 @@ test('22. after 12 hours an SOS ends by itself: friends hear that, and that nobo
   assert.match(b.heard.at(-1).body, /δεν πάτησε/);
   assert.match(`${a.pushed.at(-1)?.title} ${a.pushed.at(-1)?.body}`, /σου έκλεισε μόνο του.*στείλε το ξανά/s, 'and so does the one who sent it');
 });
+
+// ───────────── 23. words written where there was no signal ─────────────
+
+test('23. a check-in that comes late keeps the time it was written, the alert says so, and it counts once', async () => {
+  const [cloud, a, b, c] = await group('Άννα', 'Νίκος', 'Μαρία'), checkins = () => b.log.filter((m) => m.t === 'event' && m.e.type === 'checkin').map((m) => m.e);
+  await c.subscribe();
+  await c.close();
+  await a.say('checkin', { text: 'Έφτασα σπίτι', n: 'abc1', age: 40 * MIN });
+  assert.ok(Math.abs(clock() - 40 * MIN - checkins()[0].ts) < 1000, `written 40 min ago, shown as ${Math.round((clock() - checkins()[0].ts) / MIN)} min ago`);
+  assert.match(`${c.pushed.at(-1)?.title} | ${c.pushed.at(-1)?.body}`, /πριν 40 λεπτά.*Έφτασα σπίτι/, 'nobody takes it for news of this minute');
+  cloud.sleep(a.seat.gid);
+  await a.say('checkin', { text: 'Έφτασα σπίτι', n: 'abc1', age: 41 * MIN });   // the app was closed before it saw that it had arrived
+  assert.equal(checkins().length, 1, 'sent twice, there twice');
+  assert.equal(c.pushed.length, 1);
+  await a.say('checkin', { text: 'Τώρα', n: 'abc2' });
+  assert.deepEqual([checkins().at(-1).ts, c.pushed.at(-1).title], [clock(), 'Άννα']);
+  await a.say('checkin', { text: 'Χαζό ρολόι', n: 'abc3', age: -5 * HOUR });
+  assert.equal(checkins().at(-1).ts, clock());
+});

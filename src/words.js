@@ -1,9 +1,13 @@
 // What a push alert says, in the reader's language. `n` is the friend's name.
+const ago = { // for something that was written `m` minutes ago, where there was no signal
+  en: (m) => (m < 90 ? `${m} min ago` : `${Math.round(m / 60)} hours ago`),
+  el: (m) => (m < 90 ? `πριν ${m} λεπτά` : `πριν ${Math.round(m / 60)} ώρες`),
+};
 const WORDS = {
   en: {
     arrive: (n, d) => [`${n} arrived`, d.place],
     leave: (n, d) => [`${n} left`, d.place],
-    checkin: (n, d) => [n, d.place ? `${d.text} · ${d.place}` : d.text],
+    checkin: (n, d) => [d.late ? `${n} · ${ago.en(d.late)}` : n, d.place ? `${d.text} · ${d.place}` : d.text],
     join: (n, d) => [`${n} joined ${d.group}`, 'They can now see everyone in the group.'],
     emoji: (n, d) => [`${n} ${d.e}`, 'Tap to answer'],
     nudge: (n) => [`${n} asks where you are`, 'Open Parea to send your location.'],
@@ -15,7 +19,7 @@ const WORDS = {
   el: {
     arrive: (n, d) => [`${n} έφτασε`, d.place],
     leave: (n, d) => [`${n} έφυγε`, d.place],
-    checkin: (n, d) => [n, d.place ? `${d.text} · ${d.place}` : d.text],
+    checkin: (n, d) => [d.late ? `${n} · ${ago.el(d.late)}` : n, d.place ? `${d.text} · ${d.place}` : d.text],
     join: (n, d) => [`${n} μπήκε στην παρέα`, `${d.group}: βλέπει πλέον όλη την ομάδα.`],
     emoji: (n, d) => [`${n} ${d.e}`, 'Πάτα για να απαντήσεις'],
     nudge: (n) => [`${n} ρωτάει πού είσαι`, 'Άνοιξε το Parea για να σταλεί η θέση σου.'],

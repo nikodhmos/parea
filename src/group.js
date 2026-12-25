@@ -60,7 +60,6 @@ export class Group extends DurableObject {
     this.budget = new Map();   // message allowance per member
     this.asked = new Map();    // when somebody last asked somebody where they are
     this.told = new Map();     // when someone last heard that their background sharing works
-    this.said = new Map();     // the last message of each person, so a repeat is not a second one
     this.cried = new Map();    // when an SOS last went out to somebody
   }
 
@@ -290,9 +289,9 @@ export class Group extends DurableObject {
 
   /** A message that was sent twice, because the first answer got lost, counts once. */
   once(m, n, act) {
-    if (!n || this.said.get(m.id) !== n) { if (n) this.said.set(m.id, n); return act(); }
-    const e = this.sql.exec('SELECT id, ts, type, mid, data FROM events WHERE mid = ? ORDER BY id DESC LIMIT 1', m.id).toArray()[0];
-    if (e) this.tell(m.id, { t: 'event', e: { id: e.id, ts: e.ts, type: e.type, mid: e.mid, ...parse(e.data) } });
+    const e = n && this.sql.exec("SELECT * FROM (SELECT id, ts, type, mid, data FROM events WHERE mid = ? ORDER BY id DESC LIMIT 100) WHERE json_extract(data, '$.n') = ?", m.id, n).toArray()[0];
+    if (!e) act();
+    else this.tell(m.id, { t: 'event', e: { id: e.id, ts: e.ts, type: e.type, mid: e.mid, ...parse(e.data) } });
   }
 
   cast(msg, except) {
@@ -453,7 +452,9 @@ export class Group extends DurableObject {
     const news = { t: 'event', e: { id, ts, type, mid: m.id, ...all } };
     if (data.to) for (const x of [m.id, data.to]) this.tell(x, news);
     else this.cast(news);
-    if (type !== 'battery' && Date.now() - ts < 15 * MIN) this.alert(type, m, data, data.to);
+    const late = Date.now() - ts;
+    if (type === 'battery' || late > (type === 'checkin' ? 12 * HOUR : 15 * MIN)) return;
+    this.alert(type, m, late > 3 * MIN ? { ...data, late: Math.round(late / MIN) } : data, data.to);
   }
 
   /**
@@ -604,7 +605,6 @@ export class Group extends DurableObject {
     this.sql.exec('DELETE FROM waiting WHERE instr(msg, ?) > 0', m.id);
     this.sql.exec('DELETE FROM members WHERE id = ?', m.id);
     this.tail.delete(m.id);
-    this.said.delete(m.id);
     for (const ws of this.ctx.getWebSockets(m.id)) {
       say(ws, { t: 'out', kicked });
       shut(ws, kicked ? 4002 : 4001, 'gone');
@@ -821,6 +821,9 @@ const photo = (p) => (typeof p === 'string' && p.length <= 40000 && PHOTO.test(p
 const say = (ws, msg) => { try { ws.send(JSON.stringify(msg)); } catch { /* closing */ } };
 const shut = (ws, code, why) => { try { ws.close(code, why); } catch { /* already closed */ } };
 
+/** When somebody wrote this: they may have been without a signal since. In milliseconds ago, because their clock may be wrong. */
+const written = (d) => Date.now() - (num(d.age, 0, KEEP_EVENTS) ? Math.round(d.age) : 0);
+
 // Everything the app can ask for over its live connection.
 const ACTIONS = {
   loc(g, m, d) { g.locate(m, d, false); },
@@ -899,8 +902,8 @@ const ACTIONS = {
   checkin(g, m, d) {
     const text = line(d.text, 140), n = line(d.n, 24);
     if (!text) return;
-    const place = m.mode === 'precise' && !m.fake && m.place && g.places.get(m.place)?.name;
-    g.once(m, n, () => g.happen('checkin', m, { text, ...(place && { place }), ...(n && { n }) }));
+    const ts = written(d), place = m.mode === 'precise' && !m.fake && Date.now() - ts < 3 * MIN && m.place && g.places.get(m.place)?.name;
+    g.once(m, n, () => g.happen('checkin', m, { text, ...(place && { place }), ...(n && { n }) }, ts));
   },
 
   async sos(g, m, d) {
@@ -934,7 +937,7 @@ const ACTIONS = {
   emoji(g, m, d) {
     const e = emoji(d.e), to = d.to && g.members.get(d.to), n = line(d.n, 24);
     if (!e || (d.to && (!to || to === m))) return;
-    g.once(m, n, () => g.happen('emoji', m, { e, ...(to && { to: to.id, toName: to.name }), ...(n && { n }) }));
+    g.once(m, n, () => g.happen('emoji', m, { e, ...(to && { to: to.id, toName: to.name }), ...(n && { n }) }, written(d)));
   },
 
   // ───────── live ─────────

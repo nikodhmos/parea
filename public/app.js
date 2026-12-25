@@ -31,7 +31,7 @@ const KEY = 'parea.1';
 if (location.hostname === 'app.parea.invalid') {                  // the demo inside the Android app has no server
   window.mapWorker = URL.createObjectURL(await (await fetch('/vendor/maplibre-worker.js')).blob());
 }
-const saved = { lang: null, theme: 'auto', awake: false, geo: false, who: { name: '', color: 'blue', photo: null }, seats: [], at: null, later: {}, todo: {}, rang: [], leaving: [], sosSound: true, owner: null };
+const saved = { lang: null, theme: 'auto', awake: false, geo: false, who: { name: '', color: 'blue', photo: null }, seats: [], at: null, later: {}, todo: {}, out: {}, rang: [], leaving: [], sosSound: true, owner: null };
 try { Object.assign(saved, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* private mode */ }
 if ('bg' in saved) { for (const s of saved.seats) s.bg ??= saved.bg; delete saved.bg; }                          // there used to be one switch for all groups
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch { /* private mode */ } };
@@ -50,7 +50,6 @@ class Room {
     this.members = new Map(); this.places = []; this.events = []; this.routes = {};
     this.me = null; this.group = { id: seat.gid, name: seat.name || 'Parea', code: '' };
     this.skew = 0; this.moods = new Map(); this.ships = new Map();
-    this.out = [];                                                 // messages the server has not confirmed yet
     this.recall();
     this.live = seat.demo ? demoRoom((d) => this.hear(d)) : new Live(seat, (d) => this.hear(d));
     this.live.start?.();
@@ -59,6 +58,11 @@ class Room {
   get now() { return Date.now() + this.skew; }
   get mine() { return this.members.get(this.seat.mid); }
   send(d) { this.live.send(d); }
+
+  /** Words and emoji that the server hasn't confirmed yet. They stay on this phone, with the time they were written, also if the app is closed. */
+  get out() { return saved.out[this.seat.gid] || []; }
+  set out(list) { if (list.length) saved.out[this.seat.gid] = list; else delete saved.out[this.seat.gid]; keep(); }
+  utter({ at, ...m }) { return this.live.now?.({ ...m, age: Date.now() - at }); }
 
   /** The last known picture, so the app opens with something even offline. */
   recall() {
@@ -90,7 +94,7 @@ class Room {
         if (this.seat.name !== d.group.name) { this.seat.name = d.group.name; keep(); }
         confirmed(this);
         if (!this.seat.demo) this.arrived();
-        for (const m of this.out) this.live.now?.(m);
+        for (const m of this.out) this.utter(m);
         if (ui.sel && this === room()) retrace(this, ui.sel, true);
         for (const m of d.members) if (m.sos && m.id !== this.seat.mid) this.ring(m.id);
       },
@@ -150,27 +154,28 @@ class Room {
 
   /** Something happened in the group while the app is open. */
   news(e) {
-    const mine = e.mid === this.seat.mid, i = mine && e.n ? this.out.findIndex((m) => m.n === e.n) : -1;
-    if (i >= 0) {                                                  // our own words, back from the server: now it's true that they went out
-      this.out.splice(i, 1);
+    const mine = e.mid === this.seat.mid;
+    if (mine && e.n && this.out.some((m) => m.n === e.n)) {        // our own words, back from the server: now it's true that they went out
+      this.out = this.out.filter((m) => m.n !== e.n);
       if (e.type === 'checkin') toast(t('sent'), { ic: 'check' });
     }
     if (e.type === 'emoji' && this.now - e.ts < MIN) this.fly(e);
     if (mine && e.type === 'lapsed') toast(t('sosLapsed'), { ic: 'sos', ms: 12000 });
     if (mine || e.type === 'battery') return;
     if (e.type === 'sos') return this.ring(e.mid);
-    if (this.now - e.ts > 3 * MIN) return;                         // from a phone that was offline: for the list, not a surprise
+    const old = this.now - e.ts;
+    if (old > (e.type === 'checkin' ? 12 * HOUR : 3 * MIN)) return;                          // from a phone that was offline: for the list, not a surprise
     if (e.type === 'arrive' && this === room()) view?.ping(this.places.find((p) => p.name === e.place)?.id);
-    toast(e.type === 'checkin' ? `${e.name}: ${e.text}` : said(e), { ic: EVENT_ICON[e.type], ms: 5000 });
+    toast(e.type === 'checkin' ? `${e.name}${old > 3 * MIN ? ` (${since(e.ts, this.now)})` : ''}: ${e.text}` : said(e), { ic: EVENT_ICON[e.type], ms: 5000 });
   }
 
   /** Words and emoji: shown as sent only when the server hands them back. */
   say(m) {
-    const d = { ...m, n: Math.random().toString(36).slice(2, 12) };
+    const d = { ...m, n: Math.random().toString(36).slice(2, 12), at: Date.now() };
     if (this.seat.demo) return this.send(d);
-    this.out.push(d);
-    this.live.now(d);
-    setTimeout(() => { if (this.out.includes(d)) { toast(t('notYet'), { ic: 'offline', ms: 5000 }); this.live.hurry(); } }, 3500);
+    this.out = [...this.out.slice(-30), d];
+    this.utter(d);
+    setTimeout(() => { if (this.out.some((x) => x.n === d.n)) { toast(t('notYet'), { ic: 'offline', ms: 5000 }); this.live.hurry(); } }, 3500);
   }
 
   /** An emoji rises from whoever sent it, and stays by their face for a while. */
@@ -510,6 +515,7 @@ function leaveLocally(r) {
   rooms.delete(r.seat.gid);
   saved.seats = saved.seats.filter((s) => s.gid !== r.seat.gid);
   delete saved.todo[r.seat.gid];
+  delete saved.out[r.seat.gid];
   try { localStorage.removeItem(`${KEY}.${r.seat.gid}`); } catch { /* private mode */ }
   if (saved.at === r.seat.gid) saved.at = saved.seats[0]?.gid || null;
   if (NATIVE && r.seat.link) {
@@ -1386,6 +1392,7 @@ for (const [gid, q] of Object.entries(saved.todo)) {
   if (q.sos?.on && Date.now() - q.sos.at > 15 * MIN) { const at = clock(q.sos.at); delete q.sos; keep(); setTimeout(() => toast(t('sosNever', { t: at }), { ic: 'sos', ms: 12000 }), 600); }
   if (!saved.seats.some((s) => s.gid === gid)) delete saved.todo[gid];
 }
+for (const [gid, l] of Object.entries(saved.out)) if (!saved.seats.some((s) => s.gid === gid) || !(saved.out[gid] = l.filter((m) => Date.now() - m.at < 7 * DAY)).length) delete saved.out[gid];
 for (const seat of saved.leaving) finishLeaving(seat);
 for (const seat of saved.seats) rooms.set(seat.gid, new Room(seat));
 if (!rooms.has(saved.at)) saved.at = saved.seats[0]?.gid || null;

@@ -156,3 +156,25 @@ test('22. the list says that an SOS ended by itself', need, async () => {
   await p.locator('[data-do=tab][data-v=activity]').click();
   assert.ok(await has(p, '#panel', /Το SOS έκλεισε μόνο του.*Νίκος.*Δεν πάτησε «Είμαι καλά»/s), await p.text('#panel'));
 });
+
+test('23. a check-in and an emoji without a signal survive closing the app', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος'), words = () => a.log.filter((m) => m.t === 'event' && ['checkin', 'emoji'].includes(m.e.type)).map((m) => m.e);
+  const p = await open(net, { storage: seatOf(b) });
+  assert.ok(await until(() => a.sees(b).loc));
+  net.cut();
+  await p.locator('[data-do=checkin]').first().click();
+  await p.locator('dialog [data-do=say][data-v="Έφτασα σπίτι"]').click();
+  await p.locator(`.person[data-id="${a.id}"]`).click();
+  await p.locator('.emojis [data-do=emoji]').first().click();
+  assert.ok(await has(p, 'body', /Δεν έφυγε ακόμα/, 8000), 'it says that nothing has gone out');
+  const context = p.context();
+  await p.close();
+  await cloud.pass(40 * MIN);
+  net.mend();
+  const again = await open(net, { context });
+  assert.ok(await until(() => words().length === 2, 8000), `written without a signal, the app closed: ${words().length} of 2 arrived`);
+  assert.ok(words().every((e) => Math.abs(clock() - e.ts - 40 * MIN) < 2 * MIN), 'with the time they were written');
+  await again.reload();
+  await wait(2500);
+  assert.equal(words().length, 2, 'once each');
+});

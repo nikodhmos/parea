@@ -266,3 +266,29 @@ test('31. every Android app older than the newest one hears that there is a new 
   net.mend();
   assert.ok(await has(p, '.card', card, 15000), 'a page that has been open for days hears it from the server');
 });
+
+test('32. whoever can\'t hear an SOS is asked again every few days, also in the Android app and on an iPhone', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος'), days = (n) => clock() - n * 24 * HOUR, card = /SOS/;
+  const allowed = (what) => `Object.defineProperty(Notification, 'permission', { get: () => '${what}' })`;
+  const asks = async (o, re = card) => { const p = await open(net, { permissions: ['geolocation'], ...o }); await has(p, '#panel', /Νίκος|Άννα/); return { p, shown: !!(await has(p, '.card', re, 2500)) }; };
+  // a computer: "Later" was pressed once
+  let r = await asks({ storage: seatOf(a, { later: { push: days(1), bg: days(0) } }), script: allowed('default') });
+  assert.equal(r.shown, false, 'not every day');
+  r = await asks({ storage: seatOf(a, { later: { push: days(4), bg: days(0) } }), script: allowed('default') });
+  assert.ok(r.shown, '"Later" meant "never"');
+  assert.ok(await r.p.locator('.card [data-do=alertsOn]').count());
+  // the Android app, with its notices switched off in Android's settings
+  r = await asks({ storage: seatOf(b, { bg: true }), native: { alerts: false } });
+  assert.ok(r.shown, 'nothing says that no SOS can ring here');
+  await r.p.locator('.card [data-do=nativeAsk][data-v=alerts]').click();
+  assert.ok((await r.p.evaluate(() => __said)).some((s) => s[0] === 'ask' && s[1] === 'alerts'));
+  await r.p.locator('.card [data-do=later][data-v=push]').click();
+  assert.ok(await until(async () => !card.test(await r.p.text('.card'))));
+  await r.p.clock.fastForward(4 * 24 * HOUR);
+  assert.ok(await has(r.p, '.card', card));
+  // an iPhone in Safari: only from the home screen can it ring
+  r = await asks({ storage: seatOf(a, { later: { bg: days(0) } }), agent: IPHONE, script: 'delete window.PushManager' });
+  assert.ok(r.shown);
+  await r.p.locator('.card [data-do=install]').click();
+  assert.ok(await has(r.p, 'dialog', /οθόνη Αφετηρίας/));
+});

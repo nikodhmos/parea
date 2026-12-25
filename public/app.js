@@ -699,8 +699,17 @@ function nextStep(r) {
   if (wants && !bgOn(r) && !(saved.later.bg > Date.now() - (NATIVE ? DAY : 90 * DAY)) && PHONE) {
     return card('background', t('bgCard'), t(ANDROID && !NATIVE ? 'appWhy' : runs() ? 'bgCardMore' : 'bgCardWhy'), [btn(ANDROID && !NATIVE ? t('appGet') : t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'bg')]);
   }
-  if (pushState() === 'off' && !saved.later.push) return card('bell', t('pushCard'), t('pushCardWhy'), [btn(t('allow'), 'alertsOn', 'main'), btn(t('later'), 'later', '', 'push')]);
-  return '';
+  // Nobody can call them for help: that is worth asking about again, every few days.
+  const mute = deaf(), wait = saved.later.push;
+  if (!mute || wait > Date.now() - 3 * DAY) return '';
+  if (mute === 'off' && !wait) return card('bell', t('pushCard'), t('pushCardWhy'), [btn(t('allow'), 'alertsOn', 'main'), btn(t('later'), 'later', '', 'push')]);
+  return card('bell', t('deafCard'), t({ app: 'deafApp', ios: 'deafIos', blocked: IOS ? 'deafBlockedIos' : 'deafBlocked' }[mute] || 'deafWhy'), [mute === 'app' ? btn(t('nbAllow'), 'nativeAsk', 'main', 'alerts') : mute === 'ios' ? btn(t('install'), 'install', 'main') : mute === 'off' ? btn(t('allow'), 'alertsOn', 'main') : '', btn(t('later'), 'later', '', 'push')]);
+}
+/** Why an SOS can't ring on this phone with Parea closed, or null if it can. */
+function deaf() {
+  const p = pushState();
+  if (p === 'app') return phone().alerts === false ? 'app' : null;
+  return p === 'off' || p === 'ios' || (p === 'blocked' && PHONE) ? p : null;
 }
 /** The first version of the Android app can't download by itself, so there the link has to open in the browser. */
 const apk = () => (APP === 1 ? `${location.protocol}//update@${location.host}/parea.apk` : '/parea.apk');

@@ -38,12 +38,13 @@ export const bridge = (state = {}) => `{
 }`;
 
 /** One phone with the web app open. `native` makes it the Android app, `storage` what it remembers from before. */
-export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9 } = {}) {
+export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9, script } = {}) {
   const c = context || await chrome.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: lang, timezoneId: 'Europe/Athens', serviceWorkers: sw ? 'allow' : 'block', reducedMotion: 'reduce', ...(agent && { userAgent: agent }),
     ...(at && { geolocation: { latitude: at[0], longitude: at[1], accuracy: acc }, permissions }) });
   await c.route(/openfreemap\.org/, (r) => r.abort());
   const page = await c.newPage();
   await page.clock.install({ time: clock() });
+  if (script) await page.addInitScript(script);
   if (native) await page.addInitScript(bridge(native === true ? {} : native));
   // Every sound the app makes is written down instead of played.
   await page.addInitScript(() => { window.__sounds = []; const real = AudioContext.prototype.createOscillator; AudioContext.prototype.createOscillator = function make() { __sounds.push(Date.now()); return real.call(this); }; });

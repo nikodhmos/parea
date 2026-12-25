@@ -25,6 +25,7 @@ const EN = {
   noLoc: 'No location yet', roughHere: 'Around here, within 1 km', since: 'since {t}', hereSince: 'Here since {t}', moving: 'On the move, {s}', away: '{d} away', needsHelp: 'Needs help',
   alone: 'Just you so far', aloneWhy: 'Send the invite and they’ll appear on the map.', inviteBtn: 'Invite friends',
   bgCard: 'Friends only see you while Parea is open', bgCardWhy: 'Set it up once, and it works with the phone locked too. That is also how an SOS can ring when the app is closed.', setUp: 'Set up', later: 'Later',
+  deafCard: 'An SOS can’t ring here', deafWhy: 'If a friend sends an SOS while Parea is closed, you won’t know. Turn on alerts.', deafApp: 'Parea’s alerts are switched off in Android. If a friend sends an SOS, you won’t know.', deafIos: 'If a friend sends an SOS, you won’t know. Add Parea to your Home Screen and open it from there: that is where alerts work on an iPhone.', deafBlocked: 'If a friend sends an SOS, you won’t know. Tap the icon left of the address bar, then Permissions, and allow Notifications.', deafBlockedIos: 'If a friend sends an SOS, you won’t know. Open Settings, Notifications, Parea, and allow them.',
   pushCard: 'Know when friends arrive', pushCardWhy: 'Get an alert for arrivals, check-ins and SOS.', allow: 'Turn on alerts',
   offline: 'Offline. Showing the last known positions.', connecting: 'Connecting…',
   // person
@@ -123,6 +124,7 @@ const EL = {
   noLoc: 'Δεν έχει στείλει θέση', roughHere: 'Κάπου εδώ, σε 1 χλμ.', since: 'από τις {t}', hereSince: 'Εδώ από τις {t}', moving: 'Σε κίνηση, {s}', away: 'Στα {d}', needsHelp: 'Χρειάζεται βοήθεια',
   alone: 'Μόνο εσύ προς το παρόν', aloneWhy: 'Στείλε την πρόσκληση και θα εμφανιστούν στον χάρτη.', inviteBtn: 'Κάλεσε φίλους',
   bgCard: 'Σε βλέπουν μόνο όσο το Parea είναι ανοιχτό', bgCardWhy: 'Ρύθμισέ το μία φορά και δουλεύει και με κλειδωμένο κινητό. Έτσι χτυπάει και το SOS με κλειστή την εφαρμογή.', setUp: 'Ρύθμιση', later: 'Αργότερα',
+  deafCard: 'Εδώ δεν σου χτυπάει SOS', deafWhy: 'Αν ένας φίλος σου στείλει SOS με κλειστό το Parea, δεν θα το μάθεις. Άνοιξε τις ειδοποιήσεις.', deafApp: 'Οι ειδοποιήσεις του Parea είναι κλειστές στο Android. Αν ένας φίλος σου στείλει SOS, δεν θα το μάθεις.', deafIos: 'Αν ένας φίλος σου στείλει SOS, δεν θα το μάθεις. Βάλε το Parea στην οθόνη Αφετηρίας και άνοιξέ το από εκεί: μόνο έτσι δουλεύουν οι ειδοποιήσεις στο iPhone.', deafBlocked: 'Αν ένας φίλος σου στείλει SOS, δεν θα το μάθεις. Πάτα το εικονίδιο αριστερά από τη διεύθυνση, μετά Άδειες, και επίτρεψε τις Ειδοποιήσεις.', deafBlockedIos: 'Αν ένας φίλος σου στείλει SOS, δεν θα το μάθεις. Ρυθμίσεις, Ειδοποιήσεις, Parea, και επίτρεψέ τες.',
   pushCard: 'Μάθε πότε φτάνουν οι φίλοι σου', pushCardWhy: 'Ειδοποίηση για αφίξεις, check-in και SOS.', allow: 'Άνοιξε ειδοποιήσεις',
   offline: 'Εκτός σύνδεσης. Βλέπεις τις τελευταίες θέσεις.', connecting: 'Σύνδεση…',
   near: 'Κοντά: {s}', updated: 'Ενημέρωση {t}', distance: 'Από σένα', speed: 'Ταχύτητα', battery: 'Μπαταρία', charging: 'φορτίζει', seen: 'Ενημέρωση',

@@ -10,7 +10,7 @@ rm -rf out && mkdir -p out/stubs out/classes out/gen out/assets/web
 
 # the demo inside the app is a copy of the web app
 cp assets/start.html out/assets/
-(cd ../public && tar cf - --exclude=parea.apk --exclude=_headers --exclude=sw.js .) | (cd out/assets/web && tar xf -)
+(cd ../public && tar cf - --exclude=parea.apk --exclude=_headers --exclude=sw.js --exclude=icon-512.png --exclude=icon-mask.png .) | (cd out/assets/web && tar xf -)
 
 aapt package -f -m -J out/gen -M AndroidManifest.xml -S res -I "$RES"
 javac -nowarn --release 8 -Xlint:-options -cp "$SDK" -d out/stubs $(find stubs -name '*.java')

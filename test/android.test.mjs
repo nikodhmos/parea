@@ -340,3 +340,88 @@ test('drill: a test sounds like the real thing, but once and without the red scr
   assert.equal(p.seen(/^NOTIFY drill-/).length, 1);
   assert.ok(!p.seen(/^NOTIFY sos-/).length);
 });
+
+// ───────────── standing still ─────────────
+
+const step = (x, y) => [HOME[0] + y / 110540, HOME[1] + x / 86091];
+const metres = (d, [la, lo]) => Math.hypot((d.lat - la) * 110540, (d.lon - lo) * 86091);
+const told = (net, from = 0) => positions(net, from).flatMap((s) => [s.body].flat()).filter((d) => d._type === 'location');
+const wifi = (p, [la, lo], acc = 40) => p.do(`at ${la.toFixed(6)} ${lo.toFixed(6)} ${acc} -1 fused`);
+/** Satellites, as they come in indoors: all around the spot. */
+const drift = (s) => step(9 * Math.sin(s / 7), 9 * Math.cos(s / 5));
+const asked = async (p) => (await p.ask('asked', /^ASKED/));
+
+test('at rest: wifi that names another street makes the phone look, but nobody is told that it went there', need, async () => {
+  const { net, p } = await pocket();
+  await p.walk(5 * MIN, drift);
+  await p.pass(3 * MIN);
+  assert.doesNotMatch(await asked(p), /gps/, 'at rest');
+  const n = net.sent.length, ghost = step(310, 120);
+  await wifi(p, ghost);
+  await p.pass(1000);
+  assert.match(await asked(p), /gps/, 'it does look whether that is true');
+  await p.walk(70e3, drift, { every: 5e3 });
+  assert.doesNotMatch(await asked(p), /gps/, 'satellites say it is not, and that is that');
+  for (let i = 0; i < 3; i++) { await p.pass(10 * MIN); await p.do('tick'); await wifi(p, step(312, 118)); await p.pass(2000); assert.doesNotMatch(await asked(p), /gps/, 'the same mistake again is no reason to look again'); }
+  const far = told(net, n).filter((d) => metres(d, HOME) > 40);
+  assert.deepEqual(far, [], 'a position from the wrong street was sent');
+  assert.ok(told(net, n).length >= 3, 'but it goes on saying that it is there');
+});
+
+test('somebody lifts the phone and puts it down again: satellites for a minute, not for four', need, async () => {
+  const { p } = await pocket();
+  await p.walk(5 * MIN, drift);
+  await p.pass(3 * MIN);
+  await p.do('stir');
+  assert.match(await asked(p), /gps/);
+  await p.walk(65e3, drift, { every: 5e3 });
+  assert.doesNotMatch(await asked(p), /gps/);
+});
+
+test('a friend looks at a phone that stands still: a sign of life every quarter of a minute, without asking for a single position', need, async () => {
+  const { anna, nikos, net, p } = await pocket();
+  await p.walk(5 * MIN, drift);
+  await p.pass(5 * MIN);
+  await anna.say('look');
+  await p.walk(80e3, drift, { every: 5e3 });
+  const n = net.sent.length;
+  await anna.say('look');
+  await p.pass(2 * MIN, 5e3);
+  await anna.say('look');
+  await p.pass(1 * MIN, 5e3);
+  assert.doesNotMatch(await asked(p), /gps|=(1000|3000|15000)\b/, 'no satellites, and wifi not every few seconds either');
+  const signs = told(net, n);
+  assert.ok(signs.length >= 8, `${signs.length} signs of life in three minutes`);
+  assert.equal(new Set(signs.map((d) => `${d.lat},${d.lon}`)).size, 1, 'always the same spot');
+  assert.ok(clock() - anna.sees(nikos).loc.ts < 20e3, 'so their friend sees "now"');
+});
+
+test('leaving for good: on the way after a few steps, and at rest at the new spot, not at the old one', need, async () => {
+  const { anna, nikos, net, p } = await pocket();
+  await p.walk(5 * MIN, drift);
+  await p.pass(5 * MIN);
+  await p.do('stir');
+  const from = clock();
+  await p.walk(6 * MIN, (s) => [...step(s * 1.3, 0), 1.3], { every: 5e3 });
+  const first = positions(net).find((s) => s.at > from && metres([s.body].flat().at(-1), HOME) > 40);
+  assert.ok(first && first.at - from < 60e3, 'told within a minute');
+  assert.equal(anna.sees(nikos).loc.mv, 'walk');
+  const there = step(6 * 60 * 1.3, 0);
+  await p.walk(5 * MIN, (s) => { const [la, lo] = drift(s); return [la + there[0] - HOME[0], lo + there[1] - HOME[1]]; });
+  assert.doesNotMatch(await asked(p), /gps/, 'at rest');
+  await p.pass(12 * MIN); await p.do('tick'); await p.pass(1000);
+  assert.ok(metres(told(net).at(-1), there) < 15, `${Math.round(metres(told(net).at(-1), there))} m from the new spot`);
+  assert.ok(metres(anna.sees(nikos).loc, there) < 20);
+});
+
+test('no satellites for minutes, and wifi says elsewhere: then wifi is believed again', need, async () => {
+  const { net, p } = await pocket();
+  await p.walk(5 * MIN, drift);
+  await p.pass(3 * MIN);
+  const start = clock(), n = net.sent.length;
+  await p.do('stir');
+  for (let i = 0; i < 11; i++) { await wifi(p, step(900 + i, 400 - i)); await p.pass(30e3); }    // underground, and out again somewhere else
+  const far = positions(net, n).filter((s) => metres([s.body].flat().at(-1), step(905, 395)) < 30);
+  assert.ok(far.length, 'the group hears about it, and the server decides what to make of it');
+  assert.ok(far[0].at - start >= 4 * MIN, 'but not before satellites have had their chance');
+});

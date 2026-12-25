@@ -241,7 +241,8 @@ public final class Beacon extends Service implements LocationListener {
 
     /** Ask Android for positions: every second while somebody watches, often while moving, rarely at rest, never while paused. */
     private void listen() {
-        String want = held || !Store.location(this) ? "off" : (motion.moving ? "go" : "rest") + (rough ? " rough" : live() ? " live" : "");
+        boolean live = live() && !rough, firm = stirSensor != null && motion.firm();   // firm: nothing to ask, the motion sensor will say when it moves
+        String want = held || !Store.location(this) ? "off" : (motion.moving ? "go" : firm ? "firm" : "rest") + (rough ? " rough" : live && !firm ? " live" : "");
         if (motion.moving && !want.equals("off")) moving.acquire(10 * MINUTE); else if (moving.isHeld()) moving.release();
         if (want.equals(tuned)) return;
         tuned = want;
@@ -250,13 +251,12 @@ public final class Beacon extends Service implements LocationListener {
         if (want.equals("off")) return;
         List<String> have = places.getAllProviders();
         String soft = have.contains("fused") ? "fused" : "network";
-        boolean live = want.endsWith("live");
         if (rough) ask(have, "network", 3 * MINUTE);                             // a square kilometre needs no GPS
         else if (motion.moving) {
             ask(have, "gps", live ? 1000 : 10000);
             ask(have, soft, live ? 3000 : 20000);
         } else {
-            ask(have, soft, live ? 15000 : stirSensor == null ? 3 * MINUTE : 10 * MINUTE);
+            ask(have, soft, firm ? 10 * MINUTE : live ? 15000 : stirSensor == null ? 3 * MINUTE : 10 * MINUTE);
             ask(have, "passive", 20000);
         }
         if (!motion.moving && stirSensor != null) sensors.requestTriggerSensor(stirred, stirSensor);
@@ -272,14 +272,16 @@ public final class Beacon extends Service implements LocationListener {
     @Override public void onLocationChanged(Location l) {
         long now = System.currentTimeMillis();
         if (l == null || held || age(l) > 2 * MINUTE) return;
-        if ("gps".equals(l.getProvider())) gpsAt = now;
+        boolean sky = "gps".equals(l.getProvider());
+        if (sky) gpsAt = now;
         else if (motion.has && now - gpsAt < 8000) return;                       // cell towers and wifi only fill the gaps
         boolean was = motion.moving;
-        boolean worth = motion.feed(l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : 100, now);
+        motion.alert = Call.active();
+        boolean worth = motion.feed(l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : 100, sky, now);
         speed = l.hasSpeed() ? l.getSpeed() : -1;
         course = l.hasBearing() ? l.getBearing() : -1;
         if (was != motion.moving) listen();
-        if (!motion.sure) return;
+        if (!motion.sure || !motion.fresh) return;
         long then = now - Math.max(0, age(l));                                   // when it was measured, not when we heard of it
         if (worth || asked || told != null) { asked = false; report(then); check(); }
         else if (live()) whisper(then);
@@ -332,7 +334,18 @@ public final class Beacon extends Service implements LocationListener {
         listen();
         hand.removeCallbacks(settle);
         hand.postDelayed(settle, liveUntil - now + 500);
+        hand.removeCallbacks(still);
+        still.run();
     }
+
+    /** As long as somebody is watching, a phone that stands still says so four times a minute: its motion sensor has felt nothing. */
+    private final Runnable still = new Runnable() {
+        @Override public void run() {
+            if (!live() || held || rough) return;
+            if (stirSensor != null && motion.firm()) whisper(System.currentTimeMillis());
+            hand.postDelayed(this, 15000);
+        }
+    };
 
     private final Runnable settle = new Runnable() { @Override public void run() { listen(); } };
 

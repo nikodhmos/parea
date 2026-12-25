@@ -193,6 +193,7 @@ test('25. an SOS that came in while the page was hidden sounds as soon as somebo
   await look(p, true);
   assert.ok(await until(() => p.evaluate(() => __sounds.length > 0), 3000), 'they come back to the tab, and it stays silent');
   await p.locator('dialog [data-do=close]').click();
+  assert.ok(await until(async () => !(await p.locator('dialog').count())));
   const n = await p.evaluate(() => __sounds.length);
   await look(p, false);
   await look(p, true);

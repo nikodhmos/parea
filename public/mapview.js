@@ -82,7 +82,7 @@ export class MapView {
     const round = { 'line-cap': 'round', 'line-join': 'round' }, only = (g) => ['==', ['geometry-type'], g];
     m.addLayer({ id: 'route-edge', type: 'line', source: 'route', filter: only('LineString'), layout: round, paint: { 'line-color': this.dark ? '#14171c' : '#ffffff', 'line-width': 8 } });
     m.addLayer({ id: 'route', type: 'line', source: 'route', filter: only('LineString'), layout: round, paint: { 'line-color': ['get', 'c'], 'line-width': 4.5 } });
-    m.addLayer({ id: 'route-stops', type: 'circle', source: 'route', filter: only('Point'), paint: { 'circle-radius': 6, 'circle-color': this.dark ? '#14171c' : '#ffffff', 'circle-stroke-width': 3, 'circle-stroke-color': ['get', 'c'] } });
+    m.addLayer({ id: 'route-stops', type: 'circle', source: 'route', filter: only('Point'), paint: { 'circle-radius': ['case', ['get', 'on'], 9, 6], 'circle-color': ['case', ['get', 'on'], ['get', 'c'], this.dark ? '#14171c' : '#ffffff'], 'circle-stroke-width': 3, 'circle-stroke-color': ['get', 'c'] } });
     this.paint();
   }
 
@@ -127,9 +127,9 @@ export class MapView {
     if (this.draft) z.push(area(this.draft, this.draft.r, ink, 0.14));
     m.getSource('zones').setData(shape(z));
     const r = this.route, f = [];
-    if (r?.lines.length) {
+    if (r) {
       for (const line of r.lines) f.push({ type: 'Feature', properties: { c: HUES[r.color] }, geometry: { type: 'LineString', coordinates: line } });
-      for (const s of r.stops) f.push({ type: 'Feature', properties: { c: HUES[r.color] }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } });
+      for (const s of r.stops) f.push({ type: 'Feature', properties: { c: HUES[r.color], on: !!s.on }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } });
     }
     m.getSource('route').setData(shape(f));
   }
@@ -219,7 +219,8 @@ export class MapView {
     this.map.easeTo({ center: [p.lon, p.lat], zoom: zoom ?? Math.max(this.map.getZoom(), 15.3), duration: calm.matches ? 0 : 650 });
   }
 
-  fit(points, max = 16) {
+  /** `flat`: no faces, only a route, which needs the same room on every side. */
+  fit(points, max = 16, flat) {
     if (!points.length) return;
     if (points.length === 1) return this.go(points[0], 15);
     const b = new window.maplibregl.LngLatBounds();
@@ -227,7 +228,7 @@ export class MapView {
     const box = this.map.getContainer(), room = Math.min(box.clientWidth - this.pad.left - this.pad.right, box.clientHeight - this.pad.top - this.pad.bottom);
     const k = Math.max(10, Math.min(44, room * 0.1));
     // Markers stand on their point, so they need more room above it than below.
-    this.map.fitBounds(b, { padding: { top: k + Math.min(78, room * 0.3), bottom: k, left: k, right: k }, maxZoom: max, duration: calm.matches ? 0 : 650 });
+    this.map.fitBounds(b, { padding: flat ? { top: k + 14, bottom: k + 14, left: k + 14, right: k + 14 } : { top: k + Math.min(78, room * 0.3), bottom: k, left: k, right: k }, maxZoom: max, duration: calm.matches ? 0 : 650 });
   }
 
   center() { const c = this.map.getCenter(); return { lat: c.lat, lon: c.lng }; }

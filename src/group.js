@@ -30,7 +30,7 @@ const TABLES = `
   CREATE TABLE sessions (hash TEXT PRIMARY KEY, mid TEXT, at INTEGER, push TEXT);
   CREATE TABLE tickets (hash TEXT PRIMARY KEY, mid TEXT, expires INTEGER);
   CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, icon TEXT, lat REAL, lon REAL, r INTEGER, mid TEXT, at INTEGER);
-  CREATE TABLE route (mid TEXT, ts INTEGER, lat REAL, lon REAL, spd REAL, PRIMARY KEY (mid, ts)) WITHOUT ROWID;
+  CREATE TABLE route (mid TEXT, ts INTEGER, lat REAL, lon REAL, spd REAL, mv TEXT, PRIMARY KEY (mid, ts)) WITHOUT ROWID;
   CREATE TABLE waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, mid TEXT, ts INTEGER, msg TEXT);
   CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, type TEXT, mid TEXT, data TEXT);
   CREATE TABLE misses (at INTEGER);
@@ -76,9 +76,10 @@ export class Group extends DurableObject {
       for (const c of ['owner INTEGER', 'mayfake INTEGER', 'fake TEXT', 'undo TEXT']) this.sql.exec(`ALTER TABLE members ADD COLUMN ${c}`);
       this.sql.exec('CREATE TABLE IF NOT EXISTS misses (at INTEGER)');
     }
-    if (+(this.meta.schema || 1) < 3) {
+    const old = +(this.meta.schema || 1) < 3;
+    if (old) {
       for (const c of ['lost', 'track', 'due']) this.sql.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
-      this.set('schema', SCHEMA);
+      this.sql.exec('ALTER TABLE route ADD COLUMN mv TEXT');
     }
     for (const r of this.sql.exec('SELECT * FROM members')) {
       for (const k of AS_JSON) r[k] = parse(r[k]);
@@ -87,6 +88,27 @@ export class Group extends DurableObject {
     }
     for (const r of this.sql.exec('SELECT hash, mid, push FROM sessions')) this.sessions.set(r.hash, { mid: r.mid, push: parse(r.push) });
     for (const r of this.sql.exec('SELECT id, name, icon, lat, lon, r, mid FROM places')) this.places.set(r.id, r);
+    if (old) {
+      for (const m of this.members.values()) {
+        this.smooth(m);
+        if (m.owner) { m.prefs.days = LONG; this.save(m); }              // whoever runs the app asked for five days; everybody else is asked
+      }
+      this.set('schema', SCHEMA);
+    }
+  }
+
+  /** The route from before positions were filtered: wherever wifi named another street for a moment, and they were back where they had been, that goes. */
+  smooth(m) {
+    const runs = [];
+    for (const p of this.sql.exec('SELECT ts, lat, lon, spd FROM route WHERE mid = ? ORDER BY ts', m.id).toArray()) {
+      const b = runs.at(-1), a = runs.at(-2);
+      if (b && dist(b[0], p) <= 80) b.push(p);
+      else if (a && dist(a.at(-1), p) <= 80 && b.every((q) => q.spd === null)) {
+        this.sql.exec('DELETE FROM route WHERE mid = ? AND ts >= ? AND ts <= ?', m.id, b[0].ts, b.at(-1).ts);
+        runs.pop();
+        a.push(p);
+      } else runs.push([p]);
+    }
   }
 
   set(k, v) {
@@ -182,7 +204,7 @@ export class Group extends DurableObject {
     const row = this.exists && this.sql.exec('SELECT mid, expires FROM tickets WHERE hash = ?', hash).toArray()[0];
     const m = row && row.expires > Date.now() && this.members.get(row.mid);
     if (!m) { this.miss(); return { error: 'badticket' }; }
-    if (look) return { ...this.peek(this.meta.secret), name: m.name, color: m.color, photo: m.photo };
+    if (look) return { ...this.peek(this.meta.secret), name: m.name, color: m.color, photo: m.photo, days: this.days(m) };
     this.sql.exec('DELETE FROM tickets WHERE hash = ?', hash);
     return { ...(await this.signIn(m)), name: m.name, color: m.color, photo: m.photo };
   }
@@ -457,7 +479,7 @@ export class Group extends DurableObject {
     }
     const last = this.tail.get(m.id), dt = last ? p.ts - last.ts : Infinity;
     if (!sure && last && dt >= 0 && dt < 10 * MIN && !(dt >= 10e3 && dist(last, p) >= 25)) return;
-    this.sql.exec('INSERT OR REPLACE INTO route (mid, ts, lat, lon, spd) VALUES (?, ?, ?, ?, ?)', m.id, p.ts, p.lat, p.lon, p.spd || null);
+    this.sql.exec('INSERT OR REPLACE INTO route (mid, ts, lat, lon, spd, mv) VALUES (?, ?, ?, ?, ?, ?)', m.id, p.ts, p.lat, p.lon, p.spd || null, p.mv || null);
     if (dt >= 0) this.tail.set(m.id, { ts: p.ts, lat: p.lat, lon: p.lon });
   }
 
@@ -481,9 +503,9 @@ export class Group extends DurableObject {
 
   /** The route between two moments, up to where they are now. */
   points(m, from, to, most = 1e5) {
-    const list = this.sql.exec('SELECT ts, lat, lon, spd FROM route WHERE mid = ? AND ts >= ? AND ts <= ? ORDER BY ts LIMIT ?', m.id, from, Math.min(to, 9e15), most).toArray();
+    const list = this.sql.exec('SELECT ts, lat, lon, spd, mv FROM route WHERE mid = ? AND ts >= ? AND ts <= ? ORDER BY ts LIMIT ?', m.id, from, Math.min(to, 9e15), most).toArray();
     const { loc } = m, end = list.at(-1)?.ts ?? 0;
-    if (list.length < most && loc && m.mode === 'precise' && loc.ts > end && loc.ts >= from && loc.ts <= to) list.push({ ts: loc.ts, lat: loc.lat, lon: loc.lon, spd: loc.spd || null });
+    if (list.length < most && loc && m.mode === 'precise' && loc.ts > end && loc.ts >= from && loc.ts <= to) list.push({ ts: loc.ts, lat: loc.lat, lon: loc.lon, spd: loc.spd || null, mv: loc.mv });
     return list;
   }
 
@@ -1134,15 +1156,15 @@ const ACTIONS = {
     let pts = [], open = true;                                          // open: the last one is the last there is
     if (days && (of === m || of.mode === 'precise')) {
       pts = g.points(of, from, to);
-      const next = to < now && g.points(of, to + 1, now, 1)[0], prev = g.sql.exec('SELECT ts, lat, lon, spd FROM route WHERE mid = ? AND ts < ? ORDER BY ts DESC LIMIT 1', of.id, from).toArray()[0];
+      const next = to < now && g.points(of, to + 1, now, 1)[0], prev = g.sql.exec('SELECT ts, lat, lon, spd, mv FROM route WHERE mid = ? AND ts < ? ORDER BY ts DESC LIMIT 1', of.id, from).toArray()[0];
       if (next) { pts.push(next); open = false; }
       if (prev && prev.ts >= first) pts.unshift(prev);
-      else if (prev && pts[0]?.ts > from && dist(prev, pts[0]) <= AROUND) pts.unshift({ ...prev, ts: from, spd: null });   // they were there already
+      else if (prev && pts[0]?.ts > from && dist(prev, pts[0]) <= AROUND) pts.unshift({ ...prev, ts: from, spd: null, mv: null });   // they were there already
       const step = Math.ceil(pts.length / 1500), stay = (a, b) => a && b && b.ts - a.ts >= MIN;
       if (step > 1) pts = pts.filter((p, i) => i % step === 0 || i === pts.length - 1 || stay(pts[i - 1], p) || stay(p, pts[i + 1]));
-      pts = pts.map((p) => [p.ts, p.lat, p.lon, p.spd]);
+      pts = pts.map((p) => [p.ts, p.lat, p.lon, p.spd, p.mv]);
     }
-    say(ws, { t: 'route', of: of.id, from, to, days, off: !days, open, pts });
+    say(ws, { t: 'route', of: of.id, n: line(d.n, 24), from, to, days, off: !days, open, pts });
   },
 
   push(g, m, d, ws, at) {

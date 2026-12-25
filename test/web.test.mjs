@@ -1,7 +1,7 @@
 // The web app in a real Chrome, against the real server code: npm run test:web
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { crew, at, clock, MIN, HOUR } from './cloud.mjs';
+import { crew, at, stroll, clock, MIN, HOUR } from './cloud.mjs';
 import { start, stop, world, open, seatOf, until, wait } from './browser.mjs';
 
 const HOME = [39.36, 22.94];
@@ -329,4 +329,81 @@ test('drill: pressed in the SOS screen, it shows who it rang for; on an open pag
   assert.ok(await has(p, 'dialog', /Νίκος\s*Χτύπησε/), await p.text('dialog'));
   assert.ok(await has(p, 'dialog', /Μαρία\s*Δεν μπορεί να χτυπήσει/), await p.text('dialog'));
   assert.equal(b.sees(a).sos, 0);
+});
+
+// ───────────── the history, and standing still on the map ─────────────
+
+const CAFE = [39.3555, 22.9445];
+/** Nikos was at home for three hours, walked to the café, and has been there for an hour. */
+async function afternoon(cloud, b) {
+  for (let i = 0; i < 18; i++) { await b.say('loc', at(...HOME, { spd: 0 })); await cloud.pass(10 * MIN); }
+  await stroll(cloud, b, HOME, CAFE, 5);
+  for (let i = 0; i < 6; i++) { await b.say('loc', at(...CAFE, { spd: 0 })); await cloud.pass(10 * MIN); }
+  await b.say('loc', at(...CAFE, { spd: 0 }));
+}
+
+test('history: a tap on somebody shows no route; its own button does, with a bar of how long they were where', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  await a.say('place', { name: 'Σπίτι', icon: 'home', lat: HOME[0], lon: HOME[1], r: 100 });
+  await b.say('me', { prefs: { days: 5 } });
+  await afternoon(cloud, b);
+  const p = await open(net, { storage: seatOf(a), script: () => { window.__test = 1; } });
+  assert.ok(await has(p, '#panel', /Νίκος/));
+  await p.locator(`.person[data-id="${b.id}"]`).click();
+  assert.ok(await has(p, '#panel', /Ιστορικό/));
+  await wait(400);
+  assert.equal(net.sent.filter((s) => s.body?.t === 'route').length, 0, 'a simple tap asks for the route');
+  assert.equal(await p.locator('.line, .daybar').count(), 0, 'and shows it');
+  await p.locator('[data-do=history]').click();
+  assert.ok(await has(p, '.hist', /Σπίτι[\s\S]*3 ώρ\./), await p.text('#panel'));
+  const list = (await p.text('.hist')).replace(/\s+/g, ' ');
+  assert.match(list, /Στάση|Εδώ τώρα/, 'a stop at no known place');
+  assert.match(list, /1 ώρ\./); assert.match(list, /Με τα πόδια, 640 μ\.|Με τα πόδια, 6[0-9]0 μ\.|Με τα πόδια, 5[0-9]0 μ\./);
+  assert.equal(await p.locator('.daybar .stay').count(), 2);
+  assert.equal(await p.locator('.daybar .way').count(), 1);
+  const [home, cafe] = await p.locator('.daybar .stay rect').evaluateAll((l) => l.map((x) => +x.getAttribute('width')));
+  assert.ok(home / cafe > 2.7 && home / cafe < 3.3, `three hours and one hour, but ${home} and ${cafe} wide`);
+  assert.equal(await p.locator('[data-do=histDay]').count(), 5, 'five days to choose from');
+  await p.locator('[data-do=histDay][data-v="2"]').click();
+  assert.ok(await has(p, '#panel', /Δεν υπάρχει κάτι για αυτή τη μέρα/), await p.text('#panel'));
+  await p.locator('[data-do=histDay][data-v="0"]').click();
+  assert.ok(await has(p, '.hist', /Σπίτι/));
+  await p.locator('.daybar .stay').first().click();
+  assert.ok(await until(() => p.locator('.hist .stop.on').count()), 'a tap on the bar marks the stop in the list');
+  await p.locator('[data-do=back]').click();
+  assert.ok(await has(p, '#panel', /Ρώτα πού είναι/), 'back to the person first');
+  assert.equal(await p.locator('.line').count(), 0);
+  assert.deepEqual(p.errors, []);
+});
+
+test('history: whoever joined while it was 24 hours is asked once, and only a yes makes it five days', need, async () => {
+  for (const [v, want, chips] of [['5', 5, 5], ['1', 1, 2]]) {
+    const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+    const p = await open(net, { storage: seatOf(b, { later: { bg: clock(), push: clock() } }) });
+    assert.ok(await has(p, '#panel', /Ιστορικό 5 ημερών;/), await p.text('#panel'));
+    assert.equal(a.sees(b).days, 1, 'nothing changes before they answer');
+    await p.locator(`[data-do=keep][data-v="${v}"]`).click();
+    assert.ok(await until(() => cloud.group(b.seat.gid).members.get(b.id).prefs.days === want));
+    assert.ok(await until(async () => !/Ιστορικό 5 ημερών;/.test(await p.text('#panel'))), 'the question goes away');
+    await p.locator('.self .hit').click(); await p.locator('[data-do=history]').click();
+    assert.ok(await until(async () => await p.locator('[data-do=histDay]').count() === chips), `${await p.locator('[data-do=histDay]').count()} days to choose from`);
+    await p.reload();
+    assert.ok(await has(p, '#panel', /Νίκος|Άννα/)); await wait(500);
+    assert.ok(!/Ιστορικό 5 ημερών;/.test(await p.text('#panel')), 'asked again');
+  }
+});
+
+test('I stand still too, however much the satellites drift indoors', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  await b.say('loc', at(HOME[0], HOME[1] + 200 / 86091, { spd: 0 }));
+  const p = await open(net, { storage: seatOf(a) });
+  await p.locator(`.person[data-id="${b.id}"]`).click();
+  assert.ok(await has(p, '.facts', /Από σένα\s*200 μ\./), await p.text('.facts'));
+  const far = [];
+  for (const [dx, dy, acc] of [[18, -9, 30], [-22, 14, 35], [180, 260, 60], [9, 21, 25], [-24, -18, 40], [26, 3, 30]]) {
+    p.at = [HOME[0] + dy / 110540, HOME[1] + dx / 86091]; p.acc = acc;
+    await wait(1700);
+    far.push(+(await p.text('.facts')).match(/Από σένα\s*(\d+)/)[1]);
+  }
+  assert.ok(Math.max(...far) - Math.min(...far) <= 20, `from the same chair their friend is ${far.join(', ')} m away`);
 });

@@ -1,6 +1,6 @@
 // Keeps the app opening without a connection, and shows alerts when it's closed.
 const CACHE = 'parea-3';
-const SHELL = ['/', '/app.css', '/app.js', '/geo.js', '/i18n.js', '/icons.js', '/ui.js', '/net.js', '/mapview.js', '/map-style.js', '/demo.js', '/fx.js', '/photo.js', '/rides.js', '/version.js', '/steady.js',
+const SHELL = ['/', '/app.css', '/app.js', '/geo.js', '/i18n.js', '/icons.js', '/ui.js', '/net.js', '/mapview.js', '/map-style.js', '/demo.js', '/fx.js', '/photo.js', '/rides.js', '/version.js', '/steady.js', '/history.js', '/streets.js',
   '/vendor/maplibre.js', '/vendor/maplibre-worker.js', '/vendor/maplibre.css', '/vendor/qrcode.js', '/fonts/latin.woff2', '/fonts/greek.woff2', '/icon-192.png', '/app.webmanifest'];
 
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));

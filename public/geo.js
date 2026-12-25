@@ -33,7 +33,7 @@ export function ring({ lat, lon }, r, n = 64) {
 const NEAR = 120, STOP = 5 * 6e4, GAP = 20 * 6e4, REST = 2.5 * 6e4;
 
 /**
- * Turn points [[ts, lat, lon, speed], …] into stops, trips and gaps. On the way
+ * Turn points [[ts, lat, lon, speed, kind], …] into stops, trips and gaps. On the way
  * there is a point every few seconds; whoever stays somewhere has one when they
  * came and one when they left. A stop is 5 minutes or more within 120 m, a gap
  * 20 minutes or more without news, ending somewhere else.
@@ -41,8 +41,8 @@ const NEAR = 120, STOP = 5 * 6e4, GAP = 20 * 6e4, REST = 2.5 * 6e4;
 export function segments(pts, now = Date.now()) {
   const P = [], out = [];
   let trip = null;
-  for (const [ts, lat, lon, spd] of pts) {
-    const p = { ts, lat, lon, spd: spd || 0 }, a = P.at(-1), d = a ? dist(a, p) : 0;
+  for (const [ts, lat, lon, spd, mv] of pts) {
+    const p = { ts, lat, lon, spd: spd || 0, mv }, a = P.at(-1), d = a ? dist(a, p) : 0;
     // Seen again minutes later, a street further on: they stayed at one of the two. Whoever was on the way has gone on to the second.
     if (a && ts - a.ts >= STOP && d > NEAR && d < 400) {
       const b = P.at(-2), passing = b && a.ts - b.ts < GAP && dist(a, b) > NEAR;
@@ -51,7 +51,7 @@ export function segments(pts, now = Date.now()) {
     P.push(p);
   }
   const endTrip = (to) => {
-    if (trip && trip.m > 150) out.push({ ...trip, end: to.ts });
+    if (trip && trip.m > 150) { const { by, ...rest } = trip; out.push({ ...rest, end: to.ts, mv: Object.keys(by).sort((x, y) => by[y] - by[x])[0] || null }); }
     trip = null;
   };
   const move = (a, b) => {
@@ -61,8 +61,9 @@ export function segments(pts, now = Date.now()) {
       out.push({ kind: 'gap', start: a.ts, end: b.ts });
       return;
     }
-    trip ||= { kind: 'trip', start: a.ts, m: 0, top: 0 };
+    trip ||= { kind: 'trip', start: a.ts, m: 0, top: 0, by: {} };
     trip.m += d;
+    if (b.mv || a.mv) trip.by[b.mv || a.mv] = (trip.by[b.mv || a.mv] || 0) + d;   // on foot to the car, and then ten kilometres: that was by car
     trip.top = Math.max(trip.top, b.spd, a.spd);
   };
 

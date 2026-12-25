@@ -1,8 +1,11 @@
-import { dist, coarse, segments, visits } from './geo.js';
-import { t, setLang, getLang, guess, clock, far, fast, ago, since, when, day, lasted } from './i18n.js';
+import { dist, coarse } from './geo.js';
+import { t, setLang, getLang, guess, clock, far, fast, ago, since, when, day } from './i18n.js';
 import { html, icon, face, patch, dialog, stack, closeAll, confirmBox, toast } from './ui.js';
 import { call, Live } from './net.js';
 import { MapView } from './mapview.js';
+import { steady } from './steady.js';
+import { daysOf, story, bar, lines, dayName } from './history.js';
+import { street, known, learn } from './streets.js';
 import { demoRoom } from './demo.js';
 import { morse, hush, burst } from './fx.js';
 import { crop } from './photo.js';
@@ -97,7 +100,7 @@ class Room {
         confirmed(this);
         if (!this.seat.demo) this.arrived();
         for (const m of this.out) this.utter(m);
-        if (ui.sel && this === room()) retrace(this, ui.sel, true);
+        if (this === room()) retrace(this, true);
         for (const m of d.members) if (m.sos && m.id !== this.seat.mid) this.ring(m.id);
         tidy(this);
       },
@@ -106,7 +109,7 @@ class Room {
         if (!m) return;
         const went = m.place !== d.place || m.since !== d.since;
         Object.assign(m, { loc: d.loc, place: d.place, since: d.since, off: d.off, bg: d.bg, fake: false, lost: d.lost || null });
-        if (ui.sel === d.id && this === room()) retrace(this, d.id, went);
+        if (ui.sel === d.id && this === room()) retrace(this, went);
       },
       member: () => {
         const calling = this.members.get(d.m.id)?.sos;
@@ -115,7 +118,7 @@ class Room {
         if (!d.m.sos && this.alarm?.mid === d.m.id) this.alarm.d.close();
       },
       members: () => { this.members = new Map(d.list.map((m) => [m.id, m])); },
-      gone: () => { this.members.delete(d.id); if (ui.sel === d.id) ui.sel = null; },
+      gone: () => { this.members.delete(d.id); if (ui.sel === d.id) ui.sel = ui.hist = null; },
       places: () => { this.places = d.list; },
       group: () => {
         const other = d.group.code !== this.group.code;
@@ -130,7 +133,7 @@ class Room {
       short: () => { ui.pin = { gid: this.seat.gid, code: d.code, until: d.until, error: d.error }; },
       owner: () => { saved.owner = d.key; keep(); },
       fix: () => geo.now(true),
-      route: () => { this.routes[d.of] = { ...d, got: Date.now() }; },
+      route: () => { this.routes[d.n] = { ...d, at: Date.now() }; },
       nudge: () => { const m = this.members.get(d.from); toast(t('nudged', { n: m?.name }), { ic: 'ask', ms: 6000 }); geo.now(); },
       nudged: () => { const m = this.members.get(d.to); toast(d.ok ? t('asked', { n: m?.name }) : d.why === 'soon' ? t('askSoon') : t('askedSilent', { n: m?.name }), { ic: 'ask', ms: 5000 }); },
       ot: () => gotLink(this, d.url),
@@ -281,18 +284,19 @@ function confirmed(r) {
   if (JSON.stringify(q) !== was) keep();
 }
 
-/** The history that is open keeps up with where they are now. */
-function retrace(r, id, changed) {
-  const got = r.routes[id];
-  if (r.seat.demo || !(changed || !(got?.got > Date.now() - 30e3))) return;
-  if (got) got.got = Date.now();
-  r.send({ t: 'route', of: id });
+/** The history that is open keeps up with where they are now. A day that is over is only asked for once. */
+function retrace(r, changed) {
+  const h = opened(r);
+  if (!h || !(changed || (h.day.k === 0 && !(h.got?.at > Date.now() - 30e3)))) return;
+  r.routes[h.key] = { ...h.got, at: Date.now() };
+  r.send({ t: 'route', of: h.m.id, from: h.day.from, to: h.day.to, n: h.key });
 }
 
 // ───────────── this phone's own position ─────────────
 
 const geo = {
   state: 'off', fix: null, id: null, sent: null, coarse: 0,          // since when it has only been good to a kilometre or worse
+  seen: null, track: null,                                          // `fix` is what the phone measured, `seen` where that puts me on the map
 
   wanted: () => [...rooms.values()].some((r) => !r.seat.demo && (calling(r) || (r.seat.share !== false && sharing(r) !== 'paused'))),
 
@@ -322,7 +326,7 @@ const geo = {
 
   stop() {
     if (this.id !== null) navigator.geolocation.clearWatch(this.id);
-    this.id = this.sent = null;
+    this.id = this.sent = this.track = this.seen = null;
     this.state = 'off';
   },
 
@@ -332,8 +336,21 @@ const geo = {
     this.state = 'on';
     this.fix = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed ?? undefined, hdg: Number.isFinite(c.heading) ? c.heading : undefined, ts: age >= 0 && age < DAY ? p.timestamp : Date.now() };
     this.coarse = c.accuracy < 1000 ? 0 : this.coarse || Date.now();
+    this.settle();
     this.push(false);
     later();
+  },
+
+  /** On the map I stand as still as I really do, and where friends see me: it begins with what they saw last. */
+  settle() {
+    const f = this.fix, r = room(), l = r?.mine?.loc;
+    if (!this.track) {
+      this.track = {};
+      const ts = l ? l.ts - r.skew : 0;
+      if (l && !l.mv && !r.seat.demo && r.me?.mode === 'precise' && !r.me.fake && f.ts - ts < 4 * MIN && f.ts > ts) Object.assign(this.track, { heard: ts, at: { lat: l.lat, lon: l.lon, acc: l.acc, since: ts, ts, w: 0.05, sure: l.acc < 100, votes: 4 } });
+    }
+    const { lat, lon, acc, ts, spd } = steady(this.track, { ...f, spd: f.spd ?? null }, 'page');
+    this.seen = { ...f, lat, lon, acc, ts, spd };
   },
 
   lost(e) {
@@ -632,10 +649,8 @@ async function look(text) {
 
 function near(r, m) {
   if (!m.loc) return '';
-  const k = `${m.loc.lat.toFixed(4)},${m.loc.lon.toFixed(4)},${getLang()}`;
-  return streets.get(k) || '';
+  return known(m.loc, getLang()) || '';
 }
-const streets = new Map();
 
 /** Nobody should mistake an old position for a live one. `lost`: their phone says it can't tell where it is. */
 const stale = (r, m) => !!m.loc && !m.fake && (!!m.lost || r.now - m.loc.ts > STALE);
@@ -677,7 +692,7 @@ function bubble(r, m) {
 }
 
 /** Where I am: this phone's own fix when it's fresh, else what the group last heard. */
-const here = (r) => (geo.fix && geo.state === 'on' && !r.seat.demo && !r.me?.fake ? geo.fix : r.mine?.loc) || null;
+const here = (r) => (geo.seen && geo.state === 'on' && !r.seat.demo && !r.me?.fake ? geo.seen : r.mine?.loc) || null;
 
 const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', lapsed: 'clock', drill: 'bell', battery: 'battery', emoji: 'smile' };
 const said = (e) => ({
@@ -710,7 +725,8 @@ function nextStep(r) {
   }
   // Nobody can call them for help: that is worth asking about again, every few days.
   const mute = deaf(), wait = saved.later.push;
-  if (!mute || wait > Date.now() - 3 * DAY) return '';
+  // Whoever joined while it was 24 hours is asked before it becomes five days. Once.
+  if (!mute || wait > Date.now() - 3 * DAY) return r.me && r.me.prefs.route !== false && r.me.prefs.days === 0 ? card('route', t('histCard'), t('histCardWhy'), [btn(t('histYes'), 'keep', 'main', '5'), btn(t('histNo'), 'keep', '', '1')]) : '';
   if (mute === 'off' && !wait) return card('bell', t('pushCard'), t('pushCardWhy'), [btn(t('allow'), 'alertsOn', 'main'), btn(t('later'), 'later', '', 'push')]);
   return card('bell', t('deafCard'), t({ app: 'deafApp', ios: 'deafIos', blocked: IOS ? 'deafBlockedIos' : 'deafBlocked' }[mute] || 'deafWhy'), [mute === 'app' ? btn(t('nbAllow'), 'nativeAsk', 'main', 'alerts') : mute === 'ios' ? btn(t('install'), 'install', 'main') : mute === 'off' ? btn(t('allow'), 'alertsOn', 'main') : '', btn(t('later'), 'later', '', 'push')]);
 }
@@ -777,28 +793,38 @@ function personPane(r, m) {
       ${fact(t('seen'), since(l.ts, r.now))}${m.mode === 'precise' && !m.sos && (in_ || off)}
       ${l.spd > 2.2 && r.now - l.ts < 90e3 && fact(t('speed'), fast(l.spd))}
       ${l.bat != null && fact(t('battery'), html`${l.bat}%${l.chg && ` · ${t('charging')}`}`)}</dl>`}
-    ${!mine && html`<div class="row two">${l ? html`<a class="btn main" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lon}">${icon('go')}${t('directions')}</a>` : ''}<button class="btn" data-do="nudge" data-id="${m.id}">${icon('ask')}${t('askWhere')}</button></div>
-      <h3>${t('emojiOne', { n: m.name })}</h3>${emojiRow(m.id)}`}
-    <h3>${t('route')}</h3>${timeline(r, m)}
+    ${!mine && html`<div class="row two">${l ? html`<a class="btn main" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lon}">${icon('go')}${t('directions')}</a>` : ''}<button class="btn" data-do="nudge" data-id="${m.id}">${icon('ask')}${t('askWhere')}</button></div>`}
+    <button class="btn wide" data-do="history" data-k="history">${icon('route')}${t('history')}</button>
+    ${!mine && html`<h3>${t('emojiOne', { n: m.name })}</h3>${emojiRow(m.id)}`}
     ${r.me?.owner && !mine && html`<div class="list">${toggle(r.me.granted?.includes(m.id), 'allowHand', m.id, t('handAllow'), t('handAllowWhy'))}</div>`}
     ${r.me?.admin && !mine && html`<button class="btn wide quiet" data-do="kick" data-id="${m.id}">${icon('remove')}${t('removePerson')}</button>`}`;
 }
 
 const emojiRow = (to) => html`<div class="emojis">${EMOJI.slice(0, 7).map((e) => html`<button data-do="emoji" data-v="${e}" data-id="${to}">${e}</button>`)}<button data-do="emojiMore" data-id="${to}" aria-label="${t('emojiOther')}">${icon('plus')}</button></div>`;
 
-function timeline(r, m) {
-  const got = r.routes[m.id];
-  if (!got) return html`<p class="empty">…</p>`;
-  if (got.off) return html`<p class="empty">${t('routeOff', { n: m.name })}</p>`;
-  if (m.mode !== 'precise' && m.id !== r.seat.mid) return html`<p class="empty">${t('routeHidden', { n: m.name })}</p>`;
-  const segs = visits(segments(got.pts, r.now), r.places, m.fake || m.mode !== 'precise' ? null : m);
-  if (!segs.length) return html`<p class="empty">${t('routeNone')}</p>`;
-  return html`<ol class="line">${segs.map((s, i) => [s, i]).reverse().map(([s, i]) => {
-    const span = s.open ? t('since', { t: when(s.start, r.now) }) : `${when(s.start, r.now)}–${clock(s.end)}`;
-    if (s.kind === 'gap') return html`<li class="gap"><p>${t('gap')}</p><time>${span}</time></li>`;
-    if (s.kind === 'trip') return html`<li class="trip"><p>${t('trip', { d: far(s.m) })}${s.top > 4.2 && html`<span>, ${t('top', { s: fast(s.top) })}</span>`}</p><time>${lasted(s.end - s.start)}</time></li>`;
-    return html`<li class="stop"><button data-do="stopAt" data-lat="${s.lat}" data-lon="${s.lon}" data-k="${i}"><p>${s.place ? s.place.name : s.open && !stale(r, m) ? t('stopNow') : t('stop')}</p><time>${span}${!s.open && html` · ${lasted(s.end - s.start)}`}</time></button></li>`;
-  })}</ol>`;
+/** The day of somebody's history that is open: which days there are, and what the server has sent for this one. */
+function opened(r) {
+  const m = ui.hist && r.members.get(ui.sel);
+  if (!m) return null;
+  const days = daysOf(m, r.now), day = days.find((d) => d.k === ui.hist.k) || days[0], key = `${m.id}/${day.from}`, got = r.routes[key];
+  const list = got?.pts?.length ? story(got, day, r.places, m.fake || m.mode !== 'precise' ? null : m, r.now) : [];
+  for (const s of list) if (s.kind === 'stop') s.name = s.place ? s.place.name : streetName(s);
+  return { m, days, day, key, got, list };
+}
+function streetName(p) {
+  const name = known(p, getLang()), k = `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
+  if (name === undefined && !(asking.get(k) > Date.now() - MIN)) { asking.set(k, Date.now()); street(p, getLang()).then((s) => { if (s) later(); }).catch(() => {}); }
+  return name || '';
+}
+const asking = new Map();
+
+function historyPane(r) {
+  const { m, days, day, got, list } = opened(r), mine = m.id === r.seat.mid, wide = Math.max(240, $('#panel').clientWidth - 28);
+  const none = m.days === 0 ? t('routeOff', { n: mine ? t('you') : m.name }) : m.mode !== 'precise' && !mine ? t('routeHidden', { n: m.name }) : !got?.pts ? '…' : list.length ? '' : t('histNone');
+  return html`<div class="who"><button class="round flat" data-do="back" aria-label="${t('back')}">${icon('back')}</button>${face(m, 'mid')}<div><h2>${mine ? t('you') : m.name}</h2><p class="sub">${t('history')}</p></div></div>
+    ${pick('histDay', String(day.k), days.map((d) => [String(d.k), dayName(d, r.now)]))}
+    ${none && html`<p class="empty" data-k="none">${none}</p>`}${list.length > 0 && html`${bar(list, day, r.now, wide, ui.hist.on, m.color)}${lines(list, ui.hist.on)}`}
+    ${m.days === 1 && html`<p class="hint">${t(mine ? 'histMine' : 'histShort')}</p>`}`;
 }
 
 function placePane() {
@@ -816,6 +842,9 @@ function placePane() {
 }
 
 // ───────────── first screens ─────────────
+
+/** What somebody agrees to: that they are seen, and for how long it is kept where they were. */
+const promise = (days) => t('promise', { d: days ? t(days === 5 ? 'promise5' : 'promise1') : '' });
 
 const whoForm = (extra) => html`<label>${t('name')}<input id="whoName" maxlength="24" autocomplete="given-name" value="${saved.who.name}"></label>${extra}
   <fieldset><legend>${t('colour')}</legend><div class="swatches">${COLORS.map((c) => {
@@ -837,13 +866,13 @@ function welcome() {
   }
   if (ui.step === 'join') return html`<form class="step" data-form="join">${top}<h1>${t('joinTitle', { g: ui.peek.group })}</h1>
     <div class="crowd">${ui.peek.members.slice(0, 7).map((m) => face(m, 'sm'))}<span>${ui.peek.members.map((m) => m.name).slice(0, 4).join(', ')}${ui.peek.members.length > 4 ? ` +${ui.peek.members.length - 4}` : ''}</span></div>${inApp}
-    <h2>${t('youTitle')}</h2>${whoForm()}<p class="promise">${icon('shield')}<span>${t('promise')}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('join')}</button></form>`;
+    <h2>${t('youTitle')}</h2>${whoForm()}<p class="promise">${icon('shield')}<span>${promise(5)}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('join')}</button></form>`;
   if (ui.step === 'claim') return html`<form class="step" data-form="claim">${top}<h1>${t('joinTitle', { g: ui.peek.group })}</h1>
     <div class="crowd">${ui.peek.members.slice(0, 7).map((m) => face(m, 'sm'))}<span>${ui.peek.members.map((m) => m.name).slice(0, 4).join(', ')}${ui.peek.members.length > 4 ? ` +${ui.peek.members.length - 4}` : ''}</span></div>${inApp}
     <div class="photo">${face(ui.peek, 'mid')}<p><b>${t('claimAs', { g: ui.peek.group, n: ui.peek.name })}</b> ${t(HAND() ? 'claimSee' : 'claimView')}</p></div>
-    ${HAND() && html`<p class="promise">${icon('shield')}<span>${t('promise')}</span></p>`}<p class="hint">${t('claimNot')}</p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('join')}</button></form>`;
+    ${HAND() && html`<p class="promise">${icon('shield')}<span>${promise(ui.peek.days)}</span></p>`}<p class="hint">${t('claimNot')}</p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('join')}</button></form>`;
   if (ui.step === 'create') return html`<form class="step" data-form="create">${top}<h1>${t('start')}</h1>
-    ${whoForm(html`<label>${t('groupName')}<input id="groupName" maxlength="30" autocomplete="off" placeholder="${t('groupHint')}"></label>`)}<p class="promise">${icon('shield')}<span>${t('promise')}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('create')}</button></form>`;
+    ${whoForm(html`<label>${t('groupName')}<input id="groupName" maxlength="30" autocomplete="off" placeholder="${t('groupHint')}"></label>`)}<p class="promise">${icon('shield')}<span>${promise(5)}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('create')}</button></form>`;
   return html`<div class="hello"><h1>Parea</h1><p>${t('lead')}</p>${inApp}
     <button class="btn main wide" data-do="create">${t('start')}</button><button class="btn wide" data-do="haveCode">${t('haveInvite')}</button>
     <button class="btn wide quiet" data-do="demo">${t('tryDemo')}</button>
@@ -879,10 +908,10 @@ function render() {
     ${noMap && html`<div class="note" data-k="nomap"><span>${t('noMap')}</span></div>`}`);
 
   document.documentElement.style.setProperty('--notes', `${$('#notes').childElementCount ? $('#notes').offsetHeight + 10 : 0}px`);
-  const m = ui.sel && r.members.get(ui.sel), pane = ui.draft ? 'place' : m ? 'person' : 'tabs';
+  const m = ui.sel && r.members.get(ui.sel), pane = ui.draft ? 'place' : m ? (ui.hist ? 'history' : 'person') : 'tabs';
   $('#sheet').dataset.pane = pane;
   patch($('#tabs'), pane !== 'tabs' ? '' : html`${['people', 'places', 'activity'].map((k) => html`<button role="tab" aria-selected="${String(ui.tab === k)}" class="${ui.tab === k ? 'on' : ''}" data-do="tab" data-v="${k}">${t(k)}</button>`)}`);
-  patch($('#panel'), ui.draft ? placePane() : m ? personPane(r, m) : ui.tab === 'places' ? placesTab(r) : ui.tab === 'activity' ? activityTab(r) : peopleTab(r));
+  patch($('#panel'), ui.draft ? placePane() : m ? (ui.hist ? historyPane(r) : personPane(r, m)) : ui.tab === 'places' ? placesTab(r) : ui.tab === 'activity' ? activityTab(r) : peopleTab(r));
   patch($('#acts'), html`<button class="btn sosbtn" data-do="sos">${t('sos')}</button><button class="btn main" data-do="checkin">${icon('smile')}${t('checkin')}</button><span class="gap"></span>
     <button class="round" data-do="fit" aria-label="${t('fit')}">${icon('all')}</button><button class="round" data-do="locate" aria-label="${t('locate')}">${icon('locate')}</button>`);
   for (const d of stack) d.redraw();
@@ -910,7 +939,7 @@ function drawMap(r, dark) {
     if (!l || mode === 'paused') return null;
     const afloat = m.loc?.mv && view?.afloat(l);
     if (typeof afloat === 'boolean' && r.ships.get(m.id) !== afloat) { r.ships.set(m.id, afloat); later(); }
-    const mv = m.sos ? null : moving(r, m), age = m.fake ? 0 : r.now - l.ts - (own && l === geo.fix ? r.skew : 0), old = !!m.lost || age > STALE, mood = r.moods.get(m.id);
+    const mv = m.sos ? null : moving(r, m), age = m.fake ? 0 : r.now - l.ts - (own && l === geo.seen ? r.skew : 0), old = !!m.lost || age > STALE, mood = r.moods.get(m.id);
     return { id: m.id, name: m.name, color: m.color, photo: m.photo, lat: l.lat, lon: l.lon, acc: l.acc, me: own, sos: m.sos, rough: mode === 'approx', old, mv, at: mode === 'precise' ? r.places.find((x) => x.id === m.place) : null,
       say: bubble(r, m), mood: mood?.until > Date.now() ? mood : null,
       tag: `${own ? t('me') : m.name}${age > 90e3 ? ` · ${ago(l.ts, r.now)}` : mv && !own ? ` · ${fast(l.spd || 0)}` : ''}` };
@@ -921,7 +950,7 @@ function drawMap(r, dark) {
     try {
       view = new MapView($('#map'), {
         dark, lang: getLang(), center: c && [c.lon, c.lat], zoom: c ? 13 : undefined,
-        on: { person: (id) => ACT.person({ id }), pile: (ids) => pile(ids), place: (id) => ACT.placeOpen({ id }), tap: () => { if (ui.sel) ACT.back(); }, drag: () => { ui.follow = false; }, idle: named },
+        on: { person: (id) => ACT.person({ id }), pile: (ids) => pile(ids), place: (id) => ACT.placeOpen({ id }), tap: () => { if (ui.sel && !ui.hist) ACT.back(); }, drag: () => { ui.follow = false; }, idle: named },
       });
       view.map.on('move', () => { if (ui.draft) { Object.assign(ui.draft, view.center()); view.draft = ui.draft; view.paint(); } });
       if (window.__test) window.__map = view;
@@ -930,27 +959,26 @@ function drawMap(r, dark) {
   }
   if (!view) return;
   view.look(dark, getLang());
+  const h = opened(r);
   let route = null;
-  const got = ui.sel && r.routes[ui.sel];
-  if (got?.pts?.length) {
-    const segs = segments(got.pts, r.now);
-    const lines = [[]];
-    got.pts.forEach((p, i) => {
-      const q = got.pts[i - 1];
-      if (q && p[0] - q[0] > 20 * MIN && dist({ lat: p[1], lon: p[2] }, { lat: q[1], lon: q[2] }) > 400) lines.push([]);
-      lines.at(-1).push([p[2], p[1]]);
-    });
-    route = { color: r.members.get(ui.sel)?.color, lines: lines.filter((l) => l.length > 1), stops: segs.filter((s) => s.kind === 'stop') };
+  if (h?.list.length) {
+    const stops = h.list.filter((s) => s.kind === 'stop'), of = (s) => way(h, s).map((p) => [p.lon, p.lat]);
+    route = { color: h.m.color, lines: h.list.filter((s) => s.kind === 'trip').map(of).filter((l) => l.length > 1), stops: stops.map((s) => ({ ...s, on: h.list.indexOf(s) === ui.hist.on })) };
+    if (ui.hist.fit !== h.key) { ui.hist.fit = h.key; pads(); view.fit([...stops, ...h.list.filter((s) => s.kind === 'trip').flatMap((s) => way(h, s))], 16, h.day.k > 0); }
   }
-  view.update({ people, places: r.places, sel: ui.sel, route, draft: ui.draft });
-  if (!fitted && people.length && !ui.draft) { fitted = true; pads(); view.fit(people, 15.5); }
-  if (ui.sel && ui.follow) {
+  // The history is about one person, and about then: the others, and for older days also where they are now, would only be in the way.
+  view.update({ people: h ? people.filter((p) => p.id === h.m.id && h.day.k === 0) : people, places: r.places, sel: ui.sel, route, draft: ui.draft });
+  if (!fitted && people.length && !ui.draft && !h) { fitted = true; pads(); view.fit(people, 15.5); }
+  if (ui.sel && ui.follow && !h) {
     const p = people.find((x) => x.id === ui.sel), k = p && `${p.lat},${p.lon}`;
     if (k && k !== ui.followed) { ui.followed = k; view.go(p); }
   }
   const mine = people.find((p) => p.me);
   if (mine && !r.seat.demo) saved.last = { lat: mine.lat, lon: mine.lon };
 }
+
+/** The points of one trip, with where it began and where it ended. */
+const way = (h, s) => h.got.pts.filter(([ts]) => ts >= s.start && ts <= s.end).map(([, lat, lon]) => ({ lat, lon }));
 
 /** Several people on one spot: zoom in while that separates them, then just list them. */
 function pile(ids) {
@@ -968,10 +996,9 @@ function named() {
   const b = view.map.getBounds();
   for (const m of r.members.values()) {
     if (!m.loc || m.mode !== 'precise' || !b.contains([m.loc.lon, m.loc.lat])) continue;
-    const k = `${m.loc.lat.toFixed(4)},${m.loc.lon.toFixed(4)},${getLang()}`;
-    if (streets.has(k)) continue;
+    if (known(m.loc, getLang())) continue;
     const s = view.street(m.loc);
-    if (s) { streets.set(k, s); fresh = true; }
+    if (s) { learn(m.loc, getLang(), s); fresh = true; }
   }
   if (fresh) later();
 }
@@ -1068,7 +1095,8 @@ const DIALOG = {
     return html`${head(t('shareTitle'))}${calling(r) && html`<p>${t('afterSos')}</p>`}<div class="list" role="radiogroup">${opt('precise', 'exact', t('mExact'), t('mExactWhy'))}${opt('approx', 'rough', t('mRough'), t('mRoughWhy'))}
       <div class="item opt${m === 'paused' ? ' on' : ''}">${icon('pause')}<span class="txt"><b>${t('mPause')}</b><span class="sub">${m !== 'paused' ? t('mPauseWhy') : hanging(r, 'mode') ? t('pausePending') : (r.me.after || r.me).resume ? t('pausedUntil', { t: when((r.me.after || r.me).resume, r.now) }) : t('sharingPaused')}</span></span>${m === 'paused' && icon('check', 'go')}</div>
       <div class="pauses">${btn(t('p1h'), 'pause', '', '1')}${btn(t('pTomorrow'), 'pause', '', 'am')}${btn(t('pOff'), 'pause', '', '0')}</div></div>
-      <div class="list">${toggle(r.me?.prefs.route, 'pref', 'route', t('keepRoute'), t('keepRouteWhy'))}${(PHONE || r.me?.ot) && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}</div>`;
+      <h3>${t('history')}</h3>${pick('keep', r.me?.prefs.route === false ? '0' : String(r.me?.prefs.days || 1), [['0', t('keep0')], ['1', t('keep1')], ['5', t('keep5')]])}<p class="hint">${t('keepWhy')}</p>
+      <div class="list">${(PHONE || r.me?.ot) && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}</div>`;
   },
 
   checkin: () => html`${head(t('checkinTo'))}<div class="emojis all">${EMOJI.map((e) => html`<button data-do="emoji" data-v="${e}">${e}</button>`)}</div><div class="quick">${['q1', 'q2', 'q3', 'q4'].map((k) => btn(t(k), 'say', '', t(k)))}</div>
@@ -1168,15 +1196,23 @@ const ACT = {
   tab: (d) => { ui.tab = d.v; $('#panel').scrollTop = 0; if (ui.snap === 'peek') snap('half'); later(); },
   person({ id }) {
     closeAll();
-    const r = room();
-    Object.assign(ui, { sel: id, follow: true, followed: null, draft: null });
-    if (r.seat.demo) r.send({ t: 'route', of: id }); else retrace(r, id, true);
+    Object.assign(ui, { sel: id, follow: true, followed: null, draft: null, hist: null });
     if (ui.snap !== 'half') snap('half');
     $('#panel').scrollTop = 0;
     later();
   },
-  back: () => { ui.sel = null; $('#panel').scrollTop = 0; later(); },
-  stopAt: ({ lat, lon }) => { ui.follow = false; view?.go({ lat: +lat, lon: +lon }, 16); },
+  back: () => { if (ui.hist) Object.assign(ui, { hist: null, follow: true, followed: null }); else ui.sel = null; $('#panel').scrollTop = 0; later(); },
+
+  /** Where somebody has been: only when it is asked for, one day at a time. */
+  history: () => { ui.hist = { k: 0, on: null, fit: null }; retrace(room(), true); if (ui.snap === 'peek') snap('half'); $('#panel').scrollTop = 0; later(); },
+  histDay: ({ v }) => { ui.hist = { k: +v, on: null, fit: null }; retrace(room(), true); later(); },
+  stopAt: ({ i }) => {
+    const h = opened(room()), s = h?.list[+i];
+    if (!s) return;
+    ui.hist.on = +i; ui.follow = false;
+    if (s.kind === 'stop') view?.go(s, 16); else view?.fit(way(h, s), 16, h.day.k > 0);
+    later();
+  },
   nudge: ({ id }) => room().send({ t: 'nudge', to: id }),
   showSos: ({ id }) => ACT.person({ id }),
 
@@ -1203,14 +1239,16 @@ const ACT = {
 
   emoji: ({ v, id }, el) => { room().say({ t: 'emoji', e: v, ...(id && { to: id }) }); el?.closest('dialog')?.close(); },
   emojiMore: ({ id }) => { ui.emojiTo = id; open('emoji'); },
-  fit: () => { ui.sel = null; later(); pads(); const r = room(); view?.fit([...r.members.values()].map((m) => (m.id === r.seat.mid ? here(r) : m.loc)).filter(Boolean)); },
+  fit: () => { ui.sel = ui.hist = null; later(); pads(); const r = room(); view?.fit([...r.members.values()].map((m) => (m.id === r.seat.mid ? here(r) : m.loc)).filter(Boolean)); },
   locate: () => { const r = room(), me = r.me?.mode !== 'paused' && here(r); if (me) { ui.follow = false; view?.go(me, 16); } else if (geo.state === 'off' && !r.seat.demo) ACT.geoOn(); },
 
   geoOn: () => { if (NATIVE && phone().loc === 'none') NATIVE.ask('location'); else geo.start(true); },
   shareHere: () => { room().seat.share = true; keep(); geo.start(true); later(); },
   later: (d) => { saved.later[d.v] = Date.now(); keep(); later(); },
   alertsOn, alertsOff,
-  pref: (d) => { const r = room(); r.me.prefs[d.v] = !r.me.prefs[d.v]; r.send({ t: 'me', prefs: { [d.v]: r.me.prefs[d.v] } }); if (d.v === 'route') delete r.routes[r.seat.mid]; later(); },
+  pref: (d) => { const r = room(); r.me.prefs[d.v] = !r.me.prefs[d.v]; r.send({ t: 'me', prefs: { [d.v]: r.me.prefs[d.v] } }); later(); },
+  /** How long this person's route is kept: not at all, one day or five. */
+  keep: (d) => { const r = room(), prefs = +d.v ? { route: true, days: +d.v } : { route: false }; Object.assign(r.me.prefs, prefs); if (r.mine) r.mine.days = +d.v; r.routes = {}; r.send({ t: 'me', prefs }); later(); },
 
   mode: () => open('mode'),
   setMode: (d) => {
@@ -1316,7 +1354,7 @@ const ACT = {
   },
   kick: async ({ id }) => {
     const r = room(), m = r.members.get(id);
-    if (await confirmBox({ text: t('removeSure', { n: m.name }), yes: t('remove'), no: t('cancel'), danger: true })) { ui.sel = null; r.send({ t: 'kick', id }); }
+    if (await confirmBox({ text: t('removeSure', { n: m.name }), yes: t('remove'), no: t('cancel'), danger: true })) { ui.sel = ui.hist = null; r.send({ t: 'kick', id }); }
   },
 
   background: () => { ui.link = ui.ticket = null; if (ANDROID && !NATIVE) room().send({ t: 'ticket' }); open('background'); },
@@ -1393,7 +1431,7 @@ document.addEventListener('submit', async (e) => {
   if (ui.busy) return;
   Object.assign(ui, { busy: true, err: '' });
   later();
-  const r = what === 'join' ? await call('/api/join', { code: ui.code, ...who }) : await call('/api/groups', { group: val('#groupName') || 'Parea', ...who });
+  const r = what === 'join' ? await call('/api/join', { code: ui.code, days: 5, ...who }) : await call('/api/groups', { group: val('#groupName') || 'Parea', days: 5, ...who });
   ui.busy = false;
   if (r.error) { ui.err = r.error; return later(); }
   rooms.get('DEMO22')?.live.close();

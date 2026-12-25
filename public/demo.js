@@ -1,6 +1,7 @@
 // A pretend group in Volos, so you can look around before inviting anyone.
 import { getLang } from './i18n.js';
 import { dist } from './geo.js';
+import { midnight } from './history.js';
 
 const at = (x, y) => ({ lon: 22.945 + (x - 300) * 4.2915e-5, lat: 39.361 - (y - 477.5) * 3.3181e-5 });
 const line = (...pts) => pts.map(([x, y]) => at(x, y));
@@ -50,7 +51,7 @@ export function demoRoom(on) {
     return s.stay ? { ...P[s.stay], spd: 0 } : { ...along(s.go, (Math.max(0, ts - t0) / 1000) * s.ms), spd: s.ms * (0.92 + 0.16 * Math.abs(Math.sin(ts / 7000))), mv: s.how };
   };
   const place = (o) => ({ acc: 14, spd: 0, hdg: null, mv: null, bat: 64, chg: false, ts: Date.now(), ...o });
-  const base = { photo: null, admin: false, joined: now - 9 * 24 * H, mode: 'precise', sos: 0, bg: true, fake: false, off: null, place: null };
+  const base = { photo: null, admin: false, joined: now - 90 * 24 * H, mode: 'precise', sos: 0, days: 5, bg: true, fake: false, off: null, place: null };
   const person = (id, name, color, bat, ago = 0) => {
     const last = stories[id].at(-1), p = spot(id), before = stories[id].at(-2);
     return { ...base, id, name, color, loc: place({ lat: p.lat, lon: p.lon, spd: p.spd, mv: p.mv || null, bat, ts: Date.now() - ago }), place: last.stay || null,
@@ -75,7 +76,7 @@ export function demoRoom(on) {
   });
   const news = events.sort((a, b) => a.ago - b.ago).map(({ ago, ...e }, i) => ({ id: 90 - i, ts: now - ago * M, name: nameOf(e.mid), ...e }));
 
-  const me = { id: 'me', admin: true, mode: 'precise', resume: 0, prefs: { places: true, checkins: true, route: true }, ot: false, line: false, pinged: 0, push: false, sos: 0, rang: [], saw: [] };
+  const me = { id: 'me', admin: true, mode: 'precise', resume: 0, prefs: { places: true, checkins: true, route: true, days: 5 }, ot: false, line: false, pinged: 0, push: false, sos: 0, rang: [], saw: [] };
   const group = { id: 'DEMO22', name: N.g, code: 'DEMO22DEMO22' };
 
   const timer = setInterval(() => {
@@ -88,15 +89,39 @@ export function demoRoom(on) {
     for (const m of [members[0], members[1]]) on({ t: 'loc', id: m.id, loc: (m.loc = { ...m.loc, ts: Date.now() }), place: m.place, since: m.since, off: null, bg: m.bg });
   }, 1500);
 
-  /** The last day of somebody, point by point, from the same story. */
+  // What an ordinary day of theirs looks like: at which hour they set off, and for where. Every day a little different.
+  const DAYS = {
+    m1: [[9.2, 'p2'], [14.1, 'p3'], [15.8, 'p1'], [18.5, 'p4'], [20.1, 'p1']], m2: [[8.6, 'p2'], [16.2, 'p3'], [19.7, 'p1']], m3: [[10.4, 'p4'], [12, 'p1'], [17.3, 'p3'], [22.6, 'p1']],
+    m4: [[7.8, 'p2'], [13.4, 'p1'], [18.1, 'p4'], [19.6, 'p3'], [23.1, 'p1']], m5: [[11.3, 'p3'], [13.2, 'p1'], [20.4, 'p3'], [23.4, 'p1']], me: [[9.7, 'p2'], [15.2, 'p1'], [21.1, 'p3'], [23.5, 'p1']],
+  };
+  /** The days before the story begins, in the same form as the story: stays, and the way in between. */
+  const before = (mid) => {
+    const out = [], ends = now - (stories[mid][0]?.from || 0) * M, last = stories[mid][0]?.stay || { m5: 'p3', me: 'p1' }[mid];
+    let at_ = 'p1', since_ = midnight(now, 6);
+    for (let back = 6; back >= 0; back--) for (const [i, [h, to]] of DAYS[mid].entries()) {
+      const off = midnight(now, back) + h * H + ((back * 37 + i * 23) % 40 - 20) * M;
+      if (off > ends - H) break;
+      const path = [P[at_], P[to]], took = (dist(...path) / 1.4) * 1000;
+      out.push({ at: P[at_], a: since_, z: off }, { path, a: off, z: off + took });
+      at_ = to; since_ = off + took;
+    }
+    out.push({ at: P[last], a: since_, z: ends });
+    return out;
+  };
+
+  /** The history of somebody between two moments, point by point. */
   const route = (mid) => {
     const pts = [];
+    for (const s of before(mid)) {
+      if (s.at) pts.push([s.a, s.at.lat, s.at.lon, 0], [s.z, s.at.lat, s.at.lon, 0]);
+      else for (let ts = s.a + 1e4; ts < s.z; ts += 2e4) { const p = along(s.path, ((ts - s.a) / 1000) * 1.4); pts.push([ts, p.lat, p.lon, 1.4, 'walk']); }
+    }
     stories[mid].forEach((s, i) => {
       const a = now - s.from * M, z = stories[mid][i + 1] ? now - stories[mid][i + 1].from * M : s.stay ? now - s.to * M : Date.now();
       const ms = s.go && (s.ms || lengthOf(s.go) / ((z - a) / 1000));
       for (let ts = a; ts <= z; ts += s.stay ? 9 * M : 20e3) {
         const p = s.stay ? P[s.stay] : along(s.go, ((ts - a) / 1000) * ms);
-        pts.push([ts, p.lat, p.lon, s.stay ? 0 : ms]);
+        pts.push([ts, p.lat, p.lon, s.stay ? 0 : ms, s.stay ? null : s.how || 'walk']);
       }
       if (s.stay) pts.push([z, P[s.stay].lat, P[s.stay].lon, 0]);
     });
@@ -122,7 +147,10 @@ export function demoRoom(on) {
         unplace: () => { places.splice(places.findIndex((p) => p.id === d.id), 1); on({ t: 'places', list: [...places] }); },
         nudge: () => on({ t: 'nudged', to: d.to, ok: true }),
         short: () => on({ t: 'short', code: '4821', until: Date.now() + 10 * M }),
-        route: () => on({ t: 'route', of: d.of, pts: route(d.of) }),
+        route: () => {
+          const all = route(d.of), i = all.findIndex(([ts]) => ts >= d.from), j = all.findLastIndex(([ts]) => ts <= d.to);
+          on({ t: 'route', of: d.of, n: d.n, days: 5, open: j >= all.length - 1, pts: all.slice(Math.max(0, i - 1), j + 2) });
+        },
         rename: () => { group.name = d.name; on({ t: 'group', group: { ...group } }); },
       }[d.t];
       if (act) setTimeout(act, 60);

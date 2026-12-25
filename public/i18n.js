@@ -9,7 +9,7 @@ const EN = {
   full: 'This group is full (30 people).', crowded: 'This copy of Parea has reached its group limit.', badticket: 'That link was already used or has expired.', offlineErr: 'Couldn’t reach the server. Check your connection and try again.',
   joinTitle: 'Join {g}', joinWho: '{n} already here', youTitle: 'How friends will see you', name: 'Your name', groupName: 'Group name', groupHint: 'e.g. The usual suspects',
   colour: 'Your colour', photoAdd: 'Add a photo', photoChange: 'Change photo', photoRemove: 'Remove',
-  promise: 'Everyone in the group sees your live location and your route from the last 24 hours. You can blur it, pause it or leave at any time.',
+  promise: 'Everyone in the group sees your live location{d}. You can blur it, pause it or leave at any time.', promise1: ' and your route from the last 24 hours', promise5: ' and where you were in the last 5 days',
   create: 'Create group', join: 'Join group', back: 'Back', cancel: 'Cancel', close: 'Close', save: 'Save', done: 'Done',
   inApp: 'You opened this inside another app, where location often fails. Copy the link and open it in {b}.', copyLink: 'Copy link', copied: 'Copied',
   // location
@@ -31,7 +31,7 @@ const EN = {
   // person
   near: 'Near {s}', updated: 'Updated {t}', distance: 'From you', speed: 'Speed', battery: 'Battery', charging: 'charging', seen: 'Updated',
   directions: 'Directions', askWhere: 'Ask where they are', asked: 'Asked {n}', askedSilent: '{n} hasn’t turned on alerts and will see it next time.', askSoon: 'You just asked. Give it a minute.',
-  nudged: '{n} asked where you are', route: 'Last 24 hours', routeOff: '{n} doesn’t keep a route.', routeNone: 'No route to show yet.', routeHidden: 'Hidden while {n} isn’t sharing exactly.',
+  nudged: '{n} asked where you are', history: 'History', routeOff: '{n} doesn’t keep a route.', histNone: 'Nothing for this day.', histShort: 'They keep 24 hours of history.', histMine: 'You keep 24 hours. You can change it under “What friends see”.', byWalk: 'On foot, {d}', byRun: 'Running, {d}', byBike: 'By bike, {d}', byCar: 'By car, {d}', routeHidden: 'Hidden while {n} isn’t sharing exactly.',
   stop: 'Stopped here', stopNow: 'Here now', trip: '{d} trip', top: 'up to {s}', gap: 'No signal', removePerson: 'Remove from group', removeSure: 'Remove {n}? They lose access straight away, the places they added are deleted, and the invite changes so they can’t use the old one.', remove: 'Remove', bgOn: 'Shares in the background',
   // places
   addPlace: 'Add a place', placesNone: 'Add home, uni or your regular café, and everyone hears when someone gets there.', nobody: 'Nobody here', hereNow: '{n} here', herePl: '{n} here',
@@ -52,7 +52,7 @@ const EN = {
   sharingSos: 'While the SOS is on, they see exactly where you are', sharingVague: 'They only see roughly where you are', sosVague: 'They only see roughly where you are: this phone gives no precise location.',
   vagueCard: 'Your phone only gives a rough location', vagueWhy: 'It can be off by kilometres, also in an SOS. Choose “Precise”.', vagueIos: 'It can be off by kilometres, also in an SOS. Open Settings, Privacy & Security, Location Services, Safari Websites, and turn on “Precise Location”.', vagueAndroid: 'It can be off by kilometres, also in an SOS. Tap the icon left of the address bar, then Permissions, Location, and turn on “Use precise location”.', afterSos: 'The SOS shows exactly where you are. What you choose here starts when you press “I’m OK”.',
   p1h: '1 hour', pTomorrow: 'Until morning', pOff: 'Until I turn it on',
-  keepRoute: 'Keep my route for 24 hours', keepRouteWhy: 'Turning this off deletes it now.', bgRow: 'Background sharing', bgRowOff: 'Off: only while Parea is open', bgRowOn: 'On, last signal {t}', bgRowWait: 'Waiting for the first signal',
+  keep0: 'Off', keep1: '24 hours', keep5: '5 days', keepWhy: 'How far back your group can see where you were. If you choose less, the rest is deleted right away.', histCard: '5 days of history?', histCardWhy: 'Your group would see where you were in the last 5 days, instead of 24 hours. You can change it any time under “What friends see”.', histYes: 'OK, 5 days', histNo: 'Only 24 hours', bgRow: 'Background sharing', bgRowOff: 'Off: only while Parea is open', bgRowOn: 'On, last signal {t}', bgRowWait: 'Waiting for the first signal',
   // background dialog
   bgTitle: 'Share with the phone locked', bgWhy: 'Browsers stop when the screen locks. OwnTracks is a free, open-source app that keeps going and reports only to your group.',
   bg1: 'Install OwnTracks', bg2: 'Copy your private link', bg2Btn: 'Copy my link', bg2Why: 'Keep it to yourself. Whoever has it can report a location as you.',
@@ -63,7 +63,7 @@ const EN = {
   settings: 'Settings', profile: 'Name, colour, photo', alerts: 'Alerts on this phone', alertsOn: 'On', alertsOff: 'Off', alertsBlocked: 'Blocked in the browser’s settings', alertsIos: 'Add Parea to your Home Screen first', alertsNo: 'Not supported in this browser', aPlaces: 'Arrivals and departures', aCheckins: 'Check-ins and emoji', aSos: 'SOS and “Where are you?” always come through.',
   awake: 'Keep the screen on', awakeWhy: 'For drives, while Parea is open.', language: 'Language', theme: 'Map and colours', auto: 'Automatic', light: 'Light', dark: 'Dark',
   install: 'Install on this phone', installIos: 'In Safari tap Share, then “Add to Home Screen”. Open Parea from there and you’ll still be signed in.', otherDevice: 'Open on another device', otherWhy: 'Scan or open this link there. It works once, for 30 minutes.',
-  privacy: 'Privacy', privacyText: 'Your location goes to the server that whoever set up this app runs on Cloudflare, and from there to your group. That person could technically read it. Routes are deleted after 24 hours and activity after 7 days, at most ten minutes late. Leaving the group deletes everything about you straight away. Cloudflare keeps a recovery copy for up to 30 days, which only the owner of that account can open. The map comes from OpenFreeMap, which sees which area you look at, but not who is there.',
+  privacy: 'Privacy', privacyText: 'Your location goes to the server that whoever set up this app runs on Cloudflare, and from there to your group. That person could technically read it. Routes are deleted after 24 hours, or after 5 days if you chose that, and activity after 7 days, at most ten minutes late. Leaving the group deletes everything about you straight away. Cloudflare keeps a recovery copy for up to 30 days, which only the owner of that account can open. The map comes from OpenFreeMap, which sees which area you look at, but not who is there.',
   group: 'Group', groups: 'Your groups', newGroup: 'New group', joinOther: 'Join another', rename: 'Rename', members: '{n} people', member1: '1 person', leave: 'Leave group', leaveSure: 'Leave {g}? Your location, route and check-ins are deleted.', admin: 'Admin',
   inviteTitle: 'Invite to {g}', inviteWhy: 'Anyone with this link can join and see everyone, so send it only to friends.', shareLink: 'Share link', newCode: 'Reset the link', newCodeSure: 'The old link stops working. People already in the group stay.', reset: 'Reset', inviteText: 'Join {g} on Parea:',
   removed: 'You’re no longer in {g}.', demoBar: 'Demo with made-up friends', demoEnd: 'Leave demo', noMap: 'The map can’t be drawn in this browser. The list still works.', me: 'You', fit: 'Show everyone', locate: 'Go to me', expand: 'Resize the panel', menu: 'Choose group', together: '{n} together',
@@ -114,7 +114,7 @@ const EL = {
   full: 'Η παρέα είναι γεμάτη (30 άτομα).', crowded: 'Αυτό το Parea έφτασε το όριο σε παρέες.', badticket: 'Αυτό το link χρησιμοποιήθηκε ήδη ή έληξε.', offlineErr: 'Δεν βρέθηκε ο server. Δες τη σύνδεσή σου και ξαναδοκίμασε.',
   joinTitle: 'Μπες: {g}', joinWho: '{n} ήδη μέσα', youTitle: 'Πώς θα σε βλέπουν οι φίλοι σου', name: 'Το όνομά σου', groupName: 'Όνομα παρέας', groupHint: 'π.χ. Τα παιδιά',
   colour: 'Το χρώμα σου', photoAdd: 'Βάλε φωτογραφία', photoChange: 'Άλλαξε φωτογραφία', photoRemove: 'Αφαίρεση',
-  promise: 'Όλοι στην παρέα βλέπουν ζωντανά τη θέση σου και τη διαδρομή σου των τελευταίων 24 ωρών. Τη θολώνεις, κάνεις παύση ή φεύγεις όποτε θέλεις.',
+  promise: 'Όλοι στην παρέα βλέπουν ζωντανά τη θέση σου{d}. Τη θολώνεις, κάνεις παύση ή φεύγεις όποτε θέλεις.', promise1: ' και τη διαδρομή σου των τελευταίων 24 ωρών', promise5: ' και πού ήσουν τις τελευταίες 5 ημέρες',
   create: 'Δημιουργία', join: 'Μπες στην παρέα', back: 'Πίσω', cancel: 'Άκυρο', close: 'Κλείσιμο', save: 'Αποθήκευση', done: 'Έτοιμο',
   inApp: 'Το άνοιξες μέσα από άλλη εφαρμογή, όπου η τοποθεσία συχνά δεν δουλεύει. Αντέγραψε το link και άνοιξέ το στο {b}.', copyLink: 'Αντιγραφή link', copied: 'Αντιγράφηκε',
   shareAsk: 'Μοιράσου τη θέση σου', shareWhy: 'Το κινητό θα ζητήσει άδεια. Διάλεξε «Κατά τη χρήση».', shareOn: 'Ενεργοποίηση',
@@ -133,7 +133,7 @@ const EL = {
   offline: 'Εκτός σύνδεσης. Βλέπεις τις τελευταίες θέσεις.', connecting: 'Σύνδεση…',
   near: 'Κοντά: {s}', updated: 'Ενημέρωση {t}', distance: 'Από σένα', speed: 'Ταχύτητα', battery: 'Μπαταρία', charging: 'φορτίζει', seen: 'Ενημέρωση',
   directions: 'Οδηγίες', askWhere: 'Ρώτα πού είναι', asked: 'Στάλθηκε: {n}', askedSilent: '{n}: δεν έχει ειδοποιήσεις, θα το δει όταν ανοίξει το Parea.', askSoon: 'Μόλις ρώτησες. Περίμενε ένα λεπτό.',
-  nudged: '{n} ρωτάει πού είσαι', route: 'Τελευταίες 24 ώρες', routeOff: '{n}: δεν κρατάει διαδρομή.', routeNone: 'Δεν υπάρχει διαδρομή ακόμα.', routeHidden: 'Κρυφή όσο {n} δεν μοιράζεται ακριβή θέση.',
+  nudged: '{n} ρωτάει πού είσαι', history: 'Ιστορικό', routeOff: '{n}: δεν κρατάει διαδρομή.', histNone: 'Δεν υπάρχει κάτι για αυτή τη μέρα.', histShort: 'Κρατάει ιστορικό 24 ωρών.', histMine: 'Κρατάς ιστορικό 24 ωρών. Το αλλάζεις στο «Τι βλέπουν οι φίλοι σου».', byWalk: 'Με τα πόδια, {d}', byRun: 'Τρέξιμο, {d}', byBike: 'Με ποδήλατο, {d}', byCar: 'Με αμάξι, {d}', routeHidden: 'Κρυφή όσο {n} δεν μοιράζεται ακριβή θέση.',
   stop: 'Στάση', stopNow: 'Εδώ τώρα', trip: 'Διαδρομή {d}', top: 'έως {s}', gap: 'Χωρίς σήμα', removePerson: 'Αφαίρεση από την παρέα', removeSure: 'Να αφαιρεθεί: {n}; Χάνει αμέσως την πρόσβαση, σβήνονται τα μέρη που έβαλε και αλλάζει η πρόσκληση, για να μην ξαναμπεί με την παλιά.', remove: 'Αφαίρεση', bgOn: 'Μοιράζεται στο παρασκήνιο',
   addPlace: 'Πρόσθεσε μέρος', placesNone: 'Βάλε το σπίτι, τη σχολή ή το στέκι σας, και μαθαίνετε όλοι πότε φτάνει κάποιος.', nobody: 'Κανείς εδώ', hereNow: 'Εδώ: {n}', herePl: 'Εδώ: {n}',
   movePin: 'Μετακίνησε τον χάρτη στο σημείο', placeName: 'Όνομα', placeHint: 'π.χ. Σπίτι', size: 'Μέγεθος', deletePlace: 'Διαγραφή μέρους', editPlace: 'Επεξεργασία μέρους',
@@ -150,7 +150,7 @@ const EL = {
   sharingSos: 'Όσο είναι ανοιχτό το SOS, φαίνεται ακριβώς πού είσαι', sharingVague: 'Φαίνεται μόνο περίπου πού είσαι', sosVague: 'Βλέπουν μόνο περίπου πού είσαι: το κινητό δεν δίνει ακριβή τοποθεσία.',
   vagueCard: 'Το κινητό σου δίνει μόνο περίπου θέση', vagueWhy: 'Μπορεί να πέφτει έξω χιλιόμετρα, και στο SOS. Διάλεξε «Ακριβής».', vagueIos: 'Μπορεί να πέφτει έξω χιλιόμετρα, και στο SOS. Ρυθμίσεις, Απόρρητο και ασφάλεια, Υπηρεσίες τοποθεσίας, Ιστότοποι Safari, και άνοιξε την «Ακριβή τοποθεσία».', vagueAndroid: 'Μπορεί να πέφτει έξω χιλιόμετρα, και στο SOS. Πάτα το εικονίδιο αριστερά από τη διεύθυνση, μετά Άδειες, Τοποθεσία, και άνοιξε το «Χρήση ακριβούς τοποθεσίας».', afterSos: 'Το SOS δείχνει ακριβώς πού είσαι. Ό,τι διαλέξεις εδώ ισχύει μόλις πατήσεις «Είμαι καλά».',
   p1h: '1 ώρα', pTomorrow: 'Ως το πρωί', pOff: 'Μέχρι να το ανοίξω',
-  keepRoute: 'Κράτα τη διαδρομή μου για 24 ώρες', keepRouteWhy: 'Αν το κλείσεις, διαγράφεται αμέσως.', bgRow: 'Στο παρασκήνιο', bgRowOff: 'Κλειστό: μόνο όσο το Parea είναι ανοιχτό', bgRowOn: 'Ανοιχτό, τελευταίο σήμα {t}', bgRowWait: 'Περιμένω το πρώτο σήμα',
+  keep0: 'Καθόλου', keep1: '24 ώρες', keep5: '5 ημέρες', keepWhy: 'Πόσο πίσω βλέπει η παρέα πού ήσουν. Αν διαλέξεις λιγότερο, τα υπόλοιπα σβήνονται αμέσως.', histCard: 'Ιστορικό 5 ημερών;', histCardWhy: 'Η παρέα θα βλέπει πού ήσουν τις τελευταίες 5 ημέρες, αντί για 24 ώρες. Το αλλάζεις όποτε θέλεις στο «Τι βλέπουν οι φίλοι σου».', histYes: 'Εντάξει, 5 ημέρες', histNo: 'Μόνο 24 ώρες', bgRow: 'Στο παρασκήνιο', bgRowOff: 'Κλειστό: μόνο όσο το Parea είναι ανοιχτό', bgRowOn: 'Ανοιχτό, τελευταίο σήμα {t}', bgRowWait: 'Περιμένω το πρώτο σήμα',
   bgTitle: 'Με κλειδωμένο το κινητό', bgWhy: 'Οι browsers σταματούν όταν κλειδώνει η οθόνη. Το OwnTracks είναι δωρεάν εφαρμογή ανοιχτού κώδικα που συνεχίζει και στέλνει μόνο στην παρέα σου.',
   bg1: 'Εγκατέστησε το OwnTracks', bg2: 'Αντέγραψε το προσωπικό σου link', bg2Btn: 'Αντιγραφή', bg2Why: 'Μην το δώσεις πουθενά. Όποιος το έχει μπορεί να στείλει θέση στο όνομά σου.',
   bg3: 'Ρύθμισέ το μέσα στο OwnTracks', bg3And: 'Μενού ☰ → Preferences → Connection. Βάλε Mode: HTTP και επικόλλησε το link στο URL.', bg3Ios: 'Πάτα ⓘ πάνω αριστερά → Settings. Βάλε Mode: HTTP και επικόλλησε το link στο URL.',
@@ -159,7 +159,7 @@ const EL = {
   settings: 'Ρυθμίσεις', profile: 'Όνομα, χρώμα, φωτογραφία', alerts: 'Ειδοποιήσεις σε αυτό το κινητό', alertsOn: 'Ανοιχτές', alertsOff: 'Κλειστές', alertsBlocked: 'Κλειστές στις ρυθμίσεις του browser', alertsIos: 'Βάλε πρώτα το Parea στην οθόνη Αφετηρίας', alertsNo: 'Δεν υποστηρίζονται σε αυτόν τον browser', aPlaces: 'Αφίξεις και αναχωρήσεις', aCheckins: 'Check-in και emoji', aSos: 'Το SOS και το «Πού είσαι;» έρχονται πάντα.',
   awake: 'Κράτα την οθόνη ανοιχτή', awakeWhy: 'Για το αμάξι, όσο το Parea είναι ανοιχτό.', language: 'Γλώσσα', theme: 'Χάρτης και χρώματα', auto: 'Αυτόματα', light: 'Φωτεινά', dark: 'Σκούρα',
   install: 'Εγκατάσταση στο κινητό', installIos: 'Στο Safari πάτα Κοινή χρήση και μετά «Προσθήκη στην οθόνη Αφετηρίας». Άνοιξε το Parea από εκεί και θα είσαι ήδη μέσα.', otherDevice: 'Άνοιγμα σε άλλη συσκευή', otherWhy: 'Σκάναρε ή άνοιξε αυτό το link εκεί. Ισχύει μία φορά, για 30 λεπτά.',
-  privacy: 'Απόρρητο', privacyText: 'Η θέση σου πάει στον server που τρέχει στο Cloudflare όποιος έστησε την εφαρμογή, και από εκεί στην παρέα σου. Τεχνικά, αυτός μπορεί να τη διαβάσει. Οι διαδρομές διαγράφονται σε 24 ώρες και τα νέα σε 7 ημέρες, το πολύ δέκα λεπτά αργότερα. Αν φύγεις από την παρέα, σβήνονται όλα αμέσως. Το Cloudflare κρατά αντίγραφο επαναφοράς έως 30 ημέρες, που το ανοίγει μόνο όποιος έχει τον λογαριασμό. Ο χάρτης έρχεται από το OpenFreeMap, που βλέπει ποια περιοχή κοιτάς, αλλά όχι ποιος είναι εκεί.',
+  privacy: 'Απόρρητο', privacyText: 'Η θέση σου πάει στον server που τρέχει στο Cloudflare όποιος έστησε την εφαρμογή, και από εκεί στην παρέα σου. Τεχνικά, αυτός μπορεί να τη διαβάσει. Οι διαδρομές διαγράφονται σε 24 ώρες, ή σε 5 ημέρες αν το διάλεξες, και τα νέα σε 7 ημέρες, το πολύ δέκα λεπτά αργότερα. Αν φύγεις από την παρέα, σβήνονται όλα αμέσως. Το Cloudflare κρατά αντίγραφο επαναφοράς έως 30 ημέρες, που το ανοίγει μόνο όποιος έχει τον λογαριασμό. Ο χάρτης έρχεται από το OpenFreeMap, που βλέπει ποια περιοχή κοιτάς, αλλά όχι ποιος είναι εκεί.',
   group: 'Παρέα', groups: 'Οι παρέες σου', newGroup: 'Νέα παρέα', joinOther: 'Μπες σε άλλη', rename: 'Μετονομασία', members: '{n} άτομα', member1: '1 άτομο', leave: 'Φύγε από την παρέα', leaveSure: 'Να φύγεις από: {g}; Η θέση, η διαδρομή και τα check-in σου διαγράφονται.', admin: 'Διαχειριστής',
   inviteTitle: 'Πρόσκληση: {g}', inviteWhy: 'Όποιος έχει το link μπορεί να μπει και να τους βλέπει όλους. Στείλ’ το μόνο σε φίλους.', shareLink: 'Στείλε το link', newCode: 'Άλλαξε το link', newCodeSure: 'Το παλιό link παύει να ισχύει. Όσοι είναι ήδη μέσα μένουν.', reset: 'Αλλαγή', inviteText: 'Μπες στην παρέα {g} στο Parea:',
   removed: 'Δεν είσαι πια στην παρέα {g}.', demoBar: 'Demo με φανταστικούς φίλους', demoEnd: 'Έξοδος', noMap: 'Ο χάρτης δεν ανοίγει σε αυτόν τον browser. Η λίστα δουλεύει κανονικά.', me: 'Εσύ', fit: 'Δείξε τους όλους', locate: 'Πήγαινε σε μένα', expand: 'Μέγεθος του πίνακα', menu: 'Διάλεξε παρέα', together: '{n} μαζί',
@@ -229,6 +229,15 @@ export function day(ts, now) {
   if (d === new Date(now - 864e5).toDateString()) return t('yesterday');
   return new Date(ts).toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' });
 }
+
+/** "8h 20m", for where there is little room. */
+export function short(ms) {
+  const m = Math.max(1, Math.round(ms / 6e4)), h = Math.floor(m / 60), [a, b] = lang === 'el' ? ['ω', 'λ'] : ['h', 'm'];
+  return !h ? `${m}${b}` : `${h}${a}${m % 60 ? ` ${m % 60}${b}` : ''}`;
+}
+
+/** "Wed", or "Wed 23" when that could be two days. */
+export const weekday = (ts, now) => new Date(ts).toLocaleDateString(loc(), { weekday: 'short', ...(now - ts > 6 * 864e5 && { day: 'numeric' }) });
 
 export function lasted(ms) {
   const m = Math.max(1, Math.round(ms / 6e4)), h = Math.floor(m / 60), el = lang === 'el';

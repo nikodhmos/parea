@@ -53,7 +53,7 @@ test('whoever joins has read that it is five days; an older app that says nothin
     const { body } = await cloud.fetch('/api/join', { body: { code, name: `Χ${days}`, lang: 'el', days } });
     assert.equal(cloud.group(body.gid).members.get(body.mid).prefs.days || 0, want, `days: ${days}`);
   }
-  const { body } = await cloud.fetch('/api/groups', { body: { group: 'Νέα', name: 'Εύα', lang: 'el', days: 5 } });
+  const { body } = await cloud.fetch('/api/groups', { body: { group: 'Νέα', name: 'Εύα', lang: 'el', days: 5, seat: anna.seat } });
   assert.equal(cloud.group(body.gid).members.get(body.mid).prefs.days, 5, 'also for whoever starts a group');
 });
 
@@ -171,7 +171,7 @@ test('a group from the version before this moves over: the owner keeps five days
   near(list[0].end - list[0].start, 2 * HOUR, 6 * MIN, 'at home');
   assert.ok(Math.abs(list[1].m - 5000) < 300, `${Math.round(list[1].m)} m`);
   assert.deepEqual(anna.state.events.filter((e) => ['arrive', 'leave'].includes(e.type)).map((e) => e.type), ['leave'], 'only what really happened stays in the news');
-  assert.equal(sql("SELECT v FROM meta WHERE k = 'schema'")[0].v, '3');
+  assert.equal(sql("SELECT v FROM meta WHERE k = 'schema'")[0].v, '4');
   cloud.sleep(gid);
   assert.equal(cloud.group(gid).members.size, 2, 'and once is enough');
 });
@@ -211,6 +211,51 @@ test('a handful of positions from a day without a connection: arrivals get the t
   assert.deepEqual(news(), [['arrive', 80], ['leave', 30], ['arrive', 4]]);
   assert.equal(cloud.pushes.filter((p) => p.type === 'arrive' || p.type === 'leave').length, 1, 'one alert, for the last one');
   assert.ok((await story(anna, nikos)).pts.length >= 5, 'and the route has it');
+});
+
+test('12. hours without a connection, and then the newest position first: the visits in between are in the news, each once and at its time', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await cloud.pass(6 * HOUR);
+  for (const [name, lat] of [['Σπίτι', 39.36], ['Σχολή', 39.40], ['Καφέ', 39.44]]) await anna.say('place', { name, icon: 'home', lat, lon: 22.94, r: 150 });
+  await nikos.link(); await nikos.listen(); await nikos.close();
+  const fix = (lat, ts, vel = 0) => ({ _type: 'location', lat, lon: 22.94, acc: 9, tst: ts / 1000, vel });
+  for (let i = 0; i < 6; i++) { await nikos.report(fix(39.36, clock())); await cloud.pass(MIN); }
+  await anna.subscribe('anna'); await anna.say('seen', { on: false });
+  const left = clock(), list = [], min = (ts) => Math.round((ts - left) / MIN);
+  const go = (a, b, from, m) => { for (let s = 0; s <= m * 60; s += 15) list.push(fix(a + (b - a) * s / (m * 60), left + from * MIN + s * 1000, Math.abs(b - a) * 110540 / (m * 60) * 3.6)); };
+  const stay = (lat, from, m) => { for (let s = 0; s <= m * 60; s += 60) list.push(fix(lat, left + from * MIN + s * 1000)); };
+  go(39.36, 39.40, 1, 10); stay(39.40, 12, 90); go(39.40, 39.44, 103, 10); stay(39.44, 114, 40); go(39.44, 39.40, 155, 10); stay(39.40, 166, 30);
+  await cloud.pass(200 * MIN);
+  await nikos.report(fix(39.40, clock()));                                  // the phone is back, and says first where it is now
+  await cloud.pass(3 * MIN); await nikos.report(fix(39.40, clock()));
+  for (let i = 0; i < list.length; i += 100) await nikos.report(list.slice(i, i + 100));
+  const seen = cloud.sql(nikos.seat.gid, "SELECT ts, type, json_extract(data, '$.place') AS p FROM events WHERE mid = ? AND type IN ('arrive', 'leave') ORDER BY ts", nikos.id);
+  assert.deepEqual(seen.map((e) => `${e.type} ${e.p}`), ['leave Σπίτι', 'arrive Σχολή', 'leave Σχολή', 'arrive Καφέ', 'leave Καφέ', 'arrive Σχολή']);
+  seen.map((e) => min(e.ts)).forEach((m, k) => near(m * MIN, [2, 11, 104, 113, 156, 165][k] * MIN, 2 * MIN, `minute of ${seen[k].type} ${seen[k].p}`));
+  assert.deepEqual(anna.log.filter((d) => d.t === 'event' && d.e.place).reduce((all, d) => all.set(d.e.id, d.e), new Map()).size, 6, 'and whoever has the app open sees the same six');
+  assert.equal(min(anna.sees(nikos).since), 165, 'there since then, and not since the phone was back');
+  await nikos.report(list.slice(-100));                                     // the same once more, because the answer got lost
+  assert.equal(cloud.sql(nikos.seat.gid, "SELECT id FROM events WHERE mid = ? AND type IN ('arrive', 'leave')", nikos.id).length, 6);
+  assert.ok(cloud.pushes.filter((p) => ['arrive', 'leave'].includes(p.type)).length <= 2, 'phones don\'t ring for what was hours ago');
+});
+
+test('12. back on the line just after getting there: they arrived when they arrived; and whoever only drove past has not', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await cloud.pass(6 * HOUR);
+  for (const [name, lat] of [['Σπίτι', 39.36], ['Σχολή', 39.42]]) await anna.say('place', { name, icon: 'home', lat, lon: 22.94, r: 150 });
+  await nikos.link(); await nikos.listen(); await nikos.close();
+  const fix = (lat, ts, vel = 0) => ({ _type: 'location', lat, lon: 22.94, acc: 9, tst: ts / 1000, vel });
+  for (let i = 0; i < 6; i++) { await nikos.report(fix(39.36, clock())); await cloud.pass(MIN); }
+  const left = clock(), list = [];                                         // by car past the school, further on, and back to it
+  for (const [a, b, from] of [[39.36, 39.45, 0], [39.45, 39.42, 720]]) for (let s = 0; s <= 100 * Math.abs(b - a) / 0.01 * 0.6; s += 10) list.push(fix(a + (b - a) * s / (100 * Math.abs(b - a) / 0.01 * 0.6), left + (from + s) * 1000, 60));
+  for (let s = 910; s <= 940; s += 10) list.push(fix(39.42, left + s * 1000));
+  await cloud.pass(16 * MIN);
+  await nikos.report(fix(39.42, clock()));
+  await nikos.report(list);
+  await cloud.pass(5 * MIN); await nikos.report(fix(39.42, clock()));
+  const seen = cloud.sql(nikos.seat.gid, "SELECT ts, type, json_extract(data, '$.place') AS p FROM events WHERE mid = ? AND type IN ('arrive', 'leave') ORDER BY ts", nikos.id);
+  assert.deepEqual(seen.map((e) => `${e.type} ${e.p}`), ['leave Σπίτι', 'arrive Σχολή'], JSON.stringify(seen.map((e) => [e.type, e.p, (e.ts - left) / 1000])));
+  near(seen[1].ts - left, 900e3, MIN, 'arrived');
 });
 
 test('a battery that runs low is told, also when nothing else has changed', async () => {

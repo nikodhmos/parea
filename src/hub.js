@@ -23,10 +23,16 @@ export class Hub extends DurableObject {
     })());
   }
 
+  /** There is no group in use here yet: somebody alone, who may only have tried it out, doesn't count. */
+  async empty() {
+    for (const { id } of this.sql.exec('SELECT id FROM groups ORDER BY at').toArray()) if (await this.env.GROUPS.get(this.env.GROUPS.idFromName(id)).size() > 1) return false;
+    return true;
+  }
+  count() { return this.sql.exec('SELECT COUNT(*) AS n FROM groups').one().n; }
+
   async open(max) {
     const keys = await this.keys();
-    const { n } = this.sql.exec('SELECT COUNT(*) AS n FROM groups').one();
-    if (n >= max) return { error: 'crowded' };
+    if (this.count() >= max) return { error: 'crowded' };
     for (;;) {
       const gid = randomCode(6);
       if (this.sql.exec('SELECT id FROM groups WHERE id = ?', gid).toArray().length) continue;

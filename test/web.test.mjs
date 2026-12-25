@@ -447,3 +447,121 @@ test('refresh: a phone that answers has answered, also when its answer is "somew
   assert.ok(near(a.sees(b).loc), 'and he has not moved');
 });
 const near = (l) => Math.hypot((l.lat - HOME[0]) * 110540, (l.lon - HOME[1]) * 86091) < 30;
+
+// ───────────── version 2.2 ─────────────
+
+test('16. a stranger hears at once that a new group is not for them; whoever is in one starts another as before', need, async () => {
+  const { cloud, net } = await world(), [a] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net);
+  await p.locator('[data-do=create]').click();
+  assert.ok(await has(p, '#steps', /Ζήτα πρόσκληση/), await p.text('#steps'));
+  assert.equal(await p.locator('[data-form=create]').count(), 0, 'and not after filling in a form');
+  const q = await open(net, { storage: seatOf(a) });
+  await has(q, '#panel', /Νίκος/);
+  await q.locator('[data-do=groups]').click();
+  await q.locator('dialog [data-do=create]').click();
+  await q.fill('#groupName', 'Δεύτερη');
+  await q.locator('[data-form=create] .btn.main').click();
+  assert.ok(await has(q, '#top', /Δεύτερη/), await q.text('#steps'));
+});
+
+test('20. on somebody\'s card the admin finds a switch for a second admin, and nobody else does', need, async () => {
+  const { cloud, net } = await world(), [a, b, c] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await cloud.pass(1000); await b.say('loc', at(...HOME));
+  const p = await open(net, { storage: seatOf(a) }), q = await open(net, { storage: seatOf(c) });
+  for (const x of [p, q]) { await has(x, '#panel', /Νίκος/); await x.locator(`.person[data-id="${b.id}"]`).click(); await has(x, '#panel', /Ιστορικό/); }
+  assert.equal(await q.locator('[data-do=boss]').count(), 0);
+  await p.locator('[data-do=boss]').click();
+  assert.ok(await until(() => b.me.admin));
+  assert.ok(await until(async () => (await p.locator('[data-do=boss]').getAttribute('aria-checked')) === 'true'));
+  await p.locator('[data-do=boss]').click();
+  assert.ok(await until(() => !b.me.admin));
+});
+
+test('28. somebody else\'s place is there to look at, and one\'s own can be changed', need, async () => {
+  const { cloud, net } = await world(), [a, b, c] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await b.say('place', { name: 'Σχολή', icon: 'school', lat: HOME[0], lon: HOME[1], r: 150 });
+  const p = await open(net, { storage: seatOf(c) }), q = await open(net, { storage: seatOf(b) }), boss = await open(net, { storage: seatOf(a) });
+  for (const x of [p, q, boss]) { await has(x, '#panel', /Μαρία|Νίκος/); await x.locator('[data-do=tab][data-v=places]').click(); await has(x, '#panel', /Σχολή/); await x.locator('[data-do=placeOpen]').click(); }
+  assert.ok(await until(async () => /το αλλάζει μόνο όποιος το έβαλε \(Νίκος\)/.test(await p.text('body'))), 'it says whose it is');
+  for (const x of [q, boss]) assert.ok(await until(() => x.locator('#placeName').count()));
+  assert.equal(await p.locator('#placeName').count(), 0);
+});
+
+test('30. a lost phone is signed out from the settings of another one', need, async () => {
+  const { cloud, net } = await world(), [, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  await b.say('ticket');
+  const p = await open(net, { path: `/#t=${b.last('ticket').ticket}` });
+  await p.locator('[data-form=claim] .btn.main').click();
+  assert.ok(await has(p, '#panel', /Άννα/));
+  await p.locator('[data-do=settings]').click();
+  await p.locator('dialog [data-do=alone]').click();
+  assert.ok(await until(async () => /σε όλες τις άλλες συσκευές/.test(await p.text('dialog'))));
+  await p.locator('dialog .btn.bad').click();
+  assert.ok(await until(() => b.ws.closed === 4001));
+  assert.ok(await has(p, '#panel', /Άννα/), 'this one stays');
+  assert.ok(await until(async () => !(await p.locator('dialog [data-do=alone]').count())), 'nothing left to sign out');
+});
+
+test('24. a pause chosen without a signal is handed to the app at once, with the time it was chosen, until the server has it', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(b, { bg: true }), native: true });
+  const last = async () => ((await p.evaluate(() => __said.filter((s) => s[0] === 'begin' || s[0] === 'modes').at(-1)?.[1])) || '').split('\t').slice(1);
+  assert.ok(await until(async () => (await last())[0] === 'precise'));
+  assert.equal((await last()).length, 3, 'nothing is waiting');
+  net.cut();
+  await wait(200);
+  await p.locator('[data-do=mode]').first().click();
+  await p.locator('dialog [data-do=pause][data-v="1"]').click();
+  assert.ok(await until(async () => (await last())[4] === 'paused'), JSON.stringify(await last()));
+  const [how, until_, back, chosen, , till] = await last(), now = await p.evaluate(() => Date.now());
+  assert.deepEqual([how, back], ['paused', 'precise']);
+  assert.ok(now - chosen < 10e3 && Math.abs(till - now - HOUR) < 60e3 && till === until_);
+  net.mend();
+  assert.ok(await until(() => a.sees(b).mode === 'paused', 15000));
+  assert.ok(await until(async () => (await last()).length === 3), 'and once the server has it, nothing is waiting any more');
+});
+
+test('24. chosen here without a signal, and later elsewhere: the later one counts, and this page gives up its own', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(b) });
+  assert.ok(await until(() => a.sees(b).loc));
+  net.cut();
+  await wait(200);
+  await p.locator('[data-do=mode]').first().click();
+  await p.locator('dialog [data-do=pause][data-v="0"]').click();
+  await p.clock.fastForward(20e3); await cloud.pass(20e3);
+  await b.say('mode', { mode: 'approx' });                                  // from the computer, which has a connection
+  await cloud.pass(5e3);
+  net.mend();
+  assert.ok(await until(async () => !(await p.saved()).todo[b.seat.gid], 15000), JSON.stringify((await p.saved()).todo));
+  assert.equal(a.sees(b).mode, 'approx');
+});
+
+test('27. another app makes this phone\'s position up: the page doesn\'t pass it on', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(b, { bg: true }), native: { mock: true } });
+  await has(p, '#panel', /Άννα/);
+  await wait(2500);
+  assert.equal(a.sees(b).loc, null);
+  await p.evaluate(() => { __state.mock = false; });
+  assert.ok(await until(() => a.sees(b).loc, 8000));
+});
+
+test('an iPhone is set up with one tap: OwnTracks opens with the private link, and reports every few minutes', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(b), agent: IPHONE });
+  await has(p, '#panel', /Άννα/);
+  await p.locator('[data-do=settings]').click();
+  await p.locator('dialog [data-do=background]').click();
+  await p.locator('dialog [data-do=makeOt]').click();
+  const href = await until(() => p.locator('dialog a[href^="owntracks:"]').getAttribute('href', { timeout: 200 }).catch(() => null));
+  assert.match(href, /^owntracks:\/\/\/config\?inline=[A-Za-z0-9]+$/, 'nothing in it that an app could stumble over');
+  const conf = JSON.parse(Buffer.from(href.split('inline=')[1], 'base64').toString());
+  assert.deepEqual([conf._type, conf.mode, conf.monitoring, conf.auth, conf.cmd], ['configuration', 3, 2, false, false]);
+  assert.ok(conf.locatorInterval <= 300);
+  assert.equal((await cloud.fetch(new URL(conf.url).pathname, { body: { _type: 'location', lat: 39.5, lon: 22.9, acc: 10, tst: clock() / 1000 } })).status, 200);
+  assert.ok(await has(p, 'dialog', /Δουλεύει/), 'and the page says that it works');
+  assert.equal(a.sees(b).loc.lat, 39.5);
+  assert.ok((await p.saved()).seats[0].own.endsWith(new URL(conf.url).pathname), 'this phone knows that the link is its own');
+});

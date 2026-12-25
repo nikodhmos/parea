@@ -69,7 +69,13 @@ class Ctx {
     this.rows = { read: 0, written: 0 };
     const cursor = (rows) => ({ toArray: () => rows, one: () => { if (rows.length !== 1) throw new Error(`one(): ${rows.length} rows`); return rows[0]; }, [Symbol.iterator]: () => rows[Symbol.iterator]() });
     this.storage = {
-      sql: { exec: (q, ...args) => { if (!args.length && q.split(';').filter((s) => s.trim()).length > 1) { this.db.exec(q); return cursor([]); } return cursor(this.db.prepare(q).all(...args.map((a) => (a === undefined ? null : a)))); } },
+      sql: { exec: (q, ...args) => {
+        const total = () => this.db.prepare('SELECT total_changes() AS n').get().n, before = total();
+        let c;
+        if (!args.length && q.split(';').filter((s) => s.trim()).length > 1) { this.db.exec(q); c = cursor([]); } else c = cursor(this.db.prepare(q).all(...args.map((a) => (a === undefined ? null : a))));
+        this.rows.written += c.rowsWritten = total() - before;
+        return c;
+      } },
       setAlarm: async (at) => { this.due = +at; }, getAlarm: async () => this.due, deleteAlarm: async () => { this.due = null; },
       deleteAll: async () => { for (const { name } of this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%'").all()) this.db.exec(`DROP TABLE ${name}`); },
     };
@@ -227,8 +233,9 @@ export async function crew(cloud, ...names) {
   const out = [];
   let code;
   for (const name of names) {
-    const r = await cloud.fetch(out.length ? '/api/join' : '/api/groups', { body: out.length ? { code, name, lang: 'el' } : { group: 'Παρέα', name, lang: 'el' } });
+    const r = await cloud.fetch(out.length ? '/api/join' : '/api/groups', { body: out.length ? { code, name, lang: 'el' } : { group: 'Παρέα', name, lang: 'el', seat: cloud.first } });
     const p = new Person(cloud, { ...r.body, name });
+    cloud.first ??= { ...r.body };                                         // a second group can only be opened by somebody who is in one
     code ??= (await p.open()).group.code;
     if (!p.state) await p.open();
     out.push(p);

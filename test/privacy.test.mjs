@@ -47,8 +47,10 @@ class Phone {
   get heard() { return JSON.stringify(this.log); }
 }
 
+let known;
 async function crew(...names) {
-  const first = (await send('/api/groups', { group: 'Test', name: names[0] })).body, a = new Phone(first);
+  const first = (await send('/api/groups', { group: 'Test', name: names[0], seat: known })).body, a = new Phone(first);
+  known ??= first;                                                         // from then on a new group takes somebody who is in one
   await a.open();
   const out = [a];
   for (const name of names.slice(1)) { const p = new Phone((await send('/api/join', { code: a.state.group.code, name })).body); await p.open(); out.push(p); }
@@ -120,21 +122,35 @@ test('6. other websites cannot use the API, and reading needs an invite', async 
 
 test('7. invite codes are random and never repeat', async () => {
   const seen = new Set(), letters = new Set();
-  for (let i = 0; i < 40; i++) { const [a] = await crew('A'); const c = a.state.group.code; assert.match(c, /^[2-9A-HJKMNP-TV-Z]{12}$/); seen.add(c); for (const x of c) letters.add(x); a.ws.close(); }
+  for (let i = 0; i < 40; i++) { const [a] = await crew('A'); const c = a.state.group.code; assert.match(c, /^[2-9A-HJKMNP-TV-Z]{16}$/); seen.add(c); for (const x of c) letters.add(x); a.ws.close(); }
   assert.equal(seen.size, 40);
-  assert.ok(letters.size >= 28, `480 letters should use nearly all 30, used ${letters.size}`);
+  assert.ok(letters.size >= 28, `640 letters should use nearly all 30, used ${letters.size}`);
 });
 
-test('7. twenty wrong codes lock the group for an hour, for the right code too', async () => {
-  const [a] = await crew('A'), code = a.state.group.code, wrong = (i) => code.slice(0, 6) + '23456789AB'[i % 10] + 'ZZZZZ';
-  for (let i = 0; i < 20; i++) assert.equal((await send(`/api/invite/${wrong(i)}`)).status, 404);
-  assert.equal((await send(`/api/invite/${wrong(1)}`)).status, 429);
-  assert.equal((await send('/api/join', { code, name: 'x' })).status, 429);
-  // The count is on disk, not in memory: a restart must not clear it.
+test('7. somebody tries wrong codes, by the hundred and from everywhere: the right one still opens', async () => {
+  const [a] = await crew('A'), code = a.state.group.code, wrong = (i) => code.slice(0, 6) + '23456789AB'[i % 10] + 'ZZZZZZZZZ', from = (ip) => ({ 'CF-Connecting-IP': ip });
+  for (let i = 0; i < 20; i++) assert.equal((await send(`/api/invite/${wrong(i)}`, undefined, from('203.0.113.7'))).status, 404);
+  assert.equal((await send(`/api/invite/${wrong(1)}`, undefined, from('203.0.113.7'))).status, 429);
+  assert.equal((await send(`/api/invite/${wrong(1)}`, undefined, from('203.0.113.8'))).status, 404, 'who else mistypes it is told so');
+  for (let i = 0; i < 120; i++) await send(`/api/invite/${wrong(i)}`, undefined, from(`198.51.100.${i}`));
+  assert.equal((await send('/api/join', { code, name: 'x' }, from('192.0.2.1'))).status, 200);
+  assert.equal((await send(`/api/invite/${code}`, undefined, from('203.0.113.7'))).status, 200, 'even from the address that was locked out');
   await restart();
-  assert.equal((await send(`/api/invite/${wrong(2)}`)).status, 429);
-  await (await room(a)).sweep(Date.now() + HOUR + 1000);
-  assert.equal((await send(`/api/invite/${code}`)).status, 200, 'opens again after an hour');
+  assert.equal((await send(`/api/invite/${wrong(2)}`, undefined, from('203.0.113.7'))).status, 429, 'the count is on disk');
+  assert.equal((await stored(a)).misses.filter((x) => x.who).length, (await stored(a)).misses.length);
+  assert.ok(!JSON.stringify((await stored(a)).misses).includes('203.0.113'), 'and nobody\'s address is');
+  for (const [i, n] of [['2001:db8:1:2:aaaa::1', 404], ['2001:db8:1:2:bbbb::7', 404]]) assert.equal((await send(`/api/invite/${wrong(3)}`, undefined, from(i))).status, n);
+  assert.equal(new Set((await stored(a)).misses.slice(-2).map((x) => x.who)).size, 1, 'one home with IPv6 counts once, however many addresses it has');
+});
+
+test('7. links to groups from before, with their shorter code, go on working', async () => {
+  const [a] = await crew('A'), r = await room(a);
+  await a.say('recode');
+  const { gid } = a.seat, ns = await mf.getDurableObjectNamespace('GROUPS');
+  assert.equal(a.last('group').group.code.length, 16);
+  assert.ok(r && ns);
+  assert.equal((await send(`/api/invite/${gid}ABCDEF`)).status, 404, 'twelve letters are looked at as well');
+  assert.equal((await send(`/api/invite/${gid}ABCDEFGH`)).body.error, 'badcode', 'and nothing in between');
 });
 
 test('7. "new link" cancels the old one at once, and its four digits with it', async () => {
@@ -252,7 +268,7 @@ test('9. a position set by hand is always told apart, and an SOS replaces it wit
 });
 
 test('9. that right belongs to whoever started the first group in use, not a group that was tried once and left', async () => {
-  const was = server.resourcePersistencePath, fresh = mkdtempSync(join(tmpdir(), 'parea-'));
+  const was = server.resourcePersistencePath, fresh = mkdtempSync(join(tmpdir(), 'parea-')), before = known;
   await mf.dispose(); server.resourcePersistencePath = fresh; await start();
   try {
     await send('/api/groups', { group: 'Tried', name: 'N' });                // one person, who never came back
@@ -262,11 +278,12 @@ test('9. that right belongs to whoever started the first group in use, not a gro
     assert.deepEqual([me.owner, me.mayfake], [true, true], 'the button is nowhere to be found');
     const friend = new Phone((await send('/api/join', { code: group.code, name: 'F' })).body);
     assert.deepEqual([(await friend.open()).me.owner, friend.state.me.mayfake], [false, false]);
+    known = boss.seat;
     const [stranger] = await crew('S', 'T');
     assert.equal(stranger.state.me.mayfake, false);
     await stranger.say('fake', { lat: 40, lon: 23 });
     assert.notEqual(stranger.sees(stranger)?.fake, true);
-  } finally { await mf.dispose(); server.resourcePersistencePath = was; await start(); rmSync(fresh, { recursive: true, force: true }); }
+  } finally { known = before; await mf.dispose(); server.resourcePersistencePath = was; await start(); rmSync(fresh, { recursive: true, force: true }); }
 });
 
 test('9. or to the one person that OWNER names, also if they did not start the group', async () => {
@@ -281,7 +298,7 @@ test('9. or to the one person that OWNER names, also if they did not start the g
     assert.deepEqual([(await boss.open()).me.owner, boss.state.me.mayfake, boss.state.me.fake], [false, false, false], 'and to nobody else');
     assert.equal((await friend.open()).me.mayfake, false);
     await me.say('owner');
-    const { key } = me.last('owner'), other = new Phone((await send('/api/groups', { group: 'Another', name: 'Me' })).body);
+    const { key } = me.last('owner'), other = new Phone((await send('/api/groups', { group: 'Another', name: 'Me', seat: me.seat })).body);
     assert.equal((await other.open()).me.mayfake, false);
     await other.say('owner', { key });
     assert.equal(other.last('me').me.mayfake, true, 'in their other groups the key proves it, as before');

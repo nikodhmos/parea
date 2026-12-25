@@ -16,8 +16,10 @@ const KEEP_EVENTS = 7 * DAY;     // the activity list after a week, and so does 
 const KEEP_IDLE = 90 * DAY;      // a group nobody opens, after 90 days
 const KEEP_WAITING = HOUR;       // an alert for a phone that was out of reach; an SOS waits as long as it is on
 const SOS_ENDS = 12 * HOUR;
+const ADMIN_GONE = 30 * DAY;     // no admin has opened the app for this long: then whoever has been there longest becomes one too
 const SHARP = 150;               // metres: anything vaguer counts neither as an arrival nor for the route
 const NAP = 8e3;                 // Cloudflare puts a group to sleep after ten quiet seconds, and only what is on disk survives
+const ROWS = 90e3;               // Cloudflare writes 100,000 rows a day for nothing, for all groups together, and then stops everything until the next day
 const DWELL = 2 * MIN;           // in a place, or away from it, for this long: then friends are told
 const MAX_MEMBERS = 30, MAX_PLACES = 40;
 
@@ -34,20 +36,22 @@ const TABLES = `
   CREATE TABLE route (mid TEXT, ts INTEGER, lat REAL, lon REAL, spd REAL, mv TEXT, PRIMARY KEY (mid, ts)) WITHOUT ROWID;
   CREATE TABLE waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, mid TEXT, ts INTEGER, msg TEXT);
   CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, type TEXT, mid TEXT, data TEXT);
-  CREATE TABLE misses (at INTEGER);
+  CREATE TABLE misses (at INTEGER, who TEXT);
   CREATE INDEX events_ts ON events (ts);
 `;
 
 const COLUMNS = ['id', 'name', 'color', 'photo', 'lang', 'admin', 'joined', 'mode', 'back', 'resume', 'loc', 'spot',
   'place', 'exited', 'prefs', 'sos', 'seen', 'ot', 'line', 'pinged', 'owner', 'mayfake', 'fake', 'undo', 'lost', 'track', 'due'];
 const AS_JSON = new Set(['loc', 'spot', 'exited', 'prefs', 'fake', 'undo', 'lost', 'track', 'due']);
-const SCHEMA = 3;
+const SCHEMA = 4;
 
 /** One group of friends: who is in it, where they are, their places and alerts. */
 export class Group extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.sql = ctx.storage.sql;
+    const { sql } = ctx.storage;
+    this.loose = 0;                                                      // rows written since a member was last saved
+    this.sql = { exec: (q, ...args) => { const c = sql.exec(q, ...args); this.loose += c.rowsWritten || 0; return c; } };
     this.clear();
     this.load();
     // Answers keep-alive pings without waking this object up.
@@ -76,13 +80,16 @@ export class Group extends DurableObject {
     for (const r of this.sql.exec('SELECT k, v FROM meta')) this.meta[r.k] = r.v;
     if (+(this.meta.schema || 1) < 2) {                                  // groups made by the first version
       for (const c of ['owner INTEGER', 'mayfake INTEGER', 'fake TEXT', 'undo TEXT']) this.sql.exec(`ALTER TABLE members ADD COLUMN ${c}`);
-      this.sql.exec('CREATE TABLE IF NOT EXISTS misses (at INTEGER)');
     }
     const old = +(this.meta.schema || 1) < 3;
     if (old) {
       for (const c of ['lost', 'track', 'due']) this.sql.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
       this.sql.exec('ALTER TABLE route ADD COLUMN mv TEXT');
       this.sql.exec('CREATE INDEX IF NOT EXISTS events_ts ON events (ts)');
+    }
+    if (+(this.meta.schema || 1) < 4) {                                  // nothing in there is older than an hour
+      this.sql.exec('DROP TABLE IF EXISTS misses');
+      this.sql.exec('CREATE TABLE misses (at INTEGER, who TEXT)');
     }
     for (const r of this.sql.exec('SELECT * FROM members')) {
       for (const k of AS_JSON) r[k] = parse(r[k]);
@@ -96,8 +103,8 @@ export class Group extends DurableObject {
         if (m.owner) m.prefs.days = LONG;                                // whoever runs the app asked for five days; everybody else is asked
         try { this.smooth(m); } catch (e) { console.error('smooth', e); }  // a route that can't be cleaned must not keep anybody out
       }
-      this.set('schema', SCHEMA);
     }
+    if (+(this.meta.schema || 1) < SCHEMA) this.set('schema', SCHEMA);
   }
 
   /**
@@ -135,11 +142,30 @@ export class Group extends DurableObject {
   }
 
   save(m) {
+    const day = today(), [was, n] = m.prefs.rows || [];
+    m.prefs.rows = [day, (was === day ? n : 0) + this.loose + 2];        // counted along with a row that is written anyway
     const { track } = m, short = track && { ...track };
     for (const k of ['run', 'odd', 'off', 'trek', 'steps']) if (short?.[k]) short[k] = short[k].slice(-12);
     const vals = COLUMNS.map((c) => (AS_JSON.has(c) ? (m[c] ? JSON.stringify(c === 'track' ? short : m[c]) : null) : m[c] ?? null));
     this.sql.exec(`INSERT OR REPLACE INTO members (${COLUMNS.join(', ')}) VALUES (${COLUMNS.map(() => '?').join(', ')})`, ...vals);
     m.savedAt = Date.now();
+    this.loose = 0;
+  }
+
+  /**
+   * How close is this group to its share of what may be written in a day? 0:
+   * far away. 1: positions are written down less often. 2: hardly at all, so
+   * that there is something left for an SOS. Who looks still sees everything.
+   */
+  strain() {
+    const day = today(), used = [...this.members.values()].reduce((n, m) => n + (m.prefs.rows?.[0] === day ? m.prefs.rows[1] : 0), this.loose);
+    const all = +this.env.DAILY_ROWS || ROWS, [asked, groups] = (this.meta.groups || '').split(':').map(Number);
+    if (asked !== day && used > all / 20) {
+      this.set('groups', `${day}:${groups || 1}`);
+      this.ctx.waitUntil(this.hub().count().then((n) => this.set('groups', `${day}:${n}`)).catch(() => {}));
+    }
+    const share = used / (all / (groups || 1));
+    return share < 0.5 ? 0 : share < 0.8 ? 1 : 2;
   }
 
   // ───────────── joining ─────────────
@@ -151,7 +177,7 @@ export class Group extends DurableObject {
     this.set('schema', SCHEMA);
     this.set('gid', gid);
     this.set('name', line(groupName, 30) || 'Parea');
-    this.set('secret', randomCode(6));
+    this.set('secret', randomCode(10));
     this.set('keys', JSON.stringify(keys));
     this.set('origin', origin);
     this.set('created', Date.now());
@@ -183,29 +209,38 @@ export class Group extends DurableObject {
     return { gid: this.meta.gid, mid: m.id, token, group: this.meta.name };
   }
 
-  /** Twenty wrong codes in an hour lock the door. The count is kept on disk, so a restart doesn't clear it. */
-  refuse(secret) {
+  /**
+   * The right code always opens, or somebody with wrong ones could lock
+   * everybody else out. It is too long to be guessed: all the requests that
+   * Cloudflare gives away in a day would have to go on for centuries. Whoever
+   * tries more than twenty wrong ones in an hour is no longer written down.
+   */
+  refuse(secret, who) {
     if (!this.exists) return { error: 'badcode' };
-    this.sql.exec('DELETE FROM misses WHERE at < ?', Date.now() - HOUR);
-    if (this.sql.exec('SELECT COUNT(*) AS n FROM misses').one().n >= 20) return { error: 'locked' };
-    if (secret === this.meta.secret) return null;
-    this.miss();
-    return { error: 'badcode' };
+    return secret === this.meta.secret ? null : this.miss(who, 'badcode');
   }
 
-  miss() { this.sql.exec('INSERT INTO misses (at) VALUES (?)', Date.now()); }
+  miss(who = '', error) {
+    this.sql.exec('DELETE FROM misses WHERE at < ?', Date.now() - HOUR);
+    if (this.sql.exec('SELECT COUNT(*) AS n FROM misses WHERE who = ?', who).one().n >= 20) return { error: 'locked' };
+    this.sql.exec('INSERT INTO misses (at, who) VALUES (?, ?)', Date.now(), who);
+    return { error };
+  }
+
+  /** Is that really somebody from this group? Then they may begin another one. */
+  async vouch(mid, token) { return this.exists && this.sessions.get(await sha(token))?.mid === mid && this.members.has(mid); }
 
   size() { return this.members.size; }
 
-  peek(secret) {
-    return this.refuse(secret) || {
+  peek(secret, who) {
+    return this.refuse(secret, who) || {
       group: this.meta.name,
       members: [...this.members.values()].map(({ name, color, photo }) => ({ name, color, photo })),
     };
   }
 
-  async join(secret, who) {
-    const no = this.refuse(secret);
+  async join(secret, who, from) {
+    const no = this.refuse(secret, from);
     if (no) return no;
     if (this.members.size >= MAX_MEMBERS) return { error: 'full' };
     const session = await this.admit(who, 0);
@@ -216,13 +251,11 @@ export class Group extends DurableObject {
   }
 
   /** A one-time link that signs the same person in on another device. `look` only says where it leads, before they say yes. */
-  async claim(ticket, look) {
-    const no = this.refuse(this.meta.secret); // only checks that we are not locked
-    if (no) return no;
+  async claim(ticket, look, from) {
     const hash = await sha(ticket);
     const row = this.exists && this.sql.exec('SELECT mid, expires FROM tickets WHERE hash = ?', hash).toArray()[0];
     const m = row && row.expires > Date.now() && this.members.get(row.mid);
-    if (!m) { this.miss(); return { error: 'badticket' }; }
+    if (!m) return this.exists ? this.miss(from, 'badticket') : { error: 'badticket' };
     if (look) return { ...this.peek(this.meta.secret), name: m.name, color: m.color, photo: m.photo, days: this.days(m) };
     this.sql.exec('DELETE FROM tickets WHERE hash = ?', hash);
     return { ...(await this.signIn(m)), name: m.name, color: m.color, photo: m.photo };
@@ -408,6 +441,7 @@ export class Group extends DurableObject {
       id: m.id, admin: !!m.admin, mode: m.mode, resume: m.resume || 0, back: m.back || null,
       prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false, days: m.prefs.days || 0 },   // 0: not asked yet, so it is one day
       ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
+      devices: [...this.sessions.values()].filter((s) => s.mid === m.id).length, chose: m.prefs.chose || 0,   // when they last said how they share
       sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [],   // where the SOS has rung, and who has really seen it
       after: m.sos && m.undo ? { mode: m.undo.mode || 'precise', resume: m.undo.resume || 0, back: m.undo.back || null, fake: !!m.undo.fake } : null,   // how they will share again once it's over
       ...(m.owner && { granted: [...this.members.values()].filter((x) => x.mayfake).map((x) => x.id) }), ...(session && { push: !!session.push }),
@@ -459,9 +493,9 @@ export class Group extends DurableObject {
     };
     if (prev && fix.ts <= Math.max(prev.ts, m.track?.heard || 0)) {     // a late report from a phone that was offline
       if (!exact || (m.track?.heard - fix.ts < MIN && now - m.track.heard < MIN)) return;   // nor does what the same phone says twice at almost the same moment
-      let s = this.past.get(m.id);
-      if (!s || fix.ts <= s.heard || fix.ts - s.heard > HOUR) this.past.set(m.id, s = {});
-      this.trace(m, s, fix, from);
+      let p = this.past.get(m.id);
+      if (!p || fix.ts <= p.track.heard || fix.ts - p.track.heard > HOUR) this.past.set(m.id, p = { id: m.id, name: m.name, prefs: m.prefs, late: 1, track: {}, loc: null, spot: null, place: null, due: null });
+      this.settle(p, p.track, fix, from, {}, !p.loc);
       return;
     }
     if (m.lost && fix.ts > m.lost.at) m.lost = null;                    // an older one, sent late, doesn't mean that all is well
@@ -474,25 +508,37 @@ export class Group extends DurableObject {
       const s = (m.track ??= prev && prev.acc <= 60 ? { at: { lat: prev.lat, lon: prev.lon, acc: prev.acc, since: m.spot?.ts || prev.ts, ts: prev.ts, w: 0.01, sure: true, votes: 1 }, heard: prev.ts } : {});
       if (background && m.line) s.app = now;
       s.hurry = !!m.sos;
-      const { out, was, left, came, same } = this.trace(m, s, fix, from);
-      m.loc = { lat: +out.lat.toFixed(6), lon: +out.lon.toFixed(6), ts: out.ts, acc: out.acc, spd: out.spd, mv: out.mv, ...own, ...(!out.go && { hdg: null }) };
-      turned = left || came || !!m.spot?.go !== out.go;
-      if (left && was.ts - was.since >= 5 * MIN) {
-        const name = m.place && this.places.get(m.place)?.name;
-        m.spot = { ...m.spot, off: { ts: was.ts, ...(name && { place: name }) } };
-      }
-      if (out.go) m.spot = { ...m.spot, go: 1 };
-      else if (turned) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: s.at.since, off: m.spot?.off || null, ...(m.place && m.spot?.in && { in: m.spot.in }) };
-      this.fence(m, { quiet: !prev || (same && s.at.since === s.first), sure: !out.go && from !== 'rare' && s.at.ts - s.at.since >= 75e3 });   // longer than a red light
+      turned = this.settle(m, s, fix, from, own, !prev);
     }
 
-    if (turned || before !== m.place || due !== m.due || !m.savedAt || now - m.savedAt >= NAP) this.save(m);
+    const nap = [NAP, MIN, 20 * MIN][m.sos ? 0 : this.strain()];
+    if (turned || before !== m.place || due !== m.due || !m.savedAt || now - m.savedAt >= nap) this.save(m);
     const { loc } = m, same = prev && prev.lat === loc.lat && prev.lon === loc.lon && prev.mv === loc.mv && before === m.place;
     if (!same || now - (m.shown || 0) >= 4000) {                        // otherwise there is nothing new to see
       m.shown = now;
       this.cast({ t: 'loc', id: m.id, loc, place: m.place, bg: !!m.ot && !!m.pinged, lost: m.lost?.why || null, ...this.stay(m) });
     }
     if (loc.bat !== null && loc.bat <= 15 && !loc.chg && prev && (prev.bat === null || prev.bat > 15)) this.happen('battery', m, { bat: loc.bat }, fix.ts);
+  }
+
+  /**
+   * What one position changes about where `m` is, and what is news about it.
+   * `m` is a member; or for what a phone sends in afterwards a stand-in for
+   * them, who lives in the past. True if they set off, stopped, or turned out
+   * to be somewhere else.
+   */
+  settle(m, s, fix, from, own, first) {
+    const { out, was, left, came, same } = this.trace(m, s, fix, from);
+    m.loc = { lat: +out.lat.toFixed(6), lon: +out.lon.toFixed(6), ts: out.ts, acc: out.acc, spd: out.spd, mv: out.mv, ...own, ...(!out.go && { hdg: null }) };
+    const turned = left || came || !!m.spot?.go !== out.go;
+    if (left && was.ts - was.since >= 5 * MIN) {
+      const name = m.place && this.places.get(m.place)?.name;
+      m.spot = { ...m.spot, off: { ts: was.ts, ...(name && { place: name }) } };
+    }
+    if (out.go) m.spot = { ...m.spot, go: 1 };
+    else if (turned) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: s.at.since, off: m.spot?.off || null, ...(m.place && m.spot?.in && { in: m.spot.in }) };
+    this.fence(m, { quiet: first || (same && s.at.since === s.first), sure: !out.go && from !== 'rare' && s.at.ts - s.at.since >= 75e3 });   // longer than a red light
+    return turned;
   }
 
   /** Does the app in the background report for them? Then a page that is open on the same phone, or on a computer, has little to add. */
@@ -530,7 +576,8 @@ export class Group extends DurableObject {
       this.tail.set(m.id, this.sql.exec('SELECT ts, lat, lon FROM route WHERE mid = ? ORDER BY ts DESC LIMIT 1', m.id).toArray()[0] || null);
     }
     const last = this.tail.get(m.id), dt = last ? p.ts - last.ts : Infinity;
-    if (!sure && last && dt >= 0 && dt < 10 * MIN && !(dt >= 10e3 && dist(last, p) >= 25)) return;
+    const thin = sure || m.sos ? 0 : this.strain();
+    if (thin === 2 || (!sure && last && dt >= 0 && dt < 10 * MIN && !(dt >= 10e3 && dist(last, p) >= (thin ? 150 : 25)))) return;
     this.sql.exec('INSERT OR REPLACE INTO route (mid, ts, lat, lon, spd, mv) VALUES (?, ?, ?, ?, ?, ?)', m.id, p.ts, p.lat, p.lon, p.spd || null, p.mv || null);
     if (dt >= 0) this.tail.set(m.id, { ts: p.ts, lat: p.lat, lon: p.lon });
   }
@@ -608,13 +655,41 @@ export class Group extends DurableObject {
     }
     const { due } = m, p = due && this.places.get(due.id);
     if (due && (loc.ts - due.ts >= DWELL || (due.type === 'arrive' ? sure : p && dist(loc, p) > p.r + 250))) this.announce(m);
-    else if (due && !due.set) { due.set = 1; this.ctx.waitUntil(this.plan()); }
+    else if (due && !due.set && !m.late) { due.set = 1; this.ctx.waitUntil(this.plan()); }
   }
 
   announce(m) {
-    const { type, name, icon, ts } = m.due;
+    const { due } = m, { type, name, icon, ts } = due;
     m.due = null;
-    this.happen(type, m, { place: name, icon }, ts);
+    if (m.late) this.belated(m, due); else this.happen(type, m, { place: name, icon }, ts);
+  }
+
+  /**
+   * News from a phone that was offline, after friends have already heard where
+   * it is now. Nobody arrives twice without having left: what was told when the
+   * phone was back is the same news, and only gets its right time.
+   */
+  belated(m, { type, name, icon, ts }) {
+    const all = this.sql.exec("SELECT id, ts, type, mid, data FROM events WHERE mid = ? AND type IN ('arrive', 'leave') AND json_extract(data, '$.place') = ? ORDER BY ts, id", m.id, name).toArray();
+    const next = all.find((e) => e.ts >= ts), before = all.findLast((e) => e.ts < ts);
+    if (before?.type === type || (next?.type === type && next.ts - ts < MIN)) return;
+    if (next?.type === type) {
+      this.sql.exec('UPDATE events SET ts = ? WHERE id = ?', ts, next.id);
+      this.cast({ t: 'event', e: { id: next.id, ts, type, mid: m.id, ...parse(next.data) } });
+    } else this.happen(type, m, { place: name, icon }, ts);
+    const now = this.members.get(m.id), last = this.sql.exec("SELECT ts, type FROM events WHERE mid = ? AND type IN ('arrive', 'leave') AND json_extract(data, '$.place') = ? ORDER BY ts DESC, id DESC LIMIT 1", m.id, name).one();
+    if (last.type !== 'arrive' || !now.spot?.in || this.places.get(now.place)?.name !== name) return;
+    now.spot.in = last.ts;                                              // that is since when they have been there
+    this.save(now);
+    this.cast({ t: 'member', m: this.view(now) });
+  }
+
+  /** Everything the phone had kept has come in. If it ends where they are now, on arriving there, then that is when they arrived. */
+  caughtUp(m) {
+    const p = this.past.get(m.id);
+    if (p?.due?.type !== 'arrive' || p.place !== m.place || !(m.spot?.in - p.track.heard < 10 * MIN)) return;
+    this.belated(p, p.due);
+    p.due = null;
   }
 
   // ───────────── events and alerts ─────────────
@@ -774,7 +849,7 @@ export class Group extends DurableObject {
       for (const ws of lines) try { ws.send(text); sent++; } catch { /* gone */ }
       return sent > 0;
     }
-    this.settle(to.id, message.tag);
+    this.served(to.id, message.tag);
     this.sql.exec('INSERT INTO waiting (mid, ts, msg) VALUES (?, ?, ?)', to.id, now, text);
     for (const ws of lines) this.hand(to, ws);
     return lines.some((ws) => {
@@ -784,7 +859,7 @@ export class Group extends DurableObject {
   }
 
   /** That alert needs no more delivering to this person. */
-  settle(mid, tag) { this.sql.exec("DELETE FROM waiting WHERE mid = ? AND json_extract(msg, '$.tag') = ?", mid, tag); }
+  served(mid, tag) { this.sql.exec("DELETE FROM waiting WHERE mid = ? AND json_extract(msg, '$.tag') = ?", mid, tag); }
 
   async deliver(hash, session, message) {
     const urgent = ['sos', 'safe', 'nudge', 'drill'].includes(message.type), sos = message.type === 'sos';
@@ -819,16 +894,15 @@ export class Group extends DurableObject {
     for (const p of theirs) this.unplace(p.id);
     if (theirs.length) this.replace();
     if (m.admin && ![...this.members.values()].some((x) => x.admin)) {
-      const heir = [...this.members.values()].sort((a, b) => a.joined - b.joined)[0];
-      heir.admin = 1;
-      this.save(heir);
-      this.cast({ t: 'member', m: this.view(heir) });
-      this.tell(heir.id, { t: 'me', me: this.self(heir) });
+      this.boss([...this.members.values()].sort((a, b) => a.joined - b.joined)[0], 1);
     }
     this.cast({ t: 'gone', id: m.id });
     // Said once to whoever is looking, and not kept: their name goes with them.
     this.cast({ t: 'event', e: { id: -Date.now(), ts: Date.now(), type: 'left', mid: m.id, name: m.name } });
   }
+
+  /** May they change or delete this place? Whoever added it, and the admins. One that was left behind belongs to everybody. */
+  holds(m, p) { return !p.mid || p.mid === m.id || !!m.admin; }
 
   unplace(id) {
     if (!this.places.delete(id)) return false;
@@ -898,12 +972,25 @@ export class Group extends DurableObject {
         this.cast({ t: 'member', m: this.view(m) });
       }
     }
+    const all = [...this.members.values()], there = (m) => (m.seen || 0) > now - ADMIN_GONE;
+    if (!all.some((m) => m.admin && there(m))) {                           // a lost phone, perhaps: somebody has to be able to look after the group
+      const heir = all.filter((m) => !m.admin && there(m)).sort((a, b) => a.joined - b.joined)[0];
+      if (heir) this.boss(heir, 1);
+    }
     this.sql.exec('DELETE FROM events WHERE ts < ?', now - KEEP_EVENTS);
     this.sql.exec('DELETE FROM tickets WHERE expires < ?', now);
     this.sql.exec('DELETE FROM waiting WHERE ts < ?', now - KEEP_WAITING);
     this.sql.exec('DELETE FROM misses WHERE at < ?', now - HOUR);
     this.tail.clear();
     return Math.max(...[...this.members.values()].map((m) => Math.max(m.seen || 0, m.pinged || 0))) < now - KEEP_IDLE;
+  }
+
+  /** Somebody becomes an admin, or stops being one. */
+  boss(m, on) {
+    m.admin = on;
+    this.save(m);
+    this.cast({ t: 'member', m: this.view(m) });
+    this.tell(m.id, { t: 'me', me: this.self(m) });
   }
 
   /** An SOS is over: back to how they were sharing before it. */
@@ -938,6 +1025,7 @@ export class Group extends DurableObject {
     const off = num(sent, 1.6e12, 4e12) ? Date.now() - sent : 0;
     let answer = [];
     for (const d of Array.isArray(body) ? body.slice(0, 200) : [body]) answer = await this.report(m, d, { off: Math.abs(off) > 3000 ? off : 0 });
+    this.caughtUp(m);
     return { answer, cut: !!m.line && !this.ctx.getWebSockets('bg:' + m.id).length };   // cut: alerts can't reach it, whatever that phone believes
   }
 
@@ -948,6 +1036,10 @@ export class Group extends DurableObject {
       if ('on' in body && !old) await ACTIONS.sos(this, m, { on: !!body.on, loc: num(body.lat, -90, 90) ? { lat: body.lat, lon: body.lon, acc: body.acc, ts: body.tst ? body.tst * 1000 + off : Date.now() } : null });
       return this.receipts(m);
     }
+    if (kind === 'mode') {                                               // chosen without a signal, and the app was closed before there was one
+      await ACTIONS.mode(this, m, { mode: body.mode, until: body.until, back: body.back, age: num(body.age, 0, 1e7) ? body.age * 1000 : 0 });
+      return [];
+    }
     if (kind === 'rang') { this.rang(m.id, this.members.get(body.of), body.ts); return []; }
     if (kind === 'got' || kind === 'saw') { this.got(m.id, this.members.get(body.of), kind === 'saw'); return []; }
     if (kind === 'alive') {                                              // every 12 minutes, also in deep sleep
@@ -956,7 +1048,7 @@ export class Group extends DurableObject {
     }
     this.catchUp(m);
     if (kind === 'gps') {                                                // no position to send: friends hear why, and the last one keeps its time
-      const why = ['off', 'signal', 'saver'].includes(body.why) ? body.why : null;
+      const why = ['off', 'signal', 'saver', 'mock'].includes(body.why) ? body.why : null;
       m.pinged = Date.now();
       if ((m.lost?.why || null) === why) return [];
       m.lost = why && { why, at: Date.now() };
@@ -998,6 +1090,8 @@ export class Group extends DurableObject {
   }
 }
 
+const today = () => Math.floor(Date.now() / DAY);                         // Cloudflare's day begins at midnight in Greenwich
+
 const photo = (p) => (typeof p === 'string' && p.length <= 40000 && PHOTO.test(p) ? p : null);
 const say = (ws, msg) => { try { ws.send(JSON.stringify(msg)); } catch { /* closing */ } };
 const shut = (ws, code, why) => { try { ws.close(code, why); } catch { /* already closed */ } };
@@ -1032,11 +1126,13 @@ const ACTIONS = {
 
   async mode(g, m, d) {
     if (!['precise', 'approx', 'paused'].includes(d.mode)) return;
-    const now = Date.now(), waits = !!m.sos, u = waits ? (m.undo ??= { mode: 'precise', got: [] }) : m;
+    const now = Date.now(), at = written(d), waits = !!m.sos, u = waits ? (m.undo ??= { mode: 'precise', got: [] }) : m;
+    if (at < (m.prefs.chose || 0) - 1500) return g.tell(m.id, { t: 'me', me: g.self(m) });   // since then they have chosen something else, on another device perhaps
+    m.prefs.chose = at;
     // A timed pause that is already over when it gets here only means: seen again.
     let { mode } = d;
     if (mode === 'paused' && num(d.until, 1, now)) mode = (u.mode === 'paused' ? u.back : u.mode) || 'precise';
-    const back = u.mode === 'paused' ? u.back : u.mode, resume = mode === 'paused' && num(d.until, now, now + 7 * DAY) ? d.until : 0;
+    const back = ['precise', 'approx'].includes(d.back) ? d.back : u.mode === 'paused' ? u.back : u.mode, resume = mode === 'paused' && num(d.until, now, now + 7 * DAY) ? d.until : 0;
     if (waits) {                                                         // being found comes first: the choice waits for "I'm OK"
       Object.assign(u, { mode, back: mode === 'paused' ? back : null, resume, fake: null });
       g.save(m);
@@ -1046,6 +1142,7 @@ const ACTIONS = {
       Object.assign(m, { mode, back, resume });
       g.blank(m);
     } else if (mode === m.mode) {
+      g.save(m);
       return g.tell(m.id, { t: 'me', me: g.self(m) });
     } else if (mode === 'approx') g.blur(m);
     else {
@@ -1063,9 +1160,10 @@ const ACTIONS = {
     if (!name || !num(d.lat, -90, 90) || !num(d.lon, -180, 180)) return;
     const old = g.places.get(d.id);
     if (!old && g.places.size >= MAX_PLACES) return say(ws, { t: 'oops', why: 'places' });
+    if (old && !g.holds(m, old)) return say(ws, { t: 'oops', why: 'notyours' });
     const p = {
       id: old?.id || randomKey(6), name, icon: ICONS.includes(d.icon) ? d.icon : 'star',
-      lat: +d.lat.toFixed(6), lon: +d.lon.toFixed(6), r: num(d.r, 75, 2000) ? Math.round(d.r) : 150, mid: old?.mid || m.id,
+      lat: +d.lat.toFixed(6), lon: +d.lon.toFixed(6), r: num(d.r, 75, 2000) ? Math.round(d.r) : 150, mid: old ? old.mid : m.id,
     };
     g.places.set(p.id, p);
     g.sql.exec('INSERT OR REPLACE INTO places (id, name, icon, lat, lon, r, mid, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1081,7 +1179,11 @@ const ACTIONS = {
     }
   },
 
-  unplace(g, m, d) { if (g.unplace(d.id)) g.replace(); },
+  unplace(g, m, d, ws) {
+    const p = g.places.get(d.id);
+    if (p && !g.holds(m, p)) return say(ws, { t: 'oops', why: 'notyours' });
+    if (g.unplace(d.id)) g.replace();
+  },
 
   checkin(g, m, d) {
     const text = line(d.text, 140), n = line(d.n, 24);
@@ -1266,8 +1368,39 @@ const ACTIONS = {
 
   recode(g, m) {
     if (!m.admin) return;
-    g.set('secret', randomCode(6));
+    g.set('secret', randomCode(10));
     g.cast({ t: 'group', group: g.about() });
+  },
+
+  /** A second admin, in case the first one loses their phone. The last one stays. */
+  boss(g, m, d) {
+    const who = g.members.get(d.id), on = d.on ? 1 : 0;
+    if (!m.admin || !who || !!who.admin === !!on || (!on && [...g.members.values()].filter((x) => x.admin).length < 2)) return;
+    g.boss(who, on);
+  },
+
+  /**
+   * A phone is lost: everything of theirs is signed out but the device that
+   * says so. `line` is the private link that this device itself reports with;
+   * if another one holds it, that ends as well.
+   */
+  async alone(g, m, d, ws, at) {
+    const mine = !!m.ot && m.ot === (await sha(String(d.line || '').split('/').pop()));
+    for (const [hash, s] of g.sessions) {
+      if (s.mid !== m.id || hash === at.hash) continue;
+      g.sessions.delete(hash);
+      g.sql.exec('DELETE FROM sessions WHERE hash = ?', hash);
+    }
+    g.sql.exec('DELETE FROM tickets WHERE mid = ?', m.id);
+    for (const s of g.ctx.getWebSockets(m.id)) if (s.deserializeAttachment()?.hash !== at.hash) shut(s, 4001, 'gone');
+    if (!mine) {
+      for (const s of g.ctx.getWebSockets('bg:' + m.id)) shut(s, 4001, 'gone');
+      g.sql.exec('DELETE FROM waiting WHERE mid = ?', m.id);
+      Object.assign(m, { ot: null, line: 0, pinged: 0 });
+    }
+    g.save(m);
+    g.cast({ t: 'member', m: g.view(m) });
+    g.tell(m.id, { t: 'me', me: g.self(m) });
   },
 
   async kick(g, m, d) {

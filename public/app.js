@@ -262,7 +262,7 @@ function insist(r) {
   }
   if (r.live.link !== 'on') return r.live.hurry();
   if (Date.now() - (sos || mode).at > 1500) r.live.check(true);    // no answer: is there really a connection?
-  if (mode && r.live.now({ t: 'mode', mode: mode.mode, until: mode.until }) && over(r, mode)) {   // said once, so that it also ends an older pause
+  if (mode && r.live.now({ t: 'mode', mode: mode.mode, until: mode.until, age: Date.now() - mode.at }) && over(r, mode)) {   // said once, so that it also ends an older pause
     delete saved.todo[r.seat.gid].mode;
     keep();
     later();
@@ -275,6 +275,7 @@ function confirmed(r) {
   const q = saved.todo[r.seat.gid];
   if (!q || !r.me) return;
   const was = JSON.stringify(q), now = r.me.after || r.me;
+  if (q.mode && r.me.chose > q.mode.at + r.skew + 1500) delete q.mode;     // chosen again since then, on another device
   if (q.mode && now.mode === q.mode.mode && (q.mode.mode !== 'paused' || Math.abs((now.resume || 0) - (q.mode.until || 0)) < 2000)) delete q.mode;
   if (q.sos && !!r.me.sos === q.sos.on) {
     if (q.sos.on) { if (saved.sosSound) morse(1); else navigator.vibrate?.(200); }
@@ -361,7 +362,7 @@ const geo = {
   /** Send every few steps, or every 20 seconds to say "still here". */
   push(force, only) {
     const f = this.fix, s = this.sent, n = Date.now();
-    if (!f) return;
+    if (!f || (NATIVE && phone().mock)) return;                    // another app on this phone makes it up
     if (!force && s && !(this.want && f.ts !== s.ts)) {
       const quiet = n - s.at, moved = dist(s, f);
       if (f.ts === s.ts || !(quiet > 20e3 || (quiet > 900 && moved > Math.max(3, Math.min(f.acc * 0.25, 20))))) return;
@@ -485,8 +486,22 @@ function gotLink(r, url) {
     keep();
     NATIVE.begin(links());
     told = links();
-  } else ui.link = url;
+  } else {
+    ui.link = r.seat.own = url;                                     // OwnTracks on this phone reports with it
+    keep();
+  }
   later();
+}
+
+/**
+ * OwnTracks reads its settings out of a link. Left to itself it reports only
+ * after half a kilometre, and then nothing for hours; like this it says every
+ * few minutes that somebody is still there.
+ */
+function ownTracks(url) {
+  let s = JSON.stringify({ _type: 'configuration', mode: 3, url, auth: false, cmd: false, monitoring: 2, locatorInterval: 300, locatorDisplacement: 100, downgrade: 20, username: 'parea', deviceId: 'iphone', tid: 'pa' });
+  while (s.length % 3) s += ' ';                                    // no "=" at the end of it, which would cut the link short
+  return `owntracks:///config?inline=${btoa(s)}`;
 }
 
 /**
@@ -499,7 +514,8 @@ const links = () => [...rooms.values()].filter((r) => r.seat.link && !r.seat.dem
   .map((r) => {
     if (APP < 2) return r.seat.link;
     const me = r.me?.after || r.me || {}, wait = chosen(r), how = calling(r) && APP < 3 ? 'precise' : !r.seat.bg ? 'paused' : me.fake ? 'hand' : sharing(r);
-    return [r.seat.link, how, (how === 'paused' && r.seat.bg && (wait ? wait.until : me.resume)) || 0, (wait ? me.mode : me.back) === 'approx' ? 'approx' : 'precise'].join('\t');
+    // The last three: what they have chosen and the server doesn't know yet. If this page is closed before there is a signal, the app passes it on.
+    return [r.seat.link, how, (how === 'paused' && r.seat.bg && (wait ? wait.until : me.resume)) || 0, (wait ? me.mode : me.back) === 'approx' ? 'approx' : 'precise', ...(wait ? [wait.at, wait.mode, wait.until || 0] : [])].join('\t');
   }).join('\n');
 let told = '';
 
@@ -636,7 +652,7 @@ async function look(text) {
   if (known) { saved.at = known.gid; ui.step = null; closeAll(); return later(); }
   Object.assign(ui, { step: 'code', busy: true, err: '', code, byLink: !four });
   later();
-  const r = four ? await call(`/api/code/${code}`) : code.length === 12 ? await call(`/api/invite/${code}`) : { error: 'badcode' };
+  const r = four ? await call(`/api/code/${code}`) : code.length === 12 || code.length === 16 ? await call(`/api/invite/${code}`) : { error: 'badcode' };
   const seat = r.code && saved.seats.find((s) => s.gid === r.code.slice(0, 6));
   if (seat) { saved.at = seat.gid; Object.assign(ui, { step: null, busy: false, digits: '' }); return later(); }
   if ($('#pin')) $('#pin').value = '';
@@ -789,7 +805,7 @@ function personPane(r, m) {
       ${mine ? html`<button class="mine" data-do="myPhoto" aria-label="${t('photoMine')}">${face(m, 'mid')}<i>${icon('camera')}</i></button>` : face(m, 'mid')}
       <div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}</p></div>
       ${!mine && m.mode === 'precise' && !m.fake && html`<button class="round flat${ui.fixing ? ' spin' : ''}" data-do="refresh" data-id="${m.id}" aria-label="${t('refreshOne')}">${icon('refresh')}</button>`}</div>
-    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver' }[m.lost] || (m.lost ? 'lostSignal' : 'staleWhy'))}</span></p>`}
+    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver', mock: 'lostMock' }[m.lost] || (m.lost ? 'lostSignal' : 'staleWhy'))}</span></p>`}
     ${l && !m.fake && html`<dl class="facts">
       ${s.ic !== 'pin' && !old && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m))}
       ${!mine && me && fact(t('distance'), far(dist(me, l)))}
@@ -799,7 +815,7 @@ function personPane(r, m) {
     ${!mine && html`<div class="row two">${l ? html`<a class="btn main" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lon}">${icon('go')}${t('directions')}</a>` : ''}<button class="btn" data-do="nudge" data-id="${m.id}">${icon('ask')}${t('askWhere')}</button></div>`}
     <button class="btn wide" data-do="history" data-k="history">${icon('route')}${t('history')}</button>
     ${!mine && html`<h3>${t('emojiOne', { n: m.name })}</h3>${emojiRow(m.id)}`}
-    ${r.me?.owner && !mine && html`<div class="list">${toggle(r.me.granted?.includes(m.id), 'allowHand', m.id, t('handAllow'), t('handAllowWhy'))}</div>`}
+    ${(r.me?.owner || r.me?.admin) && !mine && html`<div class="list">${r.me.owner && toggle(r.me.granted?.includes(m.id), 'allowHand', m.id, t('handAllow'), t('handAllowWhy'))}${r.me.admin && toggle(m.admin, 'boss', m.id, t('bossName'), t('bossWhy'))}</div>`}
     ${r.me?.admin && !mine && html`<button class="btn wide quiet" data-do="kick" data-id="${m.id}">${icon('remove')}${t('removePerson')}</button>`}`;
 }
 
@@ -876,7 +892,7 @@ function welcome() {
     ${HAND() && html`<p class="promise">${icon('shield')}<span>${promise(ui.peek.days)}</span></p>`}<p class="hint">${t('claimNot')}</p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('join')}</button></form>`;
   if (ui.step === 'create') return html`<form class="step" data-form="create">${top}<h1>${t('start')}</h1>
     ${whoForm(html`<label>${t('groupName')}<input id="groupName" maxlength="30" autocomplete="off" placeholder="${t('groupHint')}"></label>`)}<p class="promise">${icon('shield')}<span>${promise(5)}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('create')}</button></form>`;
-  return html`<div class="hello"><h1>Parea</h1><p>${t('lead')}</p>${inApp}
+  return html`<div class="hello"><h1>Parea</h1><p>${t('lead')}</p>${inApp}${err}
     <button class="btn main wide" data-do="create">${t('start')}</button><button class="btn wide" data-do="haveCode">${t('haveInvite')}</button>
     <button class="btn wide quiet" data-do="demo">${t('tryDemo')}</button>
     <button class="lang" data-do="lang" data-v="${getLang() === 'el' ? 'en' : 'el'}">${icon('globe')}${getLang() === 'el' ? 'English' : 'Ελληνικά'}</button></div>`;
@@ -931,7 +947,7 @@ function sosNote(r) {
   if (q && r.me?.sos) return note('ending', [t('sosEnding')], 'sosEnd', t('sosEnd'));
   if (!(r.me?.sos || (r.seat.demo && mine?.sos))) return '';
   const all = others(r), saw = all.filter((m) => r.me.saw?.includes(m.id)), rings = all.filter((m) => r.me.rang?.includes(m.id) && !saw.includes(m)), rest = all.filter((m) => !saw.includes(m) && !rings.includes(m)), names = (l) => l.map((m) => m.name).join(', ');
-  const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t({ off: 'sosOldOff', saver: 'sosOldSaver' }[mine.lost] || 'sosOld', { t: since(l.ts, r.now) }) : t(vague() ? 'sosVague' : 'sosSee');
+  const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t({ off: 'sosOldOff', saver: 'sosOldSaver', mock: 'sosOldMock' }[mine.lost] || 'sosOld', { t: since(l.ts, r.now) }) : t(vague() ? 'sosVague' : 'sosSee');
   return note('on', [!all.length ? t('sosAlone') : saw.length ? t('sosSaw', { n: names(saw) }) : rings.length ? t('sosUnseen') : t('sosNobody'), rings.length ? t('sosRings', { n: names(rings) }) : '', (saw.length || rings.length) && rest.length ? t('sosWait', { n: names(rest) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'));
 }
 
@@ -1135,7 +1151,7 @@ const DIALOG = {
         ${toggle(r.me?.prefs.places, 'pref', 'places', t('aPlaces'))}${toggle(r.me?.prefs.checkins, 'pref', 'checkins', t('aCheckins'), t('aSos'))}${toggle(saved.sosSound, 'sosSound', '', t('sosSound'), t('sosSoundWhy'))}${APP >= 2 && !r.seat.demo && item('sos', t('pinTitle'), t('pinWhy'), 'pinSos')}</div>
       <h3>${t('theme')}</h3>${pick('theme', saved.theme, [['auto', t('auto')], ['light', t('light')], ['dark', t('dark')]])}
       <h3>${t('language')}</h3>${pick('lang', getLang(), [['el', 'Ελληνικά'], ['en', 'English']])}
-      <div class="list">${toggle(saved.awake, 'awake', '', t('awake'), t('awakeWhy'))}${canInstall() && item('download', t('install'), '', 'install')}${!r.seat.demo && item('device', t('otherDevice'), '', 'other')}</div>
+      <div class="list">${toggle(saved.awake, 'awake', '', t('awake'), t('awakeWhy'))}${canInstall() && item('download', t('install'), '', 'install')}${!r.seat.demo && item('device', t('otherDevice'), '', 'other')}${!r.seat.demo && [...rooms.values()].some((x) => x.me?.devices > 1 || (x.me?.ot && !x.seat.link && !x.seat.own)) && item('out', t('alone'), t('aloneWhy'), 'alone')}</div>
       <h3>${r.group.name}</h3><div class="list">${r.me?.admin && item('edit', t('rename'), '', 'rename')}${!r.seat.demo && item('out', t('leave'), '', 'leave')}</div>
       <details><summary>${t('privacy')}</summary><p>${t('privacyText')}</p></details>`;
   },
@@ -1156,7 +1172,8 @@ const DIALOG = {
     const on = r.me?.ot && r.me.pinged;
     return html`${head(t('bgTitle'))}<p>${t('bgWhy')}</p>${on ? html`<p class="good">${icon('check')}${t('bgOk')}</p>` : ''}<ol class="steps">
       ${step(1, t('bg1'), '', html`<a class="btn" target="_blank" rel="noopener" href="https://apps.apple.com/app/id692424691">${icon('download')}App Store</a>`)}
-      ${step(2, t('bg2'), t('bg2Why'), html`<button class="btn main" data-do="copyOt">${icon('copy')}${t(r.me?.ot && !ui.link ? 'bgNew' : 'bg2Btn')}</button>`)}${step(3, t('bg3'), t('bg3Ios'))}${step(4, t('bg4'), t('bg4Ios'))}${step(5, t('bg5'), t('bg5Why'))}</ol>
+      ${step(2, t('bg2'), t('bg2Why'), ui.link ? html`<a class="btn main" href="${ownTracks(ui.link)}">${icon('play')}${t('bg2Btn')}</a><p>${t('bg3Ios')}</p><button class="btn" data-do="copyOt">${icon('copy')}${t('copyLink')}</button>`
+        : html`<button class="btn main" data-do="makeOt">${icon('play')}${t('bg2Btn')}</button>`)}${step(3, t('bg4'), t('bg4Ios'))}${step(4, t('bg5'), t('bg5Why'))}</ol>
       <p class="hint">${t('bgPause')}</p>${r.me?.ot && html`<button class="btn wide quiet" data-do="otOff">${t('bgStop')}</button>`}`;
   },
 };
@@ -1292,12 +1309,17 @@ const ACT = {
   },
   handHere: () => { const { lat, lon } = ui.draft; room().send({ t: 'fake', lat, lon }); ui.draft = null; later(); },
   handEnd: () => { room().send({ t: 'fake', on: false }); setTimeout(() => geo.now(true), 300); },
+  boss: ({ v }) => { const r = room(), m = r.members.get(v); r.send({ t: 'boss', id: v, on: !m.admin }); if (r.seat.demo) { m.admin = !m.admin; later(); } },
   allowHand: ({ v }) => { const r = room(), on = !r.me.granted?.includes(v); r.send({ t: 'allow', id: v, on }); },
 
   addPlace: () => { const c = view ? view.center() : here(room()); if (!c) return; Object.assign(ui, { draft: { name: '', icon: 'home', r: 150, ...c }, sel: null }); snap('half'); view?.go(c, Math.max(15, view.map.getZoom())); later(); },
   placeOpen: ({ id }) => {
-    const p = room().places.find((x) => x.id === id);
+    const r = room(), p = r.places.find((x) => x.id === id);
     if (!p) return;
+    if (p.mid && p.mid !== r.seat.mid && !r.me?.admin && !r.seat.demo) {   // to look at, not to change
+      view?.go(p, Math.min(16.5, 15.6 - Math.log2(p.r / 150)));
+      return toast(t('placeNotYours', { p: p.name, n: r.members.get(p.mid)?.name || '?' }), { ic: p.icon, ms: 5000 });
+    }
     Object.assign(ui, { draft: { ...p }, sel: null });
     snap('half');
     view?.go(p, Math.min(16.5, 15.6 - Math.log2(p.r / 150)));
@@ -1327,7 +1349,13 @@ const ACT = {
 
   groups: () => open('groups'),
   goGroup: ({ id }) => { closeAll(); saved.at = id; keep(); Object.assign(ui, { sel: null, draft: null }); fitted = false; later(); },
-  create: () => { closeAll(); Object.assign(ui, { step: 'create', err: '', peek: null }); later(); },
+  /** A new group takes somebody who is in one already. Better to hear so before filling in a form. */
+  create: async () => {
+    closeAll();
+    const shut = !member() && (await call('/api/groups')).open === false;
+    Object.assign(ui, shut ? { step: 'hello', err: 'members_only' } : { step: 'create', err: '', peek: null });
+    later();
+  },
   haveCode: () => { closeAll(); Object.assign(ui, { step: 'code', err: '', code: null, peek: null, digits: '', byLink: false }); later(); setTimeout(() => $('#pin')?.focus(), 60); },
   codeKind: () => { Object.assign(ui, { byLink: !ui.byLink, err: '', digits: '', code: '' }); later(); setTimeout(() => $(ui.byLink ? '#code' : '#pin')?.focus(), 60); },
   stepBack: () => { Object.assign(ui, { step: ui.step === 'join' ? 'code' : rooms.size ? null : 'hello', err: '', busy: false }); later(); },
@@ -1345,6 +1373,14 @@ const ACT = {
   lang: (d) => { saved.lang = d.v; setLang(d.v); keep(); for (const r of rooms.values()) if (!r.seat.demo) r.send({ t: 'me', lang: d.v }); later(); },
   awake: () => { saved.awake = !saved.awake; keep(); awake(); later(); },
   install: async () => { if (IOS) return open('installIos'); installer?.prompt(); installer = null; later(); },
+  /** A phone is lost: everything but this one is signed out, in every group. */
+  alone: async () => {
+    if (!(await confirmBox({ text: t('aloneSure'), yes: t('aloneYes'), no: t('cancel'), danger: true }))) return;
+    const all = [...rooms.values()].filter((r) => !r.seat.demo);
+    if (!all.every(connected)) return toast(t('aloneLater'), { ic: 'offline', ms: 5000 });
+    for (const r of all) r.send({ t: 'alone', line: r.seat.link || r.seat.own });
+    toast(t('aloneDone'), { ic: 'check', ms: 5000 });
+  },
   other: () => { ui.ticket = null; room().send({ t: 'ticket' }); open('other'); },
   copyTicket: () => ui.ticket && copy(ui.ticket),
   leave: () => { ui.keepPlaces = false; open('leave', { cls: 'small' }); },
@@ -1363,15 +1399,18 @@ const ACT = {
   background: () => { ui.link = ui.ticket = null; if (ANDROID && !NATIVE) room().send({ t: 'ticket' }); open('background'); },
   bgSwitch: () => { const r = room(); background(r, !bgOn(r)); setTimeout(later, 900); },
   nativeAsk: (d) => NATIVE.ask(d.v),
-  copyOt: async () => {
-    if (ui.link) return copy(ui.link);
+  copyOt: () => copy(ui.link),
+  /** A new private link, and OwnTracks opens with it. The button stays, in case it doesn't. */
+  makeOt: async () => {
     room().send({ t: 'ot', on: true });
-    for (let i = 0; i < 40 && !ui.link; i++) await new Promise((r) => setTimeout(r, 100));
-    if (ui.link) copy(ui.link);
+    for (let i = 0; i < 40 && !ui.link; i++) await new Promise((r) => setTimeout(r, 50));
+    if (ui.link) location.href = ownTracks(ui.link);
   },
   otOff: () => { ui.link = null; room().send({ t: 'ot', on: false }); },
 };
 
+/** The key of a group I am in, to begin another one with. */
+const member = () => { const r = [room(), ...rooms.values()].find((x) => x && !x.seat.demo); return r && { gid: r.seat.gid, mid: r.seat.mid, token: r.seat.token }; };
 const keepName = () => { const n = $('dialog #whoName') || $('#whoName'); if (n) saved.who.name = n.value; };
 
 function sendSos() {
@@ -1434,7 +1473,7 @@ document.addEventListener('submit', async (e) => {
   if (ui.busy) return;
   Object.assign(ui, { busy: true, err: '' });
   later();
-  const r = what === 'join' ? await call('/api/join', { code: ui.code, days: 5, ...who }) : await call('/api/groups', { group: val('#groupName') || 'Parea', days: 5, ...who });
+  const r = what === 'join' ? await call('/api/join', { code: ui.code, days: 5, ...who }) : await call('/api/groups', { group: val('#groupName') || 'Parea', days: 5, seat: member(), ...who });
   ui.busy = false;
   if (r.error) { ui.err = r.error; return later(); }
   rooms.get('DEMO22')?.live.close();

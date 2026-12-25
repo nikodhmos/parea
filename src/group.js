@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { dist, coarse } from '../public/geo.js';
+import { steady } from '../public/steady.js';
 import { LATEST } from '../public/version.js';
 import { sendPush, validSub } from './push.js';
 import { words } from './words.js';
@@ -9,12 +10,14 @@ const COLORS = ['sky', 'blue', 'violet', 'magenta', 'rose', 'orange', 'amber', '
 const ICONS = ['home', 'school', 'work', 'gym', 'coffee', 'bar', 'food', 'shop', 'heart', 'star'];
 const PHOTO = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
 
-const KEEP_ROUTE = DAY;          // routes are deleted after 24 hours
+const LONG = 5;                  // days a route is kept for whoever has agreed to that; for everybody else it is one
+const AROUND = 120;              // metres: two points this close, and minutes apart, are one stay
 const KEEP_EVENTS = 7 * DAY;     // the activity list after a week
 const KEEP_IDLE = 90 * DAY;      // a group nobody opens, after 90 days
 const KEEP_WAITING = HOUR;       // an alert for a phone that was out of reach; an SOS waits as long as it is on
 const SOS_ENDS = 12 * HOUR;
 const SHARP = 150;               // metres: anything vaguer counts neither as an arrival nor for the route
+const DWELL = 2 * MIN;           // in a place, or away from it, for this long: then friends are told
 const MAX_MEMBERS = 30, MAX_PLACES = 40;
 
 const TABLES = `
@@ -23,7 +26,7 @@ const TABLES = `
     id TEXT PRIMARY KEY, name TEXT, color TEXT, photo TEXT, lang TEXT, admin INTEGER, joined INTEGER,
     mode TEXT, back TEXT, resume INTEGER, loc TEXT, spot TEXT, place TEXT, exited TEXT,
     prefs TEXT, sos INTEGER, seen INTEGER, ot TEXT, line INTEGER, pinged INTEGER,
-    owner INTEGER, mayfake INTEGER, fake TEXT, undo TEXT, lost TEXT);
+    owner INTEGER, mayfake INTEGER, fake TEXT, undo TEXT, lost TEXT, track TEXT, due TEXT);
   CREATE TABLE sessions (hash TEXT PRIMARY KEY, mid TEXT, at INTEGER, push TEXT);
   CREATE TABLE tickets (hash TEXT PRIMARY KEY, mid TEXT, expires INTEGER);
   CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, icon TEXT, lat REAL, lon REAL, r INTEGER, mid TEXT, at INTEGER);
@@ -34,8 +37,8 @@ const TABLES = `
 `;
 
 const COLUMNS = ['id', 'name', 'color', 'photo', 'lang', 'admin', 'joined', 'mode', 'back', 'resume', 'loc', 'spot',
-  'place', 'exited', 'prefs', 'sos', 'seen', 'ot', 'line', 'pinged', 'owner', 'mayfake', 'fake', 'undo', 'lost'];
-const AS_JSON = new Set(['loc', 'spot', 'exited', 'prefs', 'fake', 'undo', 'lost']);
+  'place', 'exited', 'prefs', 'sos', 'seen', 'ot', 'line', 'pinged', 'owner', 'mayfake', 'fake', 'undo', 'lost', 'track', 'due'];
+const AS_JSON = new Set(['loc', 'spot', 'exited', 'prefs', 'fake', 'undo', 'lost', 'track', 'due']);
 const SCHEMA = 3;
 
 /** One group of friends: who is in it, where they are, their places and alerts. */
@@ -61,6 +64,7 @@ export class Group extends DurableObject {
     this.budget = new Map();   // message allowance per member
     this.asked = new Map();    // when somebody last asked somebody where they are
     this.told = new Map();     // when someone last heard that their background sharing works
+    this.past = new Map();     // what an offline phone sends afterwards, while it comes in
     this.cried = new Map();    // when an SOS last went out to somebody
   }
 
@@ -73,13 +77,12 @@ export class Group extends DurableObject {
       this.sql.exec('CREATE TABLE IF NOT EXISTS misses (at INTEGER)');
     }
     if (+(this.meta.schema || 1) < 3) {
-      this.sql.exec('ALTER TABLE members ADD COLUMN lost TEXT');
+      for (const c of ['lost', 'track', 'due']) this.sql.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
       this.set('schema', SCHEMA);
     }
     for (const r of this.sql.exec('SELECT * FROM members')) {
       for (const k of AS_JSON) r[k] = parse(r[k]);
       r.prefs ||= {};
-      r.saved = r.loc;
       this.members.set(r.id, r);
     }
     for (const r of this.sql.exec('SELECT hash, mid, push FROM sessions')) this.sessions.set(r.hash, { mid: r.mid, push: parse(r.push) });
@@ -92,9 +95,10 @@ export class Group extends DurableObject {
   }
 
   save(m) {
-    const vals = COLUMNS.map((c) => (AS_JSON.has(c) ? (m[c] ? JSON.stringify(m[c]) : null) : m[c] ?? null));
+    const { track } = m, short = track && { ...track, run: track.run?.slice(-12), odd: track.odd?.slice(-12) };
+    const vals = COLUMNS.map((c) => (AS_JSON.has(c) ? (m[c] ? JSON.stringify(c === 'track' ? short : m[c]) : null) : m[c] ?? null));
     this.sql.exec(`INSERT OR REPLACE INTO members (${COLUMNS.join(', ')}) VALUES (${COLUMNS.map(() => '?').join(', ')})`, ...vals);
-    m.saved = m.loc;
+    m.savedAt = Date.now();
   }
 
   // ───────────── joining ─────────────
@@ -115,6 +119,7 @@ export class Group extends DurableObject {
     return session;
   }
 
+  /** `who.days` comes with the text they have just read: it says how long their route is kept. */
   async admit(who, admin) {
     const taken = new Set([...this.members.values()].map((m) => m.color));
     const wish = COLORS.includes(who.color) ? who.color : COLORS[0];
@@ -123,7 +128,7 @@ export class Group extends DurableObject {
       color: taken.has(wish) ? COLORS.find((c) => !taken.has(c)) || wish : wish,
       photo: photo(who.photo), lang: who.lang === 'el' ? 'el' : 'en',
       mode: 'precise', back: null, resume: 0, loc: null, spot: null, place: null, exited: null,
-      prefs: {}, sos: 0, seen: Date.now(), ot: null, line: 0, pinged: 0, owner: 0, mayfake: 0, fake: null, undo: null, lost: null,
+      prefs: who.days === LONG ? { days: LONG } : {}, sos: 0, seen: Date.now(), ot: null, line: 0, pinged: 0, owner: 0, mayfake: 0, fake: null, undo: null, lost: null, track: null, due: null,
     };
     this.members.set(m.id, m);
     this.save(m);
@@ -223,7 +228,8 @@ export class Group extends DurableObject {
     if (named && settled !== named) {
       for (const x of this.members.values()) {
         if (!x.owner && !x.mayfake) continue;
-        Object.assign(x, { owner: 0, mayfake: 0, ...(x.fake && { fake: null, loc: null, spot: null, place: null }) });
+        if (x.fake) this.blank(x);
+        Object.assign(x, { owner: 0, mayfake: 0, fake: null });
         this.save(x);
         this.cast({ t: 'member', m: this.view(x) });
         this.tell(x.id, { t: 'me', me: this.self(x) });
@@ -320,17 +326,20 @@ export class Group extends DurableObject {
   /** Since when they are where they are, and when they left the spot before that. */
   stay(m) {
     if (m.mode === 'paused' || !m.spot) return { since: 0, off: null };
-    return { since: (m.place && m.spot.in) || m.spot.ts, off: m.mode === 'precise' ? m.spot.off || null : null };
+    return { since: (m.place && m.spot.in) || (m.spot.go ? 0 : m.spot.ts), off: m.mode === 'precise' ? m.spot.off || null : null };
   }
 
   card(m) {
-    return { id: m.id, name: m.name, color: m.color, photo: m.photo, admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: !!m.ot && !!m.pinged };
+    return { id: m.id, name: m.name, color: m.color, photo: m.photo, admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: !!m.ot && !!m.pinged, days: this.days(m) };
   }
+
+  /** For how many days somebody's route is kept. 0: not at all. */
+  days(m) { return m.prefs.route === false ? 0 : m.prefs.days || 1; }
 
   self(m, session) {
     return {
       id: m.id, admin: !!m.admin, mode: m.mode, resume: m.resume || 0, back: m.back || null,
-      prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false },
+      prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false, days: m.prefs.days || 0 },   // 0: not asked yet, so it is one day
       ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
       sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [],   // where the SOS has rung, and who has really seen it
       after: m.sos && m.undo ? { mode: m.undo.mode || 'precise', resume: m.undo.resume || 0, back: m.undo.back || null, fake: !!m.undo.fake } : null,   // how they will share again once it's over
@@ -356,64 +365,126 @@ export class Group extends DurableObject {
 
   // ───────────── locations ─────────────
 
-  locate(m, raw, background) {
-    const now = Date.now();
+  /**
+   * A position came in. What friends see is not the position itself but where
+   * the person is, as far as all the positions so far can tell: see steady.js.
+   * `urgent` comes along with an SOS and counts at once.
+   */
+  locate(m, raw, background, urgent) {
+    const now = Date.now(), from = urgent ? 'sos' : !background ? 'page' : m.line ? 'app' : 'rare';
     if (background) m.pinged = now;
     if (m.mode === 'paused' || m.fake) return;                         // dropped, from any source
     if (!num(raw.lat, -90, 90) || !num(raw.lon, -180, 180)) return;
     if (!num(raw.ts, now - DAY, now + 5 * MIN)) return;
-    const prev = m.loc;
-    const loc = {
+    if (from === 'page' && this.covered(m)) return;
+    const prev = m.loc, before = m.place, exact = m.mode === 'precise';
+    const fix = {
       lat: +raw.lat.toFixed(6), lon: +raw.lon.toFixed(6), ts: Math.min(raw.ts, now),
-      acc: num(raw.acc, 0, 1e5) ? Math.round(raw.acc) : 100,
-      spd: num(raw.spd, 0, 140) ? +raw.spd.toFixed(1) : null,
-      hdg: num(raw.hdg, 0, 360) ? Math.round(raw.hdg) : null,
-      bat: num(raw.bat, 0, 100) ? Math.round(raw.bat) : prev?.bat ?? null,
-      chg: typeof raw.chg === 'boolean' ? raw.chg : prev?.chg ?? null,
+      acc: num(raw.acc, 0, 1e5) ? Math.round(raw.acc) : 100, spd: num(raw.spd, 0, 140) ? +raw.spd.toFixed(1) : null,
+      ...(['rest', 'step', 'ride'].includes(raw.mot) && { mot: raw.mot }),
     };
-    const exact = m.mode === 'precise';
-
-    if (prev && loc.ts <= prev.ts) {                                   // a late report from a phone that was offline
-      if (exact) this.remember(m, loc);
+    const own = {
+      bat: num(raw.bat, 0, 100) ? Math.round(raw.bat) : prev?.bat ?? null, chg: typeof raw.chg === 'boolean' ? raw.chg : prev?.chg ?? null,
+      hdg: num(raw.hdg, 0, 360) ? Math.round(raw.hdg) : null,
+    };
+    if (prev && fix.ts <= Math.max(prev.ts, m.track?.heard || 0)) {     // a late report from a phone that was offline
+      if (!exact) return;
+      let s = this.past.get(m.id);
+      if (!s || fix.ts <= s.heard || fix.ts - s.heard > HOUR) this.past.set(m.id, s = {});
+      this.trace(m, s, fix, from);
       return;
     }
-    // Right after a sharp fix, ignore a vague one from a cell tower.
-    if (prev && loc.ts - prev.ts < MIN && loc.acc > 200 && loc.acc > prev.acc * 4) return;
+    if (m.lost && fix.ts > m.lost.at) m.lost = null;                    // an older one, sent late, doesn't mean that all is well
 
-    if (!exact) Object.assign(loc, coarse(loc), { acc: 1000, spd: null, hdg: null });
-    loc.mv = exact ? gait(m, loc, prev) : null;
-    if (loc.mv && loc.spd === null && m.gait.sure) loc.spd = +m.gait.v.toFixed(1);
-    const s0 = m.spot;
-    if (!s0 || dist(s0, loc) > Math.max(120, Math.min(loc.acc, 400))) {
-      const stayed = s0 && prev && prev.ts - s0.ts >= 5 * MIN, from = m.place && this.places.get(m.place)?.name;
-      m.spot = { lat: loc.lat, lon: loc.lon, ts: loc.ts, off: stayed ? { ts: prev.ts, ...(from && { place: from }) } : s0?.off || null };
-      if (m.place && s0?.in) m.spot.in = s0.in;                          // moved about inside the same place
+    let turned = false;                                                 // set off, stopped, or turned out to be elsewhere
+    if (!exact) {
+      m.loc = { ...coarse(fix), ts: fix.ts, acc: 1000, spd: null, mv: null, ...own, hdg: null };
+      if (!m.spot || dist(m.spot, m.loc) > 400) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: fix.ts, off: null };
+    } else {
+      const s = (m.track ??= prev && prev.acc <= 60 ? { at: { lat: prev.lat, lon: prev.lon, acc: prev.acc, since: m.spot?.ts || prev.ts, ts: prev.ts, w: 0.01, sure: true, votes: 1 }, heard: prev.ts } : {});
+      if (from === 'app') s.app = now;
+      s.hurry = !!m.sos;
+      const { out, was, left, came, same } = this.trace(m, s, fix, from);
+      m.loc = { lat: +out.lat.toFixed(6), lon: +out.lon.toFixed(6), ts: out.ts, acc: out.acc, spd: out.spd, mv: out.mv, ...own, ...(!out.go && { hdg: null }) };
+      turned = left || came || !!m.spot?.go !== out.go;
+      if (left && was.ts - was.since >= 5 * MIN) {
+        const name = m.place && this.places.get(m.place)?.name;
+        m.spot = { ...m.spot, off: { ts: was.ts, ...(name && { place: name }) } };
+      }
+      if (out.go) m.spot = { ...m.spot, go: 1 };
+      else if (turned) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: s.at.since, off: m.spot?.off || null, ...(m.place && m.spot?.in && { in: m.spot.in }) };
+      this.fence(m, { quiet: !prev || same, sure: !out.go && from !== 'rare' });
     }
-    m.loc = loc;
-    if (m.lost && loc.ts > m.lost.at) m.lost = null;                    // an older one, sent late, doesn't mean that all is well
 
-    const before = m.place;
-    if (exact) {
-      this.remember(m, loc);
-      this.fence(m, !prev);
-    }
-    const s = m.saved;
-    if (!s || before !== m.place || loc.ts - s.ts > 30e3 || dist(s, loc) > 100) this.save(m);
-
+    if (turned || before !== m.place || !m.savedAt || now - m.savedAt > (m.spot?.go ? 30e3 : 5 * MIN)) this.save(m);
+    const { loc } = m, same = prev && prev.lat === loc.lat && prev.lon === loc.lon && prev.mv === loc.mv && before === m.place;
+    if (same && now - (m.shown || 0) < 4000) return;                    // nothing new to see
+    m.shown = now;
     this.cast({ t: 'loc', id: m.id, loc, place: m.place, bg: !!m.ot && !!m.pinged, lost: m.lost?.why || null, ...this.stay(m) });
-    if (loc.bat !== null && loc.bat <= 15 && !loc.chg && prev && (prev.bat === null || prev.bat > 15)) this.happen('battery', m, { bat: loc.bat }, loc.ts);
+    if (loc.bat !== null && loc.bat <= 15 && !loc.chg && prev && (prev.bat === null || prev.bat > 15)) this.happen('battery', m, { bat: loc.bat }, fix.ts);
   }
 
-  /** Keep a point of the route: one per 25 m while moving, one per 10 minutes at rest. */
-  remember(m, p) {
+  /** Does the app in the background report for them? Then a page that is open on the same phone, or on a computer, has nothing to add. */
+  covered(m) { return !!m.line && !m.lost && Date.now() - (m.track?.app || 0) < 14 * MIN && this.ctx.getWebSockets('bg:' + m.id).length > 0; }
+
+  /**
+   * One more position goes through the filter `s`, and what comes out of it into
+   * the route: when they came somewhere, when they left, and the way in between.
+   */
+  trace(m, s, fix, from) {
+    const was = s.at && { ...s.at }, went = !!s.go, before = s.heard || 0, out = steady(s, fix, from);
+    if (s.undo) this.unremember(m, s.undo, before);                     // they had not left after all
+    s.undo = 0;
+    const same = !!was && s.at.since === was.since;                     // still the same stay, even if it turned out to be a street away
+    const came = !out.go && (!same || went || dist(was, s.at) > 25), left = !!was && !went && (out.go || (!same && s.at.since >= was.ts));
+    if (left) {
+      this.sql.exec('UPDATE route SET lat = ?, lon = ? WHERE mid = ? AND ts = ?', was.lat, was.lon, m.id, was.since);   // by now it is clearer where that was
+      this.remember(m, was, true);
+    }
+    if (out.go) this.remember(m, out);
+    else if (came) {
+      if (went) this.unremember(m, s.at.since, fix.ts);                 // it took a moment to see that they had stopped
+      this.remember(m, { ...out, ts: s.at.since }, true);
+    }
+    return { out, was, left, came, same: same && !went && !out.go };
+  }
+
+  /** Keep a point of the route: one per 25 m while moving, and with `sure` the beginning and the end of every stop. */
+  remember(m, p, sure) {
     if (m.prefs.route === false || p.acc > SHARP) return;
     if (!this.tail.has(m.id)) {
       this.tail.set(m.id, this.sql.exec('SELECT ts, lat, lon FROM route WHERE mid = ? ORDER BY ts DESC LIMIT 1', m.id).toArray()[0] || null);
     }
     const last = this.tail.get(m.id), dt = last ? p.ts - last.ts : Infinity;
-    if (last && dt >= 0 && dt < 10 * MIN && !(dt >= 10e3 && dist(last, p) >= 25)) return;
-    this.sql.exec('INSERT OR REPLACE INTO route (mid, ts, lat, lon, spd) VALUES (?, ?, ?, ?, ?)', m.id, p.ts, p.lat, p.lon, p.spd);
-    if (dt > 0) this.tail.set(m.id, { ts: p.ts, lat: p.lat, lon: p.lon });
+    if (!sure && last && dt >= 0 && dt < 10 * MIN && !(dt >= 10e3 && dist(last, p) >= 25)) return;
+    this.sql.exec('INSERT OR REPLACE INTO route (mid, ts, lat, lon, spd) VALUES (?, ?, ?, ?, ?)', m.id, p.ts, p.lat, p.lon, p.spd || null);
+    if (dt >= 0) this.tail.set(m.id, { ts: p.ts, lat: p.lat, lon: p.lon });
+  }
+
+  unremember(m, from, to) {
+    this.sql.exec('DELETE FROM route WHERE mid = ? AND ts >= ? AND ts <= ?', m.id, from, to);
+    this.tail.delete(m.id);
+  }
+
+  /**
+   * Older than that goes. A stay that began earlier and lasted longer only
+   * loses its first part: from then on it counts as begun at that moment.
+   */
+  trim(m, limit) {
+    const old = this.sql.exec('SELECT ts, lat, lon FROM route WHERE mid = ? AND ts < ? ORDER BY ts DESC LIMIT 1', m.id, limit).toArray()[0];
+    if (!old) return;
+    const [next] = this.points(m, limit, Infinity, 1);
+    this.sql.exec('DELETE FROM route WHERE mid = ? AND ts < ?', m.id, limit);
+    if (next && next.ts > limit && dist(old, next) <= AROUND) this.sql.exec('INSERT OR REPLACE INTO route (mid, ts, lat, lon, spd) VALUES (?, ?, ?, ?, NULL)', m.id, limit, old.lat, old.lon);
+    this.tail.delete(m.id);
+  }
+
+  /** The route between two moments, up to where they are now. */
+  points(m, from, to, most = 1e5) {
+    const list = this.sql.exec('SELECT ts, lat, lon, spd FROM route WHERE mid = ? AND ts >= ? AND ts <= ? ORDER BY ts LIMIT ?', m.id, from, Math.min(to, 9e15), most).toArray();
+    const { loc } = m, end = list.at(-1)?.ts ?? 0;
+    if (list.length < most && loc && m.mode === 'precise' && loc.ts > end && loc.ts >= from && loc.ts <= to) list.push({ ts: loc.ts, lat: loc.lat, lon: loc.lon, spd: loc.spd || null });
+    return list;
   }
 
   forget(m) {
@@ -421,26 +492,54 @@ export class Group extends DurableObject {
     this.tail.delete(m.id);
   }
 
-  /** Notice arrivals and departures. `quiet` sets the place without telling anyone. */
-  fence(m, quiet) {
-    const loc = m.loc;
+  /** Nothing about where they are, or were a moment ago, may stay. */
+  blank(m) { Object.assign(m, { loc: null, spot: null, place: null, track: null, due: null }); }
+
+  /**
+   * Arrivals and departures. The map shows them at once, but friends are told
+   * only when it is certain: they have stopped there, or two minutes have
+   * passed. Whoever only drives past, or is back before that, has neither
+   * arrived nor left. The time that is told is always when it really happened.
+   * `quiet`: they have not moved, it has only become clearer where they are.
+   */
+  fence(m, { quiet, sure }) {
+    const { loc } = m;
     let here = m.place && this.places.get(m.place);
     if (!here) m.place = null;
-    if (here && dist(loc, here) > here.r + Math.max(50, Math.min(loc.acc, 250))) {
+    if (here && dist(loc, here) > here.r + Math.max(30, Math.min(loc.acc, 100))) {
+      const came = m.spot.in;
       m.place = null;
-      m.exited = { id: here.id, ts: loc.ts };
-      m.spot.off = { ts: loc.ts, place: here.name };
       delete m.spot.in;
-      this.happen('leave', m, { place: here.name, icon: here.icon }, loc.ts);
+      if (quiet || m.due?.type === 'arrive') m.due = null;
+      else {
+        m.spot.off = { ts: loc.ts, place: here.name };
+        m.due = { type: 'leave', id: here.id, name: here.name, icon: here.icon, ts: loc.ts, came };
+      }
       here = null;
     }
-    if (here || loc.acc > SHARP || loc.spd > 6) return;                // still there, too vague, or just driving past
-    const near = [...this.places.values()].map((p) => [dist(loc, p), p]).filter(([d, p]) => d <= p.r).sort((a, b) => a[0] - b[0])[0];
-    if (!near) return;
-    m.place = near[1].id;
-    m.spot.in = loc.ts;
-    const bounced = m.exited?.id === m.place && loc.ts - m.exited.ts < 5 * MIN;
-    if (!quiet && !bounced) this.happen('arrive', m, { place: near[1].name, icon: near[1].icon }, loc.ts);
+    if (!here && loc.acc <= SHARP && !(loc.spd > 6)) {                   // not too vague, and not just driving past
+      const near = [...this.places.values()].map((p) => [dist(loc, p), p]).filter(([d, p]) => d <= p.r).sort((a, b) => a[0] - b[0])[0]?.[1];
+      if (near) {
+        m.place = near.id;
+        if (m.due?.type === 'leave' && m.due.id === near.id) {
+          m.spot.in = m.due.came || loc.ts;
+          m.due = null;
+        } else {
+          if (m.due) this.announce(m);
+          m.spot.in = m.spot.go ? loc.ts : Math.min(loc.ts, m.spot.ts);
+          m.due = quiet ? null : { type: 'arrive', id: near.id, name: near.name, icon: near.icon, ts: m.spot.in };
+        }
+      }
+    }
+    const { due } = m, p = due && this.places.get(due.id);
+    if (due && (loc.ts - due.ts >= DWELL || (due.type === 'arrive' ? sure : p && dist(loc, p) > p.r + 250))) this.announce(m);
+    else if (due && !due.set) { due.set = 1; this.ctx.waitUntil(this.plan()); }
+  }
+
+  announce(m) {
+    const { type, name, icon, ts } = m.due;
+    m.due = null;
+    this.happen(type, m, { place: name, icon }, ts);
   }
 
   // ───────────── events and alerts ─────────────
@@ -661,7 +760,12 @@ export class Group extends DurableObject {
   unplace(id) {
     if (!this.places.delete(id)) return false;
     this.sql.exec('DELETE FROM places WHERE id = ?', id);
-    for (const x of this.members.values()) if (x.place === id) { x.place = null; delete x.spot?.in; this.save(x); }
+    for (const x of this.members.values()) {
+      if (x.place !== id && x.due?.id !== id) continue;
+      if (x.place === id) { x.place = null; delete x.spot?.in; }
+      if (x.due?.id === id) x.due = null;                              // nobody arrives at a place that is gone
+      this.save(x);
+    }
     return true;
   }
 
@@ -683,8 +787,9 @@ export class Group extends DurableObject {
     for (const m of this.members.values()) {
       if (m.mode === 'paused' && m.resume) at.push(m.resume);
       if (m.sos) at.push(m.sos + SOS_ENDS + 1000, m.undo?.next || Infinity);
+      if (m.due) at.push(m.due.ts + DWELL + 1000);
       const t = this.sql.exec('SELECT ts FROM route WHERE mid = ? ORDER BY ts LIMIT 1', m.id).toArray()[0]?.ts;
-      if (t) at.push(Math.max(t + KEEP_ROUTE, now + 10 * MIN));          // in batches, at most ten minutes late
+      if (t) at.push(Math.max(t + (this.days(m) || 1) * DAY, now + 10 * MIN));   // in batches, at most ten minutes late
     }
     const e = this.sql.exec('SELECT ts FROM events ORDER BY id LIMIT 1').toArray()[0]?.ts;
     if (e) at.push(Math.max(e + KEEP_EVENTS, now + 10 * MIN));
@@ -712,7 +817,8 @@ export class Group extends DurableObject {
         this.happen('lapsed', m);
         this.alert('lapsedMine', m, {}, m.id);
       } else this.insist(m);
-      this.sql.exec('DELETE FROM route WHERE mid = ? AND ts < ?', m.id, now - KEEP_ROUTE);
+      if (m.due && now - m.due.ts >= DWELL) { this.announce(m); this.save(m); }
+      this.trim(m, now - (this.days(m) || 1) * DAY);
     }
     this.sql.exec('DELETE FROM events WHERE ts < ?', now - KEEP_EVENTS);
     this.sql.exec('DELETE FROM tickets WHERE expires < ?', now);
@@ -728,16 +834,16 @@ export class Group extends DurableObject {
     m.sos = 0;
     m.undo = null;
     for (const ws of this.ctx.getWebSockets('bg:' + m.id)) if (ws.deserializeAttachment()?.v >= 2) say(ws, { type: 'calm' });
-    if (u?.mode === 'paused' && !(u.resume && u.resume <= Date.now())) Object.assign(m, { mode: 'paused', back: u.back, resume: u.resume, loc: null, spot: null, place: null });
+    if (u?.mode === 'paused' && !(u.resume && u.resume <= Date.now())) { Object.assign(m, { mode: 'paused', back: u.back, resume: u.resume }); this.blank(m); }
     else if (u?.mode === 'approx' || (u?.mode === 'paused' && u.back === 'approx')) this.blur(m);
-    if (u?.fake) Object.assign(m, { fake: u.fake, loc: null, spot: null, place: null });
+    if (u?.fake) { m.fake = u.fake; this.blank(m); }
     this.save(m);
     this.cast({ t: 'member', m: this.view(m) });
     this.tell(m.id, { t: 'me', me: this.self(m) });
   }
 
   blur(m) {
-    Object.assign(m, { mode: 'approx', back: null, resume: 0, place: null });
+    Object.assign(m, { mode: 'approx', back: null, resume: 0, place: null, track: null, due: null });
     if (!m.loc) return;
     Object.assign(m.loc, coarse(m.loc), { acc: 1000, spd: null, hdg: null, mv: null });
     m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: m.loc.ts };
@@ -786,7 +892,7 @@ export class Group extends DurableObject {
       lat: body.lat, lon: body.lon, acc: body.acc, hdg: body.cog, bat: body.batt,
       ts: live ? Date.now() - (num(body.age, 0, 600) ? body.age * 1000 : 0) : body.tst * 1000 + off,
       spd: num(body.vel, 0, 500) ? body.vel / 3.6 : undefined,
-      chg: body.bs === 2 || body.bs === 3 ? true : body.bs === 1 ? false : undefined,
+      chg: body.bs === 2 || body.bs === 3 ? true : body.bs === 1 ? false : undefined, mot: body.mot,
     }, true);
     if (first) {
       this.save(m);
@@ -814,40 +920,6 @@ export class Group extends DurableObject {
   }
 }
 
-/**
- * Walking, running, cycling or driving, judged from the speed of the last
- * minutes. Starts from the last known answer, since this object sleeps between reports.
- */
-export function gait(m, loc, prev) {
-  const g = (m.gait ??= { v: null, raw: [], peak: { car: 9, bike: 5 }[prev?.mv] || 0, at: prev?.ts || 0, last: prev?.mv ? prev.ts : 0, mode: prev?.mv || null, car: 0 });
-  let dt = prev ? (loc.ts - prev.ts) / 1000 : 0;
-  const still = (ms) => { if (loc.ts - g.last > ms) Object.assign(g, { mode: null, peak: 0, car: 0 }); return g.mode; };
-  let v = loc.spd;
-  if (v === null) {                                                      // browsers often give no speed: work it out over some seconds
-    g.sure = g.v !== null && loc.ts - g.seen < 10e3;                     // the last answer, while it is this young
-    if (loc.acc > 60) return still(MIN);
-    const from = g.from ??= prev?.acc <= 60 ? prev : loc;
-    dt = (loc.ts - from.ts) / 1000;
-    if (dt < 4) return still(MIN);
-    const d = dist(from, loc), went = d > Math.max(10, loc.acc * 0.6);
-    if (!went && dt < 25) { g.sure = false; return still(MIN); }         // slow or standing: too early to tell which
-    g.from = loc;
-    if (dt > 180) { g.sure = false; return still(MIN); }
-    v = went ? d / dt : 0;
-  } else g.from = loc;
-  Object.assign(g, { seen: loc.ts, sure: true });
-  if (dt > 20) Object.assign(g, { raw: [], v: null });
-  const was = g.raw.at(-1);
-  if (dt >= 0.8 && dt <= 4 && v > 4 && was > 1 && (v - was) / dt > 1.4 && g.v > 3) g.car = loc.ts;   // nobody pedals off like that
-  g.raw = [...g.raw.slice(-2), v];
-  const middle = [...g.raw].sort((a, b) => a - b)[(g.raw.length - 1) >> 1];   // so one wild reading is not a car
-  g.v = !(g.v > 0.55) ? middle : g.v * 0.5 + middle * 0.5;
-  if (g.v >= g.peak || loc.ts - g.at > 150e3) { g.peak = g.v; g.at = loc.ts; }
-  if (g.v <= 0.55) return still(g.mode === 'car' ? 100e3 : 20e3);        // a red light is not an arrival
-  g.last = loc.ts;
-  return (g.mode = g.peak > 8.3 || loc.ts - g.car < 180e3 ? 'car' : g.peak > 4.1 ? 'bike' : g.v > 2.2 ? 'run' : 'walk');
-}
-
 const photo = (p) => (typeof p === 'string' && p.length <= 40000 && PHOTO.test(p) ? p : null);
 const say = (ws, msg) => { try { ws.send(JSON.stringify(msg)); } catch { /* closing */ } };
 const shut = (ws, code, why) => { try { ws.close(code, why); } catch { /* already closed */ } };
@@ -871,7 +943,9 @@ const ACTIONS = {
     if (d.lang === 'el' || d.lang === 'en') m.lang = d.lang;
     if (d.prefs && typeof d.prefs === 'object') {
       for (const k of ['places', 'checkins', 'route']) if (typeof d.prefs[k] === 'boolean') m.prefs[k] = d.prefs[k];
+      if (d.prefs.days === 1 || d.prefs.days === LONG) m.prefs.days = d.prefs.days;
       if (m.prefs.route === false) g.forget(m);
+      else if (m.prefs.days !== LONG) g.trim(m, Date.now() - DAY);
     }
     g.save(m);
     g.cast({ t: 'member', m: g.view(m) });
@@ -891,12 +965,13 @@ const ACTIONS = {
       return g.tell(m.id, { t: 'me', me: g.self(m) });
     }
     if (mode === 'paused') {
-      Object.assign(m, { mode, back, resume, loc: null, spot: null, place: null });
+      Object.assign(m, { mode, back, resume });
+      g.blank(m);
     } else if (mode === m.mode) {
       return g.tell(m.id, { t: 'me', me: g.self(m) });
     } else if (mode === 'approx') g.blur(m);
     else {
-      if (m.mode === 'approx') m.loc = m.spot = null;                    // wait for a real position
+      if (m.mode === 'approx') g.blank(m);                               // wait for a real position
       Object.assign(m, { mode: 'precise', back: null, resume: 0 });
     }
     g.save(m);
@@ -948,10 +1023,10 @@ const ACTIONS = {
     m.sos = Date.now();
     m.fake = null;                                                       // an SOS always shows the real spot
     if (m.mode !== 'precise') {                                          // being found matters more than hiding
-      m.loc = m.spot = null;
+      g.blank(m);
       Object.assign(m, { mode: 'precise', back: null, resume: 0 });
     }
-    if (d.loc) g.locate(m, d.loc, false);
+    if (d.loc) g.locate(m, d.loc, false, true);
     g.save(m);
     g.cast({ t: 'member', m: g.view(m) });
     g.tell(m.id, { t: 'me', me: g.self(m) });
@@ -1028,7 +1103,7 @@ const ACTIONS = {
       if (!(m.owner || m.mayfake) || m.sos || !num(d.lat, -90, 90) || !num(d.lon, -180, 180)) return;
       m.fake = { lat: +d.lat.toFixed(6), lon: +d.lon.toFixed(6), at: Date.now(), bat: m.loc?.bat ?? null };
     }
-    m.loc = m.spot = m.place = null;
+    g.blank(m);
     g.save(m);
     g.cast({ t: 'member', m: g.view(m) });
     g.tell(m.id, { t: 'me', me: g.self(m) });
@@ -1045,17 +1120,29 @@ const ACTIONS = {
     say(ws, { t: 'nudged', to: to.id, ok: open || sent > 0, why: open || sent ? '' : 'silent' });
   },
 
+  /**
+   * Where somebody has been between two moments, by default since yesterday at
+   * this time. It goes back as far as they have agreed to, and for others never
+   * further than to when they joined. The last point before that and the first
+   * one after it come along: they say how long somebody had been there already.
+   */
   route(g, m, d, ws) {
-    const of = g.members.get(d.of);
+    const of = g.members.get(d.of), now = Date.now();
     if (!of) return;
-    let pts = [];
-    if (of === m || of.mode === 'precise') {
-      pts = g.sql.exec('SELECT ts, lat, lon, spd FROM route WHERE mid = ? AND ts > ? ORDER BY ts', of.id, Date.now() - KEEP_ROUTE)
-        .toArray().map((r) => [r.ts, r.lat, r.lon, r.spd]);
-      const step = Math.ceil(pts.length / 1500);
-      if (step > 1) pts = pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
+    const days = g.days(of), first = Math.max(now - days * DAY, of === m ? 0 : m.joined);
+    const from = Math.max(num(d.from, 1, now) ? d.from : now - DAY, first), to = num(d.to, from, now) ? d.to : now;
+    let pts = [], open = true;                                          // open: the last one is the last there is
+    if (days && (of === m || of.mode === 'precise')) {
+      pts = g.points(of, from, to);
+      const next = to < now && g.points(of, to + 1, now, 1)[0], prev = g.sql.exec('SELECT ts, lat, lon, spd FROM route WHERE mid = ? AND ts < ? ORDER BY ts DESC LIMIT 1', of.id, from).toArray()[0];
+      if (next) { pts.push(next); open = false; }
+      if (prev && prev.ts >= first) pts.unshift(prev);
+      else if (prev && pts[0]?.ts > from && dist(prev, pts[0]) <= AROUND) pts.unshift({ ...prev, ts: from, spd: null });   // they were there already
+      const step = Math.ceil(pts.length / 1500), stay = (a, b) => a && b && b.ts - a.ts >= MIN;
+      if (step > 1) pts = pts.filter((p, i) => i % step === 0 || i === pts.length - 1 || stay(pts[i - 1], p) || stay(p, pts[i + 1]));
+      pts = pts.map((p) => [p.ts, p.lat, p.lon, p.spd]);
     }
-    say(ws, { t: 'route', of: of.id, off: of.prefs.route === false, pts });
+    say(ws, { t: 'route', of: of.id, from, to, days, off: !days, open, pts });
   },
 
   push(g, m, d, ws, at) {

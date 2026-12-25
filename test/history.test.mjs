@@ -1,0 +1,142 @@
+// The history: how long it is kept, who sees how much of it, and that a stay keeps its length.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Cloud, crew, at, stroll, clock, MIN, HOUR, DAY } from './cloud.mjs';
+import { segments, dist } from '../public/geo.js';
+
+const HOME = [39.36, 22.94], WORK = [39.366, 22.948], CAFE = [39.3555, 22.9445];
+const near = (a, b, slack, why) => assert.ok(Math.abs(a - b) <= slack, `${why}: ${(a / MIN).toFixed(1)} instead of ${(b / MIN).toFixed(1)} minutes`);
+
+/** Still here: a position every ten minutes, as a phone in a drawer sends them. */
+async function sit(cloud, p, spot, ms) { for (let t = 0; t < ms; t += 10 * MIN) { await p.say('loc', at(...spot)); await cloud.pass(10 * MIN); } await p.say('loc', at(...spot)); }
+/** What `who` is shown of `of`, as stops and trips. */
+async function story(who, of, from, to) { await who.say('route', { of: of.id, from, to }); const r = who.last('route'); return { ...r, list: segments(r.pts, r.open ? clock() : r.pts.at(-1)?.[0]) }; }
+
+/** Nikos: two nights and days between home, work and a café, while Anna is in the group. */
+async function week(cloud, p, days) {
+  const log = [];
+  for (let d = 0; d < days; d++) {
+    const a = clock(); await sit(cloud, p, HOME, 9 * HOUR); await stroll(cloud, p, HOME, WORK, 6); log.push(['home', a, clock()]);
+    const b = clock(); await sit(cloud, p, WORK, 8 * HOUR); await stroll(cloud, p, WORK, CAFE, 6); log.push(['work', b, clock()]);
+    const c = clock(); await sit(cloud, p, CAFE, 5 * HOUR); await stroll(cloud, p, CAFE, HOME, 6); log.push(['café', c, clock()]);
+  }
+  return log;
+}
+
+test('one day is kept, and five only for whoever has agreed to it', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  assert.equal(nikos.state.me.prefs.days, 0, 'not asked yet');
+  assert.equal(anna.sees(nikos).days, 1, 'so it is one day');
+  await week(cloud, nikos, 2);
+  const oldest = () => cloud.sql(nikos.seat.gid, 'SELECT MIN(ts) AS t FROM route WHERE mid = ?', nikos.id)[0].t;
+  assert.ok(clock() - oldest() <= DAY + 11 * MIN, `kept for ${((clock() - oldest()) / HOUR).toFixed(1)} hours`);
+
+  await nikos.say('me', { prefs: { days: 5 } });
+  assert.equal(nikos.me.prefs.days, 5);
+  assert.equal(anna.sees(nikos).days, 5, 'friends know how far back they may look');
+  await week(cloud, nikos, 6);
+  assert.ok(clock() - oldest() <= 5 * DAY + 11 * MIN && clock() - oldest() > 4.5 * DAY, `kept for ${((clock() - oldest()) / DAY).toFixed(2)} days`);
+  assert.ok((await story(anna, nikos, clock() - 4.5 * DAY, clock() - 4 * DAY)).list.length > 0, 'four days ago can be seen');
+
+  await nikos.say('me', { prefs: { days: 1 } });
+  assert.ok(clock() - oldest() <= DAY + MIN, 'and with one day the rest is gone at once');
+  await nikos.say('me', { prefs: { days: 400 } });
+  assert.equal(nikos.me.prefs.days, 1, 'nothing else can be chosen');
+  await nikos.say('me', { prefs: { route: false } });
+  assert.equal(cloud.sql(nikos.seat.gid, 'SELECT COUNT(*) AS n FROM route WHERE mid = ?', nikos.id)[0].n, 0);
+  assert.equal(anna.sees(nikos).days, 0);
+});
+
+test('whoever joins has read that it is five days; an older app that says nothing about it gets one', async () => {
+  const cloud = new Cloud(), [anna] = await crew(cloud, 'Άννα'), { code } = anna.state.group;
+  for (const [days, want] of [[5, 5], [undefined, 0], [30, 0], ['5', 0]]) {
+    const { body } = await cloud.fetch('/api/join', { body: { code, name: `Χ${days}`, lang: 'el', days } });
+    assert.equal(cloud.group(body.gid).members.get(body.mid).prefs.days || 0, want, `days: ${days}`);
+  }
+  const { body } = await cloud.fetch('/api/groups', { body: { group: 'Νέα', name: 'Εύα', lang: 'el', days: 5 } });
+  assert.equal(cloud.group(body.gid).members.get(body.mid).prefs.days, 5, 'also for whoever starts a group');
+});
+
+test('nobody sees where others were before they joined', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await sit(cloud, nikos, HOME, 3 * HOUR); await stroll(cloud, nikos, HOME, CAFE); await sit(cloud, nikos, CAFE, HOUR);
+  const { code } = anna.state.group, { body } = await cloud.fetch('/api/join', { body: { code, name: 'Εύα', lang: 'el' } });
+  const { Person } = await import('./cloud.mjs'), eva = new Person(cloud, { ...body, name: 'Εύα' }), joined = clock();
+  await eva.open();
+  await sit(cloud, nikos, CAFE, HOUR);
+  const seen = await story(eva, nikos), all = await story(anna, nikos);
+  assert.equal(all.list.filter((s) => s.kind === 'stop').length, 2, 'Anna sees both stops');
+  assert.ok(seen.pts.every(([ts]) => ts >= joined), 'a point from before they joined');
+  assert.ok(seen.pts.every(([, lat, lon]) => dist({ lat, lon }, { lat: HOME[0], lon: HOME[1] }) > 200), 'the home from before they joined');
+  assert.equal(seen.list.length, 1);
+  near(seen.list[0].end - seen.list[0].start, HOUR, 2 * MIN, 'at the café since they joined');
+  await eva.say('route', { of: nikos.id, from: joined - DAY, to: joined - MIN });
+  assert.equal(eva.last('route').pts.filter(([ts]) => ts < joined).length, 0, 'asking for it doesn\'t help');
+});
+
+test('a stay keeps its length over midnight, and when it began before what is kept', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.say('me', { prefs: { days: 5 } });
+  await sit(cloud, nikos, CAFE, 2 * HOUR); await stroll(cloud, nikos, CAFE, HOME);
+  const came = clock(); await sit(cloud, nikos, HOME, 40 * HOUR); const left = clock();
+  await stroll(cloud, nikos, HOME, WORK); await sit(cloud, nikos, WORK, HOUR);
+  const noon = came + 18 * HOUR, day = await story(anna, nikos, noon, noon + 12 * HOUR), [s] = day.list;   // nothing has happened in these hours
+  assert.equal(day.list.length, 1, JSON.stringify(day.list));
+  near(s.start, came, 2 * MIN, 'came'); near(s.end, left, 11 * MIN, 'left');
+
+  await nikos.say('me', { prefs: { days: 1 } });
+  const one = await story(anna, nikos);
+  assert.deepEqual(one.list.map((x) => x.kind), ['stop', 'trip', 'stop']);
+  assert.ok(one.pts[0][0] >= clock() - DAY - 1000, 'older than a day');
+  near(one.list[0].start, clock() - DAY, 2 * MIN, 'at home when the day begins');
+  await sit(cloud, nikos, WORK, 3 * DAY);
+  const long = await story(anna, nikos);
+  assert.equal(long.list.length, 1);
+  near(long.list[0].end - long.list[0].start, DAY, 12 * MIN, 'three days at work, and one of them can be seen');
+  assert.ok(cloud.sql(nikos.seat.gid, 'SELECT MIN(ts) AS t FROM route')[0].t >= clock() - DAY - 11 * MIN, 'and nothing older is on the disk');
+});
+
+test('paused, rough or without a history: nobody else sees a route', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await sit(cloud, nikos, HOME, HOUR); await stroll(cloud, nikos, HOME, CAFE); await sit(cloud, nikos, CAFE, HOUR);
+  assert.equal((await story(anna, nikos)).list.length, 3);
+  for (const mode of ['paused', 'approx']) {
+    await nikos.say('mode', { mode });
+    assert.deepEqual((await story(anna, nikos)).pts, [], mode);
+    assert.ok((await story(nikos, nikos)).list.length >= 3, 'they still see their own');
+    await nikos.say('mode', { mode: 'precise' });
+  }
+  await nikos.say('me', { prefs: { route: false } });
+  const none = await story(anna, nikos);
+  assert.deepEqual([none.pts, none.off], [[], true]);
+});
+
+test('a long day on the road is thinned out, but no stop gets lost', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), start = clock();
+  const spot = (i) => [HOME[0] + 0.02 * i, HOME[1]];
+  for (let i = 0; i < 8; i++) { await sit(cloud, nikos, spot(i), 20 * MIN); await stroll(cloud, nikos, spot(i), spot(i + 1), 8); }
+  await sit(cloud, nikos, spot(8), 20 * MIN);
+  const { list, pts } = await story(anna, nikos, start), stored = cloud.sql(nikos.seat.gid, 'SELECT COUNT(*) AS n FROM route')[0].n;
+  assert.ok(stored > 600, `only ${stored} points`);
+  assert.ok(pts.length <= 1600);
+  assert.equal(list.filter((s) => s.kind === 'stop').length, 9);
+  for (const s of list.filter((x) => x.kind === 'stop')) near(s.end - s.start, 20 * MIN, 3 * MIN, 'a stop');
+});
+
+test('what a phone kept while it was offline fills in the way, also when it comes after the news', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.listen();
+  const say = (lat, lon, ts, vel, acc = 8) => ({ _type: 'location', lat, lon, acc, tst: ts / 1000, vel });
+  for (let i = 0; i < 6; i++) { await nikos.report(say(...HOME, clock(), 0)); await cloud.pass(MIN); }
+  const queue = [], left = clock(), steps = 900;                           // no signal from here on
+  for (let i = 1; i <= steps; i++) queue.push(say(HOME[0] + (WORK[0] - HOME[0]) * i / steps, HOME[1] + (WORK[1] - HOME[1]) * i / steps, left + i * 1000, 3.9));
+  for (let i = 1; i <= 40; i++) queue.push(say(WORK[0] + (i % 9 === 4 ? 0.0025 : 0), WORK[1], left + (steps + i * 30) * 1000, i % 9 === 4 ? null : 0, i % 9 === 4 ? 60 : 12));   // and there wifi has its own ideas
+  await cloud.pass((steps + 1300) * 1000);
+  await nikos.report(say(...WORK, clock(), 0));                            // the newest one first
+  for (let i = 0; i < queue.length; i += 200) await nikos.report(queue.slice(i, i + 200));
+  await cloud.pass(5 * MIN); await nikos.report(say(...WORK, clock(), 0));
+  const { list } = await story(anna, nikos);
+  assert.deepEqual(list.map((s) => s.kind), ['stop', 'trip', 'stop'], JSON.stringify(list));
+  assert.ok(list[1].m > 850 && list[1].m < 1150, `${Math.round(list[1].m)} m on the way`);
+  near(list[2].end - list[2].start, 1300e3 + 5 * MIN, 2 * MIN, 'at work since then');
+});

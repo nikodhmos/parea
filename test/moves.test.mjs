@@ -1,0 +1,78 @@
+// Standing still, walking, cycling, driving: what friends see, against where somebody really was.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { MIN } from './cloud.mjs';
+import { Day, HOME, spot } from './walks.mjs';
+import { live, worst, told } from './live.mjs';
+
+const HOUSE = ['Σπίτι', HOME, 100], CASES = [['app', true], ['app', false], ['page', true], ['tracks', true]];
+const share = (saw, f) => saw.filter(f).length / Math.max(1, saw.length);
+/** While they were on the way, without the first seconds: nobody can know at once. */
+const during = (r, leg, late = 40) => r.saw.filter((s) => s.t >= leg.from + late && s.t < leg.to);
+const near = (a, b, s, why) => assert.ok(Math.abs(a - b) <= s, `${why}: ${Math.round(a)} instead of ${Math.round(b)}`);
+
+for (const [kind, watched] of CASES) {
+  test(`at home for two hours (${kind}${watched ? '' : ', nobody looks'}): stays at one spot, does not move, has not left`, async () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const r = await live(new Day(seed).stay(2 * 3600), kind, { seed, watched, places: [HOUSE] }), say = `${kind} ${seed} ${JSON.stringify(told(r))}`;
+      const calm = r.saw.filter((s) => s.t > (watched ? 300 : 2500));       // the first minutes indoors may be a guess; an old app at rest is asked every ten
+      assert.ok(worst(calm, 0.99) <= (kind === 'tracks' ? 80 : 50), `away from where they are: ${say}`);
+      assert.ok(share(calm, (s) => s.m.loc?.mv) <= 0.004, `moves while sitting: ${say}`);
+      assert.deepEqual(r.news.filter((n) => n.t > 300), [], `news about nothing: ${say}`);
+      assert.deepEqual([r.story.length, r.story[0]?.kind], [1, 'stop'], `history: ${say}`);
+      near((r.story[0].end - r.story[0].start) / MIN, 120 - (r.saw.find((s) => s.m.loc)?.t || 0) / 60, 12, `minutes at home, ${say}`);
+    }
+  });
+}
+
+const TRIPS = [['walk', 700, 4], ['walk', 900, 5.5], ['run', 1800, 10], ['bike', 3000, 17], ['car', 6000, 48]];
+for (const [how, m, kmh] of TRIPS) {
+  test(`${how} at ${kmh} km/h: shown as that, on the right street, and one trip in the history`, async () => {
+    for (const kind of ['app', 'page']) for (const seed of [1, 2, 3]) {
+      const day = new Day(seed).stay(900).go(how, m, kmh, { lights: how === 'car' }).stay(900), r = await live(day, kind, { seed });
+      const way = during(r, day.legs[1]), say = `${kind} ${seed} ${JSON.stringify(told(r))}`, is = (k) => share(way, (s) => s.m.loc.mv === k);
+      assert.ok(is(how) >= 0.85, `${Math.round(is(how) * 100)}% ${how}: ${say}`);
+      if (how === 'walk') assert.equal(is('bike') + is('car'), 0, `wheels at ${kmh} km/h: ${say}`);
+      assert.ok(worst(way, 0.95) <= 25 + 8 * kmh / 3.6, `off the road: ${say}`);
+      assert.deepEqual(r.story.map((s) => s.kind), ['stop', 'trip', 'stop'], `history: ${say}`);
+      near(r.story[1].m, m, m * 0.3 + 100, `metres, ${say}`);
+    }
+  });
+}
+
+test('arrivals and departures: each once, and with the time when it happened', async () => {
+  for (const kind of ['app', 'page', 'tracks']) for (const seed of [1, 2, 3]) {
+    const day = new Day(seed).stay(1200).go('walk', 700, 5).stay(2400), there = day.at(day.now);
+    day.go('car', 2500, 40).stay(900);
+    const r = await live(day, kind, { seed, places: [HOUSE, ['Καφέ', spot(there.x, there.y), 80]] }), say = `${kind} ${seed} ${JSON.stringify(told(r))}`;
+    // The way may lead back past the door: what counts is the last time they left, and the time they came to stay.
+    const far = (p, q) => Math.hypot(p.x - q.x, p.y - q.y), last = (f, to) => day.s.slice(0, to).findLastIndex(f) + 1, [, walk, sit] = day.legs;
+    const out = last((p) => far(p, { x: 0, y: 0 }) <= 100, walk.to), come = last((p) => far(p, there) > 80, sit.to), gone = day.s.findIndex((p, i) => i > sit.to && far(p, there) > 80);
+    const list = r.news.filter((n) => n.t > 60), slack = kind === 'tracks' ? 1900 : 75;
+    assert.deepEqual(list.map((n) => `${n.type} ${n.place}`), ['leave Σπίτι', 'arrive Καφέ', 'leave Καφέ'], say);
+    near(list[0].t, out, slack, `left home, ${say}`); near(list[1].t, come, slack, `came, ${say}`); near(list[2].t, gone, slack, `left the café, ${say}`);
+  }
+});
+
+test('driving past a place, or taking out the rubbish: no news about it', async () => {
+  for (const kind of ['app', 'page']) for (const seed of [1, 2, 3]) {
+    const by = new Day(seed).stay(600).go('car', 3000, 45, { straight: true }).stay(600), mid = by.at((by.legs[1].from + by.legs[1].to) / 2);
+    const r = await live(by, kind, { seed, places: [['Σχολή', spot(mid.x, mid.y), 120]] });
+    assert.deepEqual(r.news, [], `past it: ${kind} ${seed} ${JSON.stringify(told(r))}`);
+    const bin = new Day(seed).stay(900).go('walk', 60, 4, { straight: true });
+    bin.way += Math.PI;
+    bin.go('walk', 60, 4, { straight: true }).stay(900);
+    const b = await live(bin, kind, { seed, places: [HOUSE] });
+    assert.deepEqual(b.news.filter((n) => n.t > 300), [], `the bin: ${kind} ${seed} ${JSON.stringify(told(b))}`);
+  }
+});
+
+test('the history says how long somebody was where', async () => {
+  for (const kind of ['app', 'page', 'tracks']) for (const seed of [5, 6, 7]) {
+    const day = new Day(seed).stay(3600).go('walk', 800, 5).stay(4 * 3600).go('bike', 2500, 16).stay(1800);
+    const r = await live(day, kind, { seed, watched: false, every: 60 }), say = `${kind} ${seed} ${JSON.stringify(told(r))}`;
+    assert.deepEqual(r.story.map((s) => s.kind), ['stop', 'trip', 'stop', 'trip', 'stop'], say);
+    const mins = r.story.filter((s) => s.kind === 'stop').map((s) => (s.end - s.start) / MIN);
+    [60, 240, 30].forEach((want, i) => near(mins[i], want, 12, `stop ${i + 1}, ${say}`));
+  }
+});

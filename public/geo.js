@@ -30,57 +30,67 @@ export function ring({ lat, lon }, r, n = 64) {
   return out;
 }
 
-const NEAR = 120, STOP = 5 * 6e4, GAP = 20 * 6e4;
+const NEAR = 120, STOP = 5 * 6e4, GAP = 20 * 6e4, REST = 2.5 * 6e4;
 
 /**
- * Turn a day of points [[ts, lat, lon, speed], …] into stops, trips and gaps.
- * A stop is 5 minutes or more within 120 m. A gap is 20 minutes or more
- * without news, ending somewhere else.
+ * Turn points [[ts, lat, lon, speed], …] into stops, trips and gaps. On the way
+ * there is a point every few seconds; whoever stays somewhere has one when they
+ * came and one when they left. A stop is 5 minutes or more within 120 m, a gap
+ * 20 minutes or more without news, ending somewhere else.
  */
 export function segments(pts, now = Date.now()) {
-  const P = pts.map(([ts, lat, lon, spd]) => ({ ts, lat, lon, spd: spd || 0 }));
-  const out = [];
+  const P = [], out = [];
   let trip = null;
+  for (const [ts, lat, lon, spd] of pts) {
+    const p = { ts, lat, lon, spd: spd || 0 }, a = P.at(-1), d = a ? dist(a, p) : 0;
+    // Seen again minutes later, a street further on: they stayed at one of the two. Whoever was on the way has gone on to the second.
+    if (a && ts - a.ts >= STOP && d > NEAR && d < 400) {
+      const b = P.at(-2), passing = b && a.ts - b.ts < GAP && dist(a, b) > NEAR;
+      P.push(passing ? { ...p, ts: a.ts + d * 800 } : { ...a, ts: ts - d * 800 });
+    }
+    P.push(p);
+  }
   const endTrip = (to) => {
-    if (!trip) return;
-    trip.end = to.ts;
-    if (trip.m > 150) out.push(trip);
+    if (trip && trip.m > 150) out.push({ ...trip, end: to.ts });
     trip = null;
   };
-  let i = 0;
-  while (i < P.length) {
-    let j = i;
-    while (j + 1 < P.length && dist(P[i], P[j + 1]) <= NEAR) j++;
-    const last = j === P.length - 1;
-    const end = last ? Math.max(P[j].ts, Math.min(now, P[j].ts + GAP)) : P[j + 1].ts;
-    // Time standing still counts up to the moment they were next seen moving.
-    const stayed = (last ? end : P[j].ts) - P[i].ts;
-    const long = stayed >= STOP || (!last && P[j + 1].ts - P[j].ts >= STOP && dist(P[j], P[j + 1]) < 400);
-    if (long) {
-      endTrip(P[i]);
-      const c = P.slice(i, j + 1);
-      out.push({
-        kind: 'stop', start: P[i].ts, end: last ? end : P[j].ts, open: last,
-        lat: c.reduce((s, p) => s + p.lat, 0) / c.length,
-        lon: c.reduce((s, p) => s + p.lon, 0) / c.length,
-      });
-      if (last) break;
-    }
-    // Walk on from the end of this stop, or one point at a time.
-    const k = long ? j : i;
-    if (k + 1 >= P.length) break;
-    const a = P[k], b = P[k + 1], d = dist(a, b);
+  const move = (a, b) => {
+    const d = dist(a, b);
     if (b.ts - a.ts > GAP && d > 400) {
       endTrip(a);
       out.push({ kind: 'gap', start: a.ts, end: b.ts });
-    } else {
-      trip ||= { kind: 'trip', start: a.ts, m: 0, top: 0 };
-      trip.m += d;
-      trip.top = Math.max(trip.top, b.spd, a.spd);
+      return;
     }
-    i = k + 1;
+    trip ||= { kind: 'trip', start: a.ts, m: 0, top: 0 };
+    trip.m += d;
+    trip.top = Math.max(trip.top, b.spd, a.spd);
+  };
+
+  for (let i = 0; i < P.length;) {
+    let j = i, a = -1, b = -1;                                             // around here until j; from a to b without a move
+    for (; j + 1 < P.length && dist(P[i], P[j + 1]) <= NEAR; j++) {
+      if (P[j + 1].ts - P[j].ts < REST) continue;
+      if (a < 0) a = j;
+      b = j + 1;
+    }
+    const last = P.length - 1, on = Math.max(P[last].ts, Math.min(now, P[last].ts + GAP));
+    if (a < 0 || (b === last ? on : P[b].ts) - P[a].ts < STOP) { a = i; b = j; }          // no long rest, but maybe they are busy around here
+    const end = b === last ? on : P[b].ts;
+    if (end - P[a].ts >= STOP) {
+      for (let k = i; k < a; k++) move(P[k], P[k + 1]);
+      endTrip(P[a]);
+      const c = P.slice(a, b + 1);
+      out.push({
+        kind: 'stop', start: P[a].ts, end, open: b === last,
+        lat: c.reduce((s, p) => s + p.lat, 0) / c.length,
+        lon: c.reduce((s, p) => s + p.lon, 0) / c.length,
+      });
+      i = b;
+    }
+    if (i < last) move(P[i], P[i + 1]);
+    i++;
   }
-  if (trip) endTrip(P[P.length - 1]);
+  if (P.length) endTrip(P[P.length - 1]);
 
   // Two stops in a row at the same spot are one stop.
   return out.reduce((all, s) => {

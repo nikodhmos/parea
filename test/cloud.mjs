@@ -177,7 +177,7 @@ export class Person {
     let m = null;
     for (const d of this.log) {
       const x = d.t === 'state' ? d.members.find((y) => y.id === who.id) : d.t === 'member' && d.m.id === who.id ? d.m : d.t === 'members' ? d.list.find((y) => y.id === who.id) : null;
-      if (x) m = { ...x }; else if (d.t === 'loc' && d.id === who.id && m) Object.assign(m, { loc: d.loc, place: d.place, lost: d.lost ?? null });
+      if (x) m = { ...x }; else if (d.t === 'loc' && d.id === who.id && m) Object.assign(m, { loc: d.loc, place: d.place, lost: d.lost ?? null, since: d.since, off: d.off });
     }
     return m;
   }
@@ -209,6 +209,12 @@ export class Person {
 }
 
 export const at = (lat, lon, o = {}) => ({ lat, lon, acc: 10, ts: clock(), ...o });
+
+/** Somebody with the app open goes from one spot to another, with a position every second as phones send them. Nobody jumps. */
+export async function stroll(cloud, p, [la, lo], [lb, lm], kmh = 5) {
+  const m = Math.hypot((lb - la) * 110540, (lm - lo) * 111320 * Math.cos(la * Math.PI / 180)), v = kmh / 3.6, n = Math.max(1, Math.round(m / v));
+  for (let i = 1; i <= n; i++) { await cloud.pass(1000); await p.say('loc', at(la + (lb - la) * i / n, lo + (lm - lo) * i / n, { spd: v, acc: 6 })); }
+}
 
 /** A group with these people in it, all with the app open. */
 export async function crew(cloud, ...names) {

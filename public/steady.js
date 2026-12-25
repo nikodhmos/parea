@@ -1,0 +1,200 @@
+// Where somebody is, out of what their phone says. Shared by the app and the server.
+//
+// Satellites drift, above all indoors, and wifi sometimes names a street further
+// away and is sure of it. So whoever stands still stays where they are, until
+// there is proof that they are moving: a speed that agrees with the distance, or
+// several positions that agree with each other and not with the old one.
+import { dist } from './geo.js';
+
+const S = 1000, MIN = 60 * S;
+const middle = (l) => { const a = [...l].sort((x, y) => x - y); return a.length ? a[(a.length - 1) >> 1] : null; };
+const mean = (l) => {
+  let w = 0, lat = 0, lon = 0;
+  for (const p of l) { const k = 1 / Math.max(6, p.acc) ** 2; w += k; lat += p.lat * k; lon += p.lon * k; }
+  return { lat: lat / w, lon: lon / w, acc: middle(l.map((p) => p.acc)) };
+};
+/** Measured by satellites, as far as one can tell: only they know a speed. */
+const solid = (f) => (f.spd !== null && f.acc <= 50) || f.acc <= 12;
+
+/**
+ * One more position `f` {lat, lon, acc, ts, spd (m/s) or null}. `s` is what is
+ * remembered from the ones before, plain data; {} at the start. `from`:
+ * 'app' an Android app that also reports what wifi says, 'page' a browser,
+ * 'rare' a phone that reports now and then and means it, 'sos' counts at once.
+ * Returns what to show: {lat, lon, acc, ts, spd, go, mv}: `go` when moving, and
+ * then `mv` says how: walk, run, bike or car. `f.mot` comes from phones that
+ * feel it themselves: 'step' for steps, 'ride' for wheels, 'rest'. If it turns
+ * out that they never left, `s.undo` says since when the rest was a mistake.
+ * During an SOS, `s.hurry`, a new place is believed sooner.
+ */
+export function steady(s, f, from = 'page') {
+  const good = solid(f), gap = s.heard ? f.ts - s.heard : Infinity;
+  s.heard = f.ts;
+  if (!s.at) return settle(s, f, f.ts, good || from === 'rare');
+  if (from === 'sos') return good || !s.at.sure || f.ts - s.at.ts > 5 * MIN ? settle(s, f, f.ts, good) : show(s);
+  s.run = [...(s.run || []).filter((p) => f.ts - p.ts < 90 * S), ...(good ? [f] : [])].slice(-40);
+  if (f.mot) return felt(s, f);
+  return s.go ? moving(s, f, good, gap, from) : still(s, f, good, gap, from);
+}
+
+/** The phone has sorted it out already, with sensors that no server has. */
+function felt(s, f) {
+  if (f.mot !== 'rest') return s.go ? move(s, f) : leave(s, f);
+  if (s.go || dist(s.at, f) > Math.max(25, f.acc)) return settle(s, f, s.go ? s.at.ts : f.ts, true);
+  Object.assign(s.at, { ts: f.ts, sure: true });
+  return show(s);
+}
+
+/** They are here now, and stay until proven otherwise. `sure`: satellites say so, not just wifi. */
+function settle(s, p, since, sure, votes = 1) {
+  if (s.at?.sure) s.was = { ...s.at };
+  Object.assign(s, { at: { lat: p.lat, lon: p.lon, acc: p.acc, since, ts: s.heard, w: 1 / Math.max(6, p.acc) ** 2, sure: !!sure, votes }, go: 0, odd: [], fine: null });
+  return show(s);
+}
+/** They are still where they were before; everything since then was a mistake. */
+function never(s, f, since) {
+  Object.assign(s, { at: { ...s.was, ts: f.ts }, was: null, go: 0, odd: [], fine: null, back: 0, undo: since });
+  return show(s);
+}
+const show = (s) => ({ lat: s.at.lat, lon: s.at.lon, acc: Math.round(s.at.sure ? s.at.acc : Math.max(100, s.at.acc)), ts: s.at.ts, spd: 0, go: false, mv: null });
+
+function still(s, f, good, gap, from) {
+  const { at } = s, d = dist(at, f), near = d <= Math.max(from === 'rare' ? 120 : 0, Math.min(160, Math.max(35, 20 + 1.3 * f.acc) + (at.acc > 40 ? 0.7 * at.acc : 0)));
+  if (near) {
+    if (going(s, f)) return leave(s, f);
+    // A better idea of the same spot, but calmly: nobody wants to see a face crawl.
+    const w = 1 / Math.max(6, f.acc) ** 2, k = w / (Math.min(at.w, 0.12) + w);
+    at.w = Math.min(at.w + w, 0.12);
+    s.fine = s.fine ? { lat: s.fine.lat + (f.lat - s.fine.lat) * k, lon: s.fine.lon + (f.lon - s.fine.lon) * k } : { lat: at.lat + (f.lat - at.lat) * k, lon: at.lon + (f.lon - at.lon) * k };
+    if (dist(at, s.fine) > Math.max(10, at.acc * 0.35)) Object.assign(at, s.fine);
+    if (f.acc < at.acc) at.acc = f.acc * 0.3 + at.acc * 0.7;
+    at.ts = f.ts;
+    at.votes++;
+    if (good) at.sure = true;
+    if (at.sure) s.odd = [];
+    return show(s);
+  }
+  if (from === 'rare' && f.acc <= 200) return settle(s, f, f.ts, true);         // it only speaks up when something has changed
+  // Only a guess by wifi so far: the first satellite fix knows better, and until then most of the votes win.
+  if (!at.sure && (at.votes < 4 || at.ts - at.since < 5 * MIN)) {
+    if (good) return settle(s, f, at.since, true);
+    if (f.acc < 200) {
+      s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < 30 * MIN), f].slice(-60);
+      const l = s.odd.filter((p) => dist(p, f) < Math.max(40, 20 + p.acc));
+      if (l.length > at.votes) return settle(s, mean(l), at.since, false, l.length);
+    }
+    return show(s);
+  }
+  // Somewhere else, says this one. Back at the spot from before? Then the last move was the mistake.
+  if (good && s.was && dist(s.was, f) < Math.max(35, 20 + 1.3 * f.acc) && f.ts - at.since < 15 * MIN) {
+    s.back = (s.back || 0) + 1;
+    if (s.back >= 3) return never(s, f, at.since);
+  } else s.back = 0;
+  if (going(s, f)) return leave(s, f);
+  if (f.acc > 200) return show(s);                                         // a cell tower knows the town, not the street
+  s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < 15 * MIN), f].slice(-30);
+  // Positions that keep agreeing with each other and never with the old one.
+  const l = agree(s.odd, f), long = f.ts - l[0].ts, sats = l.filter(solid);
+  if (gap > 4 * MIN && from === 'page' && f.acc <= 200) return settle(s, f, f.ts, good);   // the page was closed; who knows where they went
+  if (sats.length >= 3 && f.ts - sats[0].ts >= (s.hurry ? 10 : 45) * S) return settle(s, mean(sats), l[0].ts, true);
+  if (l.length >= 3 && long >= 10 * MIN) return settle(s, mean(l), l[0].ts, false, l.length);
+  return show(s);
+}
+
+/** The last ones that are all around the same spot. */
+function agree(list, f) {
+  const out = [];
+  for (const p of [...list].reverse()) { if (dist(p, f) > Math.max(40, 20 + p.acc + f.acc)) break; out.unshift(p); }
+  return out.length ? out : [f];
+}
+
+/**
+ * Proof of moving: satellites give a speed several times in a row, every step
+ * agrees with it, and together they lead away. How far away depends on how
+ * well this phone sees the sky: indoors a position wanders about by itself.
+ */
+function going(s, f) {
+  const l = s.run.filter((p) => f.ts - p.ts <= 45 * S && p.acc <= 40);
+  if (l.at(-1)?.ts !== f.ts) return false;
+  let sum = 0, path = 0;
+  for (let i = l.length - 1; i > 0; i--) {
+    const a = l[i - 1], b = l[i], dt = (b.ts - a.ts) / S, step = dist(a, b), v = Math.max(a.spd ?? 0, b.spd ?? 0);
+    if (a.spd === null || a.spd < 0.6 || b.spd < 0.6 || step > Math.max(8, 2.5 * v * dt + 0.5 * (a.acc + b.acc))) return false;
+    sum += (a.spd + b.spd) / 2 * dt; path += step;
+    const n = l.length - i + 1, long = (f.ts - a.ts) / S, d = dist(a, f), wide = middle(l.slice(i - 1).map((p) => p.acc));
+    if (n >= 3 && long >= 6 && d >= Math.max(10, 1.2 * wide) && d >= sum * 0.6 && d >= path * 0.6 && dist(s.at, f) >= Math.max(12, 0.8 * wide)) {
+      if (wide <= 12) return true;
+      const was = s.maybe, away = dist(s.at, f);                           // under a poor sky they also have to be getting further away
+      if (was && f.ts - was.ts < 40 * S) { if (f.ts - was.ts >= 2500 && away - was.away >= 0.4 * v * (f.ts - was.ts) / S && away - was.away >= 5) { s.maybe = null; return true; } } else s.maybe = { ts: f.ts, away };
+      return false;
+    }
+  }
+  return false;
+}
+
+function leave(s, f) {
+  Object.assign(s, { was: { ...s.at }, go: f.ts, odd: [], fine: null, back: 0 });
+  return move(s, f);
+}
+function move(s, f) {
+  // Phones that tell no speed: how far they came in the last seconds.
+  const l = s.run.slice(-3).map((p) => p.spd).filter((x) => x !== null), from = l.length ? null : s.run.findLast((p) => f.ts - p.ts >= 8 * S) || s.run[0];
+  const v = middle(l) ?? (from && f.ts > from.ts ? dist(from, f) / ((f.ts - from.ts) / S) : 0);
+  Object.assign(s.at, { lat: f.lat, lon: f.lon, acc: f.acc, ts: f.ts });
+  pace(s, f, v);
+  s.v = v;
+  return { lat: f.lat, lon: f.lon, acc: Math.round(f.acc), ts: f.ts, spd: +v.toFixed(1), go: true, mv: s.mv };
+}
+const hold = (s) => ({ lat: s.at.lat, lon: s.at.lon, acc: Math.round(s.at.acc), ts: s.at.ts, spd: +(s.v || 0).toFixed(1), go: true, mv: s.mv || null });
+
+const FOOT = 2.3, RUN = 4.2, FAST = 9;                                      // m/s: 8, 15 and 32 km/h
+
+/**
+ * On foot, on a bicycle or in a car? It goes by speed that lasts, never by one
+ * reading. Standing at a red light changes nothing. A car may crawl for a while
+ * and stays a car; whoever keeps to a walking pace for longer is walking.
+ */
+function pace(s, f, v) {
+  const dt = s.paced ? Math.min(30, (f.ts - s.paced) / S) : 0, both = Math.min(v, s.v ?? 0);   // both now and at the reading before
+  s.paced = f.ts;
+  const then = s.run.find((p) => f.ts - p.ts >= 2900 && f.ts - p.ts <= 4600);
+  if (both >= FAST || (f.spd > 5 && then?.spd >= 0.5 && f.spd - then.spd >= 1.25 * (f.ts - then.ts) / S)) s.car = f.ts;   // nobody pedals off like that
+  s.hot = both >= RUN ? (s.hot || 0) + dt : 0;
+  if (s.hot >= 4) s.wheels = f.ts;
+  s.slow = v >= FOOT ? 0 : (s.slow || 0) + (v >= 0.6 ? dt : 0);             // seconds at a walking pace
+  const since = (t) => (t ? f.ts - t : Infinity), ride = f.mot === 'ride';
+  if (f.mot === 'step') Object.assign(s, { car: 0, wheels: 0 });
+  s.mv = since(s.car) < 5 * MIN && s.slow < (ride ? 180 : 40) ? 'car'
+    : since(s.wheels) < 3 * MIN && s.slow < (ride ? 60 : 9) ? 'bike'
+      : ride ? (s.mv === 'car' ? 'car' : 'bike') : both >= FOOT || (s.mv === 'run' && s.slow < 6) ? 'run' : 'walk';
+}
+
+function moving(s, f, good, gap, from) {
+  const { at, was } = s, d = dist(at, f), dt = Math.max(0.5, (f.ts - at.ts) / S);
+  if (gap > 3 * MIN) {                                                     // nothing for minutes: they arrived somewhere
+    if (d <= 60 + f.acc) return settle(s, good ? f : at, s.at.ts, true);
+    if (good || from !== 'app') return settle(s, f, f.ts, good);
+  }
+  // Back where they were a moment ago, and slow: they never left, or have only been to the bin.
+  if (good && was && f.ts - s.go < 4 * MIN && !(f.spd >= 0.9) && dist(was, f) < Math.max(30, 15 + f.acc)) {
+    s.back = (s.back || 0) + 1;
+    if (s.back >= 3) return never(s, f, s.go);
+  } else s.back = 0;
+  // Around one spot for a while, and slow: that is where they are now.
+  const l = s.run.filter((p) => f.ts - p.ts <= 45 * S), long = l.length ? (f.ts - l[0].ts) / S : 0;
+  if (l.length >= 3 && long >= 35) {
+    const c = mean(l), r = Math.max(18, 8 + 0.9 * c.acc), out = l.filter((p) => dist(c, p) > r).length;
+    if (out <= l.length * 0.12 && (middle(l.map((p) => p.spd).filter((x) => x !== null)) ?? 0) < 0.6) return settle(s, c, l[0].ts, true);
+  }
+  // Only wifi: it has nothing to say while satellites do. When they have been silent for
+  // a while, the last thing they saw was the door through which somebody went in.
+  if (!good) return f.ts - at.ts < 2 * MIN ? hold(s) : settle(s, at, at.ts, true);
+  // Nobody jumps. A position that is out of reach has to be backed by others, for as long as an echo between walls lasts.
+  if (d > 40 + 1.5 * f.acc && d / dt > Math.max(14, 3 * (s.v || 0) + 8)) {
+    s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < MIN), f];
+    const a = agree(s.odd, f);
+    if (a.length < 3 || f.ts - a[0].ts < (s.hurry ? 6 : 25) * S) return hold(s);
+  }
+  s.odd = [];
+  return move(s, f);
+}

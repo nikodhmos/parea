@@ -1,0 +1,71 @@
+// Somebody lives through a pretend day (walks.mjs) with one of the kinds of phones there are, and a friend watches.
+import { Cloud, crew, clock, MIN } from './cloud.mjs';
+import { Radio, HOME, spot, off } from './walks.mjs';
+import { segments, visits } from '../public/geo.js';
+
+/** The three kinds of phones there are, as they report on their own. Each is asked once a second. */
+export const PHONES = {
+  // the Android app before 2.1: satellites while it thinks it moves, wifi at rest, and everything goes out
+  app(day, radio, d) {
+    let last = null, awake = 240, sent = null;
+    return (t, watched) => {
+      const p = day.at(t);
+      if (p.v > 0.5 || d.next() < 1 / 1500) awake = 240; else awake--;
+      const f = awake > 0 ? (t % (watched ? 1 : 10) === 0 ? radio.gps(t) : null) : t % (watched ? 15 : 600) === 0 ? radio.wifi(t) : null;
+      if (!f || f.acc > 1500) return null;
+      if (awake <= 0) f.spd = null;
+      const moved = last ? off(f, { at: () => ({ x: (last.lon - HOME.lon) * 86091, y: (last.lat - HOME.lat) * 110540 }) }, 0) : 1e9;
+      if (sent !== null && t - sent < (watched ? 1 : 8) || (moved < Math.max(watched ? 2 : 15, f.acc * (watched ? 0.15 : 0.7)) && t - sent < (watched ? 5 : 55))) return null;
+      last = f; sent = t;
+      return f;
+    };
+  },
+  // a browser with the page open
+  page(day, radio) {
+    let last = null, sent = -99;
+    return (t) => {
+      const f = radio.gps(t) || (t % 5 === 0 ? radio.wifi(t) : null);
+      if (!f) return null;
+      const moved = last ? Math.hypot((f.lon - last.lon) * 86091, (f.lat - last.lat) * 110540) : 1e9;
+      if (moved < Math.max(3, Math.min(f.acc * 0.25, 20)) && t - sent < 20) return null;
+      last = f; sent = t;
+      return f;
+    };
+  },
+  // OwnTracks on an iPhone: every few hundred metres, or a few times an hour. Indoors it goes by wifi, and that well
+  tracks(day, radio, d) {
+    let last = null, sent = -999;
+    return (t) => {
+      const p = day.at(t), moved = last ? Math.hypot(p.x - last.x, p.y - last.y) : 1e9;
+      if (moved < 200 && t - sent < 1800) return null;
+      const f = (!p.indoors && radio.gps(t)) || { ...spot(p.x + d.bell(20), p.y + d.bell(20)), acc: 50, spd: null };
+      last = p; sent = t;
+      return f;
+    };
+  },
+};
+
+/** Somebody lives through this day while a friend has the map open. Returns what the friend saw, every few seconds. */
+export async function live(day, kind, { seed = 1, watched = true, places = [], every = 5 } = {}) {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), radio = new Radio(day, seed), start = clock();
+  for (const [name, at, r] of places) await anna.say('place', { name, icon: 'home', ...at, r });
+  if (kind !== 'page') { await nikos.link(kind === 'app'); if (kind === 'app') await nikos.listen(2); await nikos.close(); }
+  const next = PHONES[kind](day, radio, radio.d), saw = [], from = anna.log.length;
+  for (let t = 0; t < day.now; t++) {
+    const f = next(t, watched);
+    if (f) {
+      if (kind === 'page') await nikos.say('loc', { ...f, spd: f.spd ?? undefined, ts: clock() });
+      else await nikos.report({ _type: 'location', tst: clock() / 1000, lat: f.lat, lon: f.lon, acc: f.acc, ...(f.spd !== null && { vel: f.spd * 3.6 }) });
+    }
+    await cloud.pass(1000);
+    if (kind === 'app' && t % 600 === 0) await nikos.line.send('{"_type":"alive"}');
+    if (t % every === every - 1) { const m = anna.sees(nikos); saw.push({ t, m, wrong: m.loc ? off(m.loc, day, t) : null, truth: day.at(t) }); }
+  }
+  await anna.say('route', { of: nikos.id });
+  const news = anna.log.slice(from).filter((m) => m.t === 'event' && ['arrive', 'leave'].includes(m.e.type)).map((m) => ({ type: m.e.type, place: m.e.place, t: Math.round((m.e.ts - start) / 1000) }));
+  const { pts } = anna.last('route');
+  return { saw, news, pts, story: visits(segments(pts, clock()), anna.last('places')?.list || [], anna.sees(nikos)), start };
+}
+export const worst = (saw, share = 1) => { const l = saw.map((s) => s.wrong).filter((w) => w !== null).sort((a, b) => a - b); return Math.round(l[Math.min(l.length - 1, Math.floor(l.length * share))]); };
+const rides = (saw) => { const n = {}; for (const s of saw) { const k = s.m.loc?.mv || 'none'; n[k] = (n[k] || 0) + 1; } return n; };
+export const told = (r) => ({ worst: worst(r.saw), p95: worst(r.saw, 0.95), rides: rides(r.saw), news: r.news.length > 6 ? `${r.news.length}: ${r.news.slice(0, 4).map((n) => `${n.type}@${n.t}`).join(' ')} …` : r.news, story: r.story.map((s) => `${s.kind} ${Math.round((s.end - s.start) / MIN)}min${s.m ? ` ${Math.round(s.m)}m` : ''}`) });

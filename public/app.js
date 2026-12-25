@@ -6,6 +6,7 @@ import { MapView } from './mapview.js';
 import { demoRoom } from './demo.js';
 import { morse, hush, burst } from './fx.js';
 import { crop } from './photo.js';
+import { LATEST } from './version.js';
 import qrcode from './vendor/qrcode.js';
 
 const $ = (s) => document.querySelector(s);
@@ -89,6 +90,7 @@ class Room {
       link: () => { if (this.live?.link === 'on') insist(this); },
       state: () => {
         this.skew = d.now - Date.now();
+        ui.latest = Math.max(d.apk || 0, LATEST);
         Object.assign(this, { group: d.group, me: d.me, places: d.places, events: d.events, vapid: d.vapid });
         this.members = new Map(d.members.map((m) => [m.id, m]));
         if (this.seat.name !== d.group.name) { this.seat.name = d.group.name; keep(); }
@@ -693,7 +695,7 @@ function nextStep(r) {
   if (wants && geo.state === 'off') return card('locate', t('shareAsk'), t('shareWhy'), btn(t('shareOn'), 'geoOn', 'main'));
   if (wants && PHONE && vague() && sharing(r) === 'precise' && !(saved.later.exact > Date.now() - 3 * DAY)) return card('exact', t('vagueCard'), t(NATIVE ? 'vagueWhy' : IOS ? 'vagueIos' : 'vagueAndroid'), [NATIVE && btn(t('nbAllow'), 'nativeAsk', 'main', 'location'), btn(t('later'), 'later', '', 'exact')]);
   if (r.members.size < 2) return card('invite', t('alone'), t('aloneWhy'), btn(t('inviteBtn'), 'invite', 'main'));
-  if (NATIVE && APP < 2) return card('download', t('newApp'), t('newAppWhy'), html`<a class="btn main" href="${apk()}">${t('newAppBtn')}</a>`);
+  if (NATIVE && (phone().app || APP) < ui.latest && !(saved.later.app > Date.now() - DAY)) return card('download', t('newApp'), t('newAppWhy'), [html`<a class="btn main" href="${apk()}">${t('newAppBtn')}</a>`, btn(t('later'), 'later', '', 'app')]);
   if (wants && !bgOn(r) && !(saved.later.bg > Date.now() - (NATIVE ? DAY : 90 * DAY)) && PHONE) {
     return card('background', t('bgCard'), t(ANDROID && !NATIVE ? 'appWhy' : runs() ? 'bgCardMore' : 'bgCardWhy'), [btn(ANDROID && !NATIVE ? t('appGet') : t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'bg')]);
   }

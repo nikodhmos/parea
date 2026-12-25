@@ -1,0 +1,25 @@
+// Things that have to agree with each other when a new version goes out.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+test('31. the version the server calls the newest is the one in the APK', async () => {
+  const { LATEST } = await import('../public/version.js'), code = +read('android/AndroidManifest.xml').match(/versionCode="(\d+)"/)[1];
+  assert.equal(code, LATEST);
+  const r = spawnSync('aapt', ['dump', 'badging', 'public/parea.apk'], { encoding: 'utf8', cwd: new URL('..', import.meta.url) });
+  if (!r.error) assert.equal(+r.stdout.match(/versionCode='(\d+)'/)[1], LATEST, 'public/parea.apk is an older one: run android/build.sh');
+});
+
+test('the service worker keeps every file the page needs to open without a connection', () => {
+  const shell = read('public/sw.js').match(/SHELL = \[([^\]]+)\]/)[1];
+  for (const f of readdirSync(new URL('../public/', import.meta.url)).filter((x) => /\.(js|css)$/.test(x) && x !== 'sw.js')) assert.ok(shell.includes(`'/${f}'`), f);
+});
+
+test('every text is there in both languages', async () => {
+  globalThis.document ??= { documentElement: {} };
+  const { missing } = await import('../public/i18n.js');
+  assert.deepEqual(missing(), [[], []]);
+});

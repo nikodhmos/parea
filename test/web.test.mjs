@@ -244,3 +244,25 @@ test('26. only the rough location is allowed: the screen says so, and asks for t
   assert.ok(await has(i, '.self', /μόνο περίπου/, 8000), `on an iPhone it says: ${await i.text('.self')}`);
   assert.ok(await has(i, '.card', /Ακριβή/), await i.text('.card'));
 });
+
+test('31. every Android app older than the newest one hears that there is a new one, whatever its version', need, async () => {
+  const { cloud, net } = await world(), [, b] = await crew(cloud, 'Άννα', 'Νίκος'), card = /Βγήκε νέα έκδοση/;
+  const { LATEST } = await import('../public/version.js').catch(() => ({ LATEST: 3 }));
+  const old = await open(net, { storage: seatOf(b, { bg: true }), native: { v: 2 } });
+  assert.ok(await has(old, '.card', card), `version 2.0 hears nothing: ${await old.text('.card')}`);
+  assert.match(await old.locator('.card a.main').getAttribute('href'), /parea\.apk/);
+  await old.locator('.card [data-do=later][data-v=app]').click();
+  assert.ok(await until(async () => !card.test(await old.text('.card'))), 'it can wait');
+  await old.clock.fastForward(25 * HOUR);
+  assert.ok(await has(old, '.card', card), 'for a day');
+  const p = await open(net, { storage: seatOf(b, { bg: true }), native: { app: LATEST } });
+  assert.ok(await has(p, '#panel', /Άννα/));
+  assert.doesNotMatch(await p.text('.card'), card);
+  // the next version comes out while this page is open
+  const g = cloud.group(b.seat.gid), state = g.state.bind(g);
+  g.state = (...x) => ({ ...state(...x), apk: LATEST + 1 });
+  net.cut();
+  await wait(300);
+  net.mend();
+  assert.ok(await has(p, '.card', card, 15000), 'a page that has been open for days hears it from the server');
+});

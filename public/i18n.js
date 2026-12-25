@@ -94,7 +94,7 @@ const EN = {
   oemXiaomi: 'Settings → Apps → Manage apps → Parea: turn on Autostart. | On the same page, Battery saver → No restrictions. | In recent apps, hold Parea and tap the lock.',
   oemSamsung: 'Settings → Battery → Background usage limits → Never auto sleeping apps → + → Parea. | Settings → Apps → Parea → Battery → Unrestricted.',
   oemHuawei: 'Settings → Battery → App launch → Parea: turn off automatic management. | In the window that opens, turn on all three: auto-launch, secondary launch, run in background.',
-  newApp: 'There is a new version of the app', newAppWhy: 'With an SOS that rings even when the app is closed. Download it and open the file. You stay signed in.', newAppBtn: 'Download',
+  newApp: 'There is a new version of the app', newAppWhy: 'It has fixes, also for the SOS. Download it and open the file. You stay signed in.', newAppBtn: 'Download',
   // for screen readers
   alertsName: 'Alerts', mapLabel: 'Map', mapInfo: 'About the map', qrLabel: 'QR code with the invite', placeIcon: 'Icon', opens: 'Opens',
   c_blue: 'Blue', c_sky: 'Light blue', c_teal: 'Teal', c_green: 'Green', c_lime: 'Lime', c_amber: 'Yellow', c_orange: 'Orange', c_rose: 'Pink', c_magenta: 'Magenta', c_violet: 'Violet', c_brown: 'Brown', c_slate: 'Grey',
@@ -174,7 +174,7 @@ const EL = {
   oemXiaomi: 'Ρυθμίσεις → Εφαρμογές → Διαχείριση εφαρμογών → Parea: άνοιξε την «Αυτόματη εκκίνηση». | Στην ίδια σελίδα, Εξοικονόμηση μπαταρίας → «Χωρίς περιορισμούς». | Στις πρόσφατες εφαρμογές κράτα πατημένο το Parea και πάτα το λουκέτο.',
   oemSamsung: 'Ρυθμίσεις → Μπαταρία → Όρια χρήσης στο παρασκήνιο → «Εφαρμογές που δεν κοιμούνται αυτόματα» → + → Parea. | Ρυθμίσεις → Εφαρμογές → Parea → Μπαταρία → «Χωρίς περιορισμούς».',
   oemHuawei: 'Ρυθμίσεις → Μπαταρία → Εκκίνηση εφαρμογών → Parea: κλείσε την αυτόματη διαχείριση. | Στο παράθυρο που βγαίνει άνοιξε και τα τρία: αυτόματη εκκίνηση, δευτερεύουσα εκκίνηση, εκτέλεση στο παρασκήνιο.',
-  newApp: 'Βγήκε νέα έκδοση της εφαρμογής', newAppWhy: 'Με SOS που χτυπάει και με κλειστή την εφαρμογή. Κατέβασέ τη και άνοιξε το αρχείο. Μένεις συνδεδεμένος.', newAppBtn: 'Λήψη',
+  newApp: 'Βγήκε νέα έκδοση της εφαρμογής', newAppWhy: 'Έχει διορθώσεις, και στο SOS. Κατέβασέ τη και άνοιξε το αρχείο. Μένεις συνδεδεμένος.', newAppBtn: 'Λήψη',
   alertsName: 'Ειδοποιήσεις', mapLabel: 'Χάρτης', mapInfo: 'Πληροφορίες χάρτη', qrLabel: 'Κωδικός QR με την πρόσκληση', placeIcon: 'Εικονίδιο', opens: 'Ανοίγει',
   c_blue: 'Μπλε', c_sky: 'Γαλάζιο', c_teal: 'Τιρκουάζ', c_green: 'Πράσινο', c_lime: 'Λαχανί', c_amber: 'Κίτρινο', c_orange: 'Πορτοκαλί', c_rose: 'Ροζ', c_magenta: 'Φούξια', c_violet: 'Μωβ', c_brown: 'Καφέ', c_slate: 'Γκρι',
   i_home: 'Σπίτι', i_school: 'Σχολή', i_work: 'Δουλειά', i_gym: 'Γυμναστήριο', i_coffee: 'Καφές', i_bar: 'Μπαρ', i_food: 'Φαγητό', i_shop: 'Μαγαζί', i_heart: 'Καρδιά', i_star: 'Αστέρι',

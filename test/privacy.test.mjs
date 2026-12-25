@@ -10,7 +10,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const files = ['src/worker.js', 'src/group.js', 'src/hub.js', 'src/push.js', 'src/util.js', 'src/words.js', 'public/geo.js'];
+const files = ['src/worker.js', 'src/group.js', 'src/hub.js', 'src/push.js', 'src/util.js', 'src/words.js', 'public/geo.js', 'public/version.js'];
 const disk = mkdtempSync(join(tmpdir(), 'parea-'));
 const server = {
   modules: files.map((path) => ({ type: 'ESModule', path })), modulesRoot: '.', compatibilityDate: '2026-09-01', resourcePersistencePath: disk,

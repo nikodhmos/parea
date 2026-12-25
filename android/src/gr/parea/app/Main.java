@@ -239,11 +239,16 @@ public final class Main extends Activity {
             Context c = Main.this;
             try {
                 Beacon b = Beacon.self;
-                return new JSONObject().put("v", 3).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
+                return new JSONObject().put("v", 3).put("app", code()).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
                         .put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none").put("exact", Store.exact(c))
                         .put("battery", Store.unlimited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null)
                         .put("sosOff", Store.box(c).getLong("sosOff", 0)).toString();
             } catch (JSONException e) { return "{}"; }
+        }
+
+        /** The version of this app, for the page to compare with the newest one. */
+        private int code() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; } catch (android.content.pm.PackageManager.NameNotFoundException e) { return 0; }
         }
 
         /** From the start screen: a pasted invite, "demo", or "retry". */

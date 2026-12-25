@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { dist, coarse } from '../public/geo.js';
+import { LATEST } from '../public/version.js';
 import { sendPush, validSub } from './push.js';
 import { words } from './words.js';
 import { MIN, HOUR, DAY, randomCode, randomKey, sha, line, num, parse, emoji } from './util.js';
@@ -337,7 +338,7 @@ export class Group extends DurableObject {
 
   state(m, session) {
     return {
-      t: 'state', now: Date.now(),
+      t: 'state', now: Date.now(), apk: LATEST,
       group: this.about(), me: this.self(m, session),
       members: [...this.members.values()].map((x) => this.view(x)),
       places: [...this.places.values()],

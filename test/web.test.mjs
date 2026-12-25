@@ -488,6 +488,32 @@ test('28. somebody else\'s place is there to look at, and one\'s own can be chan
   assert.equal(await p.locator('#placeName').count(), 0);
 });
 
+test('the circle of a place: down to twenty metres, the number is the real one, and nothing changes by itself', need, async () => {
+  const { cloud, net } = await world(), [a] = await crew(cloud, 'Άννα'), r = (n) => a.last('places').list.find((p) => p.name === n)?.r;
+  for (const [name, size] of [['Σπίτι', 75], ['Σχολή', 225]]) await a.say('place', { name, icon: 'home', lat: HOME[0], lon: HOME[1], r: size });
+  const p = await open(net, { storage: seatOf(a) }), set = (v) => p.locator('#placeSize').evaluate((el, x) => { el.value = x === 'least' ? el.min : x; el.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+  await has(p, '#panel', /Άννα|Εσύ/); await p.locator('[data-do=tab][data-v=places]').click(); await has(p, '#panel', /Σχολή/);
+  for (const [name, size] of [['Σπίτι', 75], ['Σχολή', 225]]) {           // sizes from before, that the slider itself doesn't have
+    await p.locator('[data-do=placeOpen]', { hasText: name }).click();
+    assert.ok(await has(p, '.form output', new RegExp(`^${size} μ\\.$`)), await p.text('.form'));
+    await p.locator('[data-do=savePlace]').click();
+    assert.ok(await until(async () => !(await p.locator('#placeSize').count())));
+    await wait(200);
+    assert.equal(r(name), size, 'opened and saved: still as big as it was');
+  }
+  await p.locator('[data-do=placeOpen]', { hasText: 'Σπίτι' }).click();
+  await set('least');
+  assert.ok(await has(p, '.form output', /^20 μ\.$/), await p.text('.form'));
+  assert.equal(await p.locator('#placeSize').getAttribute('aria-valuetext'), '20 μ.');
+  const sizes = [], n = +(await p.locator('#placeSize').getAttribute('max'));
+  for (let i = 0; i <= n; i++) { await set(i); await wait(20); sizes.push(await p.text('.form output')); }
+  assert.equal(new Set(sizes).size, n + 1, `every step says something else: ${sizes}`);
+  assert.ok(sizes.filter((x) => parseInt(x, 10) < 80 && /μ/.test(x)).length >= 8, `and there is a choice below 80 metres: ${sizes}`);
+  await set('least'); await p.locator('[data-do=savePlace]').click();
+  assert.ok(await until(() => r('Σπίτι') === 20), `${r('Σπίτι')}`);
+  assert.deepEqual(p.errors, []);
+});
+
 test('30. a lost phone is signed out from the settings of another one', need, async () => {
   const { cloud, net } = await world(), [, b] = await crew(cloud, 'Άννα', 'Νίκος');
   await b.say('ticket');

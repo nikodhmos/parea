@@ -15,10 +15,11 @@ export function dice(seed) {
 export class Day {
   constructor(seed = 1) { this.d = dice(seed); this.s = []; this.x = 0; this.y = 0; this.way = this.d.between(0, 6.28); this.legs = []; }
   get now() { return this.s.length; }
-  put(kind, v, indoors) { this.s.push({ x: this.x, y: this.y, v, kind, indoors }); }
+  put(kind, v, indoors, skew) { this.s.push({ x: this.x, y: this.y, v, kind, indoors, ...(skew && { skew }) }); }
   leg(kind, from) { this.legs.push({ kind, from, to: this.now, x: this.x, y: this.y }); return this; }
 
-  stay(sec, indoors = true) { const from = this.now; for (let i = 0; i < sec; i++) this.put('stay', 0, indoors); return this.leg('stay', from); }
+  /** `skew`: this building bends every signal by so many metres east and north, for as long as they are inside. */
+  stay(sec, indoors = true, skew) { const from = this.now; for (let i = 0; i < sec; i++) this.put('stay', 0, indoors, skew); return this.leg('stay', from); }
 
   /** `m` metres along streets that turn every now and then. `lights`: has to stop at red ones. */
   go(kind, m, kmh, { lights = false, straight = false } = {}) {
@@ -51,9 +52,12 @@ export class Radio {
     Object.assign(this, { day, ex: 0, ey: 0, t: -1, wild: 0, wx: 0, wy: 0, sky: true, change: 0, ghosts: [0, 1, 2].map(() => { const a = d.between(0, 6.28), r = d.between(180, 520); return [r * Math.cos(a), r * Math.sin(a), d.between(25, 110)]; }) });
   }
 
+  /** Where the walls make it look as if they were. */
+  seen(sec) { const p = this.day.at(sec), [x, y] = p.skew || [0, 0]; return { ...p, x: p.x + x, y: p.y + y }; }
+
   /** What the satellites say at this second. null: nothing. */
   gps(sec) {
-    const { d } = this, p = this.day.at(sec);
+    const { d } = this, p = this.seen(sec);
     for (; this.t < sec; this.t++) {
       const q = this.day.at(this.t + 1), wide = q.indoors ? 14 : 4, k = Math.exp(-1 / 45), n = Math.sqrt(1 - k * k);
       this.ex = this.ex * k + d.bell(wide * n); this.ey = this.ey * k + d.bell(wide * n);
@@ -70,7 +74,7 @@ export class Radio {
 
   /** What wifi and cell towers say: right, a street away, or in the next village. Never a speed. It keeps to one story for a minute or so. */
   wifi(sec) {
-    const { d } = this, p = this.day.at(sec);
+    const { d } = this, p = this.seen(sec);
     if (this.towers) {                                                     // always the middle of the same cell, word for word, however long they are there
       const size = 3000, cell = (v) => Math.round(v / size), k = cell(p.x) * 31 + cell(p.y) * 17, e = dice(Math.abs(k) + 5);
       return { ...spot(cell(p.x) * size + e.between(-300, 300), cell(p.y) * size + e.between(-300, 300)), acc: Math.round(e.between(1200, 2200)), spd: null };

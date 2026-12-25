@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { dist, coarse } from '../public/geo.js';
+import { dist, coarse, placeAt, within, LEAST, ROOMY } from '../public/geo.js';
 import { steady } from '../public/steady.js';
 import { LATEST } from '../public/version.js';
 import { sendPush, validSub } from './push.js';
@@ -544,8 +544,8 @@ export class Group extends DurableObject {
       m.spot = { ...m.spot, off: { ts: was.ts, ...(name && { place: name }) } };
     }
     if (out.go) m.spot = { ...m.spot, go: 1 };
-    else if (turned) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: s.at.since, off: m.spot?.off || null, ...(m.place && m.spot?.in && { in: m.spot.in }) };
-    this.fence(m, { quiet: first || (same && s.at.since === s.first), sure: !out.go && from !== 'rare' && s.at.ts - s.at.since >= 75e3 });   // longer than a red light
+    else if (turned) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: s.at.since, off: m.spot?.off || null, ...(m.place && m.spot?.in && { in: m.spot.in, wide: m.spot.wide }) };
+    this.fence(m, { quiet: first || (same && s.at.since === s.first), calm: !out.go && from !== 'rare' });
     return turned;
   }
 
@@ -625,50 +625,73 @@ export class Group extends DurableObject {
   blank(m) { Object.assign(m, { loc: null, spot: null, place: null, track: null, due: null }); }
 
   /**
+   * Which place somebody at `loc` is in, if until now it was `here`. No phone
+   * knows to the metre where it is. So a small place is reached as soon as they
+   * may well be in it, and left only when they are clearly outside, or have
+   * gone into another one: next door, or a smaller one inside this one.
+   * `anew`: this place has just been drawn differently, so it doesn't matter that they were in it.
+   */
+  placeOf(loc, here, anew) {
+    const all = [...this.places.values()], slack = (p) => Math.min(ROOMY - p.r, Math.max(loc.mv ? 0 : 15, loc.acc)), inside = (p) => dist(loc, p) <= p.r;
+    const next = loc.acc > SHARP || loc.spd > 6 ? null : placeAt(loc, all, slack);   // not if it is too vague, or if they are just driving past
+    if (next === here) return here;
+    if (!here) return all.filter((p) => within(next, p) && inside(p)).sort((a, b) => b.r - a.r)[0] || next;   // first onto the campus, and then into its canteen
+    const out = dist(loc, here) - here.r, small = here.r < ROOMY;
+    if (out > (anew ? Math.max(0, slack(here)) : Math.max(small ? 25 : 30, Math.min(loc.acc + (small ? 10 : 0), 100)))) return next;
+    return next && inside(next) && (within(next, here) || (!within(here, next) && out > 0 && out + next.r - dist(loc, next) >= 20)) ? next : here;
+  }
+
+  /**
    * Arrivals and departures. The map shows them at once, but friends are told
    * only when it is certain: they have stopped there, or two minutes have
    * passed. Whoever only drives past, or is back before that, has neither
    * arrived nor left. The time that is told is always when it really happened.
    * `quiet`: they have not moved since we know them, it has only become clearer where they are.
+   * `calm`: they are standing still, and that is certain.
    */
-  fence(m, { quiet, sure }) {
-    const { loc } = m;
-    if (m.due && loc.ts - m.due.ts >= DWELL) this.announce(m);           // nothing in between has said otherwise
-    let here = m.place && this.places.get(m.place);
-    if (!here) m.place = null;
-    if (here && dist(loc, here) > here.r + Math.max(30, Math.min(loc.acc, 100))) {
-      const came = m.spot.in;
-      m.place = null;
-      delete m.spot.in;
-      if (quiet || m.due?.type === 'arrive') m.due = null;
-      else {
-        m.spot.off = { ts: loc.ts, place: here.name };
-        m.due = { type: 'leave', id: here.id, name: here.name, icon: here.icon, ts: loc.ts, came };
-      }
-      here = null;
-    }
-    if (!here && loc.acc <= SHARP && !(loc.spd > 6)) {                   // not too vague, and not just driving past
-      const near = [...this.places.values()].map((p) => [dist(loc, p), p]).filter(([d, p]) => d <= p.r).sort((a, b) => a[0] - b[0])[0]?.[1];
-      if (near) {
-        m.place = near.id;
-        if (m.due?.type === 'leave' && m.due.id === near.id) {
-          m.spot.in = m.due.came || loc.ts;
-          m.due = null;
+  fence(m, { quiet, calm, anew }) {
+    const { loc } = m, since = m.spot.go ? loc.ts : Math.min(loc.ts, m.spot.ts), at = Math.max(since, loc.ts - MIN);   // they have been here since then, even if it only turns out now
+    if (age(m.due, loc.ts) >= this.dwell(m)) this.announce(m);           // nothing in between has said otherwise
+    let here = (m.place && this.places.get(m.place)) || null;
+    for (let next, n = 0; n < 6 && (next = this.placeOf(loc, here, anew && here?.id === anew)) !== here; n++) {
+      const old = m.due, drop = () => { m.due = old.then ? { ...old.then, set: 0 } : null; };
+      if (here && !(next && within(next, here))) {
+        const { in: came, wide } = m.spot;
+        if (old?.type === 'arrive' && old.id === here.id) drop();        // too short to count
+        else if (!quiet) {
+          m.spot.off = { ts: Math.max(since, came || 0), place: here.name };
+          m.due = { type: 'leave', id: here.id, name: here.name, icon: here.icon, ts: m.spot.off.ts, at, came, then: old };
+        }
+        here = (wide && this.places.get(wide.id)) || null;               // out of the canteen they are on the campus again, unless they have left that too
+        Object.assign(m.spot, { in: here ? wide.in : undefined, wide: here ? wide.wide : undefined });
+      } else {
+        m.spot.wide = here ? { id: here.id, in: m.spot.in, wide: m.spot.wide } : undefined;   // whoever goes to the canteen has not left the campus
+        here = next;
+        if (old?.type === 'leave' && old.id === here.id) {
+          m.spot.in = old.came || loc.ts;
+          drop();
         } else {
-          if (m.due) this.announce(m);
-          m.spot.in = m.spot.go ? loc.ts : Math.min(loc.ts, m.spot.ts);
-          m.due = quiet ? null : { type: 'arrive', id: near.id, name: near.name, icon: near.icon, ts: m.spot.in };
+          const p = old && this.places.get(old.id);
+          if (old && (!p || dist(loc, p) > p.r + 250)) this.announce(m);
+          m.spot.in = Math.max(since, m.spot.off?.ts || 0);
+          if (!quiet) m.due = { type: 'arrive', id: here.id, name: here.name, icon: here.icon, ts: m.spot.in, at, then: m.due };   // next door: they have left the one once they have arrived at the other
         }
       }
     }
-    const { due } = m, p = due && this.places.get(due.id);
-    if (due && (loc.ts - due.ts >= DWELL || (due.type === 'arrive' ? sure : p && dist(loc, p) > p.r + 250))) this.announce(m);
+    m.place = here?.id || null;
+    const { due } = m, p = due && this.places.get(due.id), waited = age(due, loc.ts);
+    if (due && (waited >= this.dwell(m) || (due.type === 'arrive' ? calm && waited >= 75e3 : p && dist(loc, p) > p.r + 250))) this.announce(m);   // longer than a red light
     else if (due && !due.set && !m.late) { due.set = 1; this.ctx.waitUntil(this.plan()); }
   }
 
-  announce(m) {
-    const { due } = m, { type, name, icon, ts } = due;
+  /** A phone that says something every three minutes has to have said it twice. */
+  dwell(m) { return m.prefs.move === 1 && m.ot && !m.line ? 2 * DWELL : DWELL; }
+
+  /** What was due is certain now, and so is what it was waiting for (`then`). */
+  announce(m, due = m.due) {
     m.due = null;
+    if (due.then) this.announce(m, due.then);
+    const { type, name, icon, ts } = due;
     if (m.late) this.belated(m, due); else this.happen(type, m, { place: name, icon }, ts);
   }
 
@@ -695,9 +718,7 @@ export class Group extends DurableObject {
   /** Everything the phone had kept has come in. If it ends where they are now, on arriving there, then that is when they arrived. */
   caughtUp(m) {
     const p = this.past.get(m.id);
-    if (p?.due?.type !== 'arrive' || p.place !== m.place || !(m.spot?.in - p.track.heard < 10 * MIN)) return;
-    this.belated(p, p.due);
-    p.due = null;
+    if (p?.due?.type === 'arrive' && p.place === m.place && m.spot?.in - p.track.heard < 10 * MIN) this.announce(p);
   }
 
   // ───────────── events and alerts ─────────────
@@ -913,13 +934,18 @@ export class Group extends DurableObject {
     if (!this.places.delete(id)) return false;
     this.sql.exec('DELETE FROM places WHERE id = ?', id);
     for (const x of this.members.values()) {
-      if (x.place !== id && x.due?.id !== id) continue;
-      if (x.place === id) { x.place = null; delete x.spot?.in; }
-      if (x.due?.id === id) x.due = null;                              // nobody arrives at a place that is gone
+      const { spot, due } = x, wide = spot?.wide;
+      if (x.place !== id && wide?.id !== id && !tells(due, id)) continue;
+      if (x.place === id) { x.place = wide?.id || null; Object.assign(spot || {}, { in: wide?.in, wide: wide?.wide }); } else if (wide?.id === id) spot.wide = wide.wide;
+      x.due = without(due, id);                                          // nobody arrives at a place that is gone
+      this.redrawn(x);
       this.save(x);
     }
     return true;
   }
+
+  /** A circle on the map has changed. Whoever is in it now is there, and nobody has arrived or left because of that. */
+  redrawn(m, id) { if (m.mode === 'precise' && m.loc && m.spot) this.fence(m, { quiet: true, anew: id }); }
 
   replace() {
     this.cast({ t: 'places', list: [...this.places.values()] });
@@ -939,7 +965,7 @@ export class Group extends DurableObject {
     for (const m of this.members.values()) {
       if (m.mode === 'paused' && m.resume) at.push(m.resume);
       if (m.sos) at.push(m.sos + SOS_ENDS + 1000, m.undo?.next || Infinity);
-      if (m.due) at.push(m.due.ts + DWELL + 1000);
+      if (m.due) at.push((m.due.at || m.due.ts) + this.dwell(m) + 1000);
       const t = this.sql.exec('SELECT ts FROM route WHERE mid = ? ORDER BY ts LIMIT 1', m.id).toArray()[0]?.ts;
       if (t) at.push(Math.max(t + (this.days(m) || 1) * DAY, now + 10 * MIN));   // in batches, at most ten minutes late
     }
@@ -969,7 +995,7 @@ export class Group extends DurableObject {
         this.happen('lapsed', m);
         this.alert('lapsedMine', m, {}, m.id);
       } else this.insist(m);
-      if (m.due && now - m.due.ts >= DWELL) { this.announce(m); this.save(m); }
+      if (age(m.due, now) >= this.dwell(m)) { this.announce(m); this.save(m); }
       this.trim(m, now - (this.days(m) || 1) * DAY);
       if (m.loc && now - m.loc.ts > KEEP_EVENTS) {
         this.blank(m);
@@ -1103,6 +1129,12 @@ const photo = (p) => (typeof p === 'string' && p.length <= 40000 && PHOTO.test(p
 const say = (ws, msg) => { try { ws.send(JSON.stringify(msg)); } catch { /* closing */ } };
 const shut = (ws, code, why) => { try { ws.close(code, why); } catch { /* already closed */ } };
 
+/** For how long has this been waiting to be told? */
+const age = (due, now) => (due ? now - (due.at || due.ts) : -1);
+/** Is there news waiting about this place? And what waits, without it. */
+const tells = (due, id) => !!due && (due.id === id || tells(due.then, id));
+const without = (due, id) => (!due ? null : due.id === id ? without(due.then, id) : { ...due, then: without(due.then, id) });
+
 /** When somebody wrote this: they may have been without a signal since. In milliseconds ago, because their clock may be wrong. */
 const written = (d) => Date.now() - (num(d.age, 0, KEEP_EVENTS) ? Math.round(d.age) : 0);
 
@@ -1170,18 +1202,15 @@ const ACTIONS = {
     if (old && !g.holds(m, old)) return say(ws, { t: 'oops', why: 'notyours' });
     const p = {
       id: old?.id || randomKey(6), name, icon: ICONS.includes(d.icon) ? d.icon : 'star',
-      lat: +d.lat.toFixed(6), lon: +d.lon.toFixed(6), r: num(d.r, 75, 2000) ? Math.round(d.r) : 150, mid: old ? old.mid : m.id,
+      lat: +d.lat.toFixed(6), lon: +d.lon.toFixed(6), r: num(d.r, LEAST, 2000) ? Math.round(d.r) : 150, mid: old ? old.mid : m.id,
     };
     g.places.set(p.id, p);
     g.sql.exec('INSERT OR REPLACE INTO places (id, name, icon, lat, lon, r, mid, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       p.id, p.name, p.icon, p.lat, p.lon, p.r, p.mid, Date.now());
     g.cast({ t: 'places', list: [...g.places.values()] });
-    // Whoever is already there is there: no "arrived" alert for that.
     for (const x of g.members.values()) {
-      if (x.mode !== 'precise' || !x.loc) continue;
       const was = x.place;
-      if (was === p.id && dist(x.loc, p) > p.r) x.place = null;
-      if (!x.place && dist(x.loc, p) <= p.r && !(x.loc.spd > 6)) x.place = p.id;
+      g.redrawn(x, p.id);
       if (x.place !== was) { g.save(x); g.cast({ t: 'member', m: g.view(x) }); }
     }
   },

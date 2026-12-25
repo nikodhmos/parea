@@ -11,11 +11,12 @@ export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function until(f, ms = 5000) { for (let n = 0; n < ms; n += 50) { const v = await f(); if (v) return v; await wait(50); } return null; }
 
 let chrome, beat;
-export async function start() {
+/** `map`: with the map in it, which has to be drawn without a graphics card. The other tests are quicker without. */
+export async function start({ map = false } = {}) {
   if (!CHROME) return null;
   const { chromium } = await import('playwright-core').catch(() => ({}));
   if (!chromium) return null;
-  chrome = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--disable-gpu', '--disable-3d-apis', '--autoplay-policy=no-user-gesture-required'] });
+  chrome = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', ...(map ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : ['--disable-gpu', '--disable-3d-apis']), '--autoplay-policy=no-user-gesture-required'] });
   flow();
   return chrome;
 }
@@ -39,10 +40,10 @@ export const bridge = (state = {}) => `{
 }`;
 
 /** One phone with the web app open. `native` makes it the Android app, `storage` what it remembers from before. */
-export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9, script } = {}) {
-  const c = context || await chrome.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: lang, timezoneId: 'Europe/Athens', serviceWorkers: sw ? 'allow' : 'block', reducedMotion: 'reduce', ...(agent && { userAgent: agent }),
+export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9, script, motion = false } = {}) {
+  const c = context || await chrome.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: lang, timezoneId: 'Europe/Athens', serviceWorkers: sw ? 'allow' : 'block', reducedMotion: motion ? 'no-preference' : 'reduce', ...(agent && { userAgent: agent }),
     ...(at && { geolocation: { latitude: at[0], longitude: at[1], accuracy: acc }, permissions }) });
-  await c.route(/openfreemap\.org/, (r) => r.abort());
+  await c.route(/openfreemap\.org|openstreetmap\.org/, (r) => r.abort());
   const page = await c.newPage();
   await page.clock.install({ time: clock() });
   if (script) await page.addInitScript(script);

@@ -30,21 +30,49 @@ export function ring({ lat, lon }, r, n = 64) {
   return out;
 }
 
+/** Metres: no place is smaller than that, and one as big as `ROOMY` needs no allowance for how exact a phone is. */
+export const LEAST = 20, ROOMY = 75;
+
+/** Is `a` a small place inside `b`, like the canteen on a campus? */
+export const within = (a, b) => a.r * 2 <= b.r && dist(a, b) <= b.r;
+
+/**
+ * Which of these places is at `p`? null: none. No phone knows quite where it
+ * is, so `room(place)` says how many metres outside of one still count. Whoever
+ * really is inside a place is there, and not next door; of two circles over the
+ * same spot it is the small one inside the big one, or else the one closer by.
+ */
+export function placeAt(p, places, room) {
+  let best = null;
+  for (const q of places) {
+    const d = dist(p, q), out = Math.max(0, d - q.r);
+    if (out > Math.max(0, room(q))) continue;
+    if (!best || (out !== best.out ? out < best.out : within(q, best.q) || (!within(best.q, q) && d < best.d))) best = { q, d, out };
+  }
+  return best && best.q;
+}
+/** For a stay that is over: the middle of what was seen of it. */
+const stayedAt = (p, places) => placeAt(p, places, (q) => (q.r < ROOMY ? 30 : 40));
+/** Two spots at different places, or one at a place and one not; but not when it is only the edge of a circle that runs through one spot. */
+const apart = (a, b) => a.in !== b.in && dist(a, b) > 30;
+
 const NEAR = 120, STOP = 5 * 6e4, GAP = 20 * 6e4, REST = 2.5 * 6e4;
 
 /**
  * Turn points [[ts, lat, lon, speed, kind], …] into stops, trips and gaps. On the way
  * there is a point every few seconds; whoever stays somewhere has one when they
  * came and one when they left. A stop is 5 minutes or more within 120 m, a gap
- * 20 minutes or more without news, ending somewhere else.
+ * 20 minutes or more without news, ending somewhere else. Next door is another
+ * stop if `places` says so: two of them can be closer together than that.
  */
-export function segments(pts, now = Date.now()) {
+export function segments(pts, now = Date.now(), places = []) {
   const P = [], out = [];
   let trip = null;
   for (const [ts, lat, lon, spd, mv] of pts) {
     const p = { ts, lat, lon, spd: spd || 0, mv }, a = P.at(-1), d = a ? dist(a, p) : 0;
+    p.in = places.length ? stayedAt(p, places)?.id || '' : undefined;
     // Seen again minutes later, a street further on: they stayed at one of the two. Whoever was on the way has gone on to the second.
-    if (a && ts - a.ts >= STOP && d > NEAR && d < 400) {
+    if (a && ts - a.ts >= STOP && (d > NEAR || apart(a, p)) && d < 400) {
       const b = P.at(-2), passing = b && a.ts - b.ts < GAP && dist(a, b) > NEAR;
       P.push(passing ? { ...p, ts: a.ts + d * 800 } : { ...a, ts: ts - d * 800 });
     }
@@ -72,7 +100,8 @@ export function segments(pts, now = Date.now()) {
     let j = i, a = -1, b = -1, busy = 0;                                   // around here until j; from a to b without a move
     for (; j + 1 < P.length && dist(P[i], P[j + 1]) <= NEAR; j++) {
       if (P[j + 1].mv) busy++;
-      if (P[j + 1].ts - P[j].ts < REST) continue;
+      if (P[j + 1].ts - P[j].ts < REST || apart(P[j], P[j + 1])) continue;
+      if (a >= 0 && apart(P[b], P[j])) break;                              // they sat down again, but next door
       if (a < 0) a = j;
       b = j + 1;
     }
@@ -85,7 +114,7 @@ export function segments(pts, now = Date.now()) {
       endTrip(P[a]);
       const c = P.slice(a, b + 1);
       out.push({
-        kind: 'stop', start: P[a].ts, end, open: b === last,
+        kind: 'stop', start: P[a].ts, end, open: b === last, in: P[b].in,
         lat: c.reduce((s, p) => s + p.lat, 0) / c.length,
         lon: c.reduce((s, p) => s + p.lon, 0) / c.length,
       });
@@ -99,7 +128,7 @@ export function segments(pts, now = Date.now()) {
   // Two stops in a row at the same spot are one stop.
   return out.reduce((all, s) => {
     const p = all[all.length - 1];
-    if (p?.kind === 'stop' && s.kind === 'stop' && dist(p, s) < 160) {
+    if (p?.kind === 'stop' && s.kind === 'stop' && !apart(p, s) && dist(p, s) < 160) {
       if (s.end - s.start > p.end - p.start) Object.assign(p, { lat: s.lat, lon: s.lon });
       Object.assign(p, { end: s.end, open: s.open });
     } else all.push(s);
@@ -117,8 +146,7 @@ export function visits(segs, places, m) {
   for (const seg of segs) {
     const s = { ...seg };
     if (s.kind === 'stop') {
-      s.place = s.open && m ? places.find((p) => p.id === m.place) || null
-        : places.map((p) => [dist(p, s), p]).filter(([d, p]) => d <= p.r + 40).sort((a, b) => a[0] - b[0])[0]?.[1] || null;
+      s.place = s.open && m ? places.find((p) => p.id === m.place) || null : stayedAt(s, places);
       const trip = out.at(-1)?.kind === 'trip' && out.at(-1).m < 600 && !(out.at(-1).far > (s.place?.r || 0) + 60) ? out.at(-1) : null, last = trip ? out.at(-2) : out.at(-1);
       if (s.place && last?.kind === 'stop' && last.place?.id === s.place.id) {
         if (trip) out.pop();

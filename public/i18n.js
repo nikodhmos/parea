@@ -201,7 +201,8 @@ export const missing = () => [Object.keys(EN).filter((k) => !(k in EL)), Object.
 
 const loc = () => (lang === 'el' ? 'el-GR' : 'en-GB');
 export const clock = (ts) => new Date(ts).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit', hour12: false });
-export const far = (m) => (m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} ${lang === 'el' ? 'μ.' : 'm'}`
+/** A distance: to the nearest ten metres, because no phone knows better. `to` 1 for what somebody has chosen themselves. */
+export const far = (m, to = 10) => (m < 950 ? `${Math.max(10, Math.round(m / to) * to)} ${lang === 'el' ? 'μ.' : 'm'}`
   : `${(m / 1000).toLocaleString(loc(), { maximumFractionDigits: m < 9950 ? 1 : 0 })} ${lang === 'el' ? 'χλμ.' : 'km'}`);
 export const fast = (ms) => `${Math.round(ms * 3.6)} ${lang === 'el' ? 'χλμ/ώ' : 'km/h'}`;
 

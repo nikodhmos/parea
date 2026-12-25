@@ -18,6 +18,7 @@ export class MapView {
   constructor(box, { dark, lang, center, zoom, on }) {
     this.on = on;
     this.people = []; this.places = []; this.route = null; this.draft = null; this.sel = null;
+    this.aim = null;          // where the map is on its way to
     this.spots = new Map();   // where each person is drawn right now
     this.marks = new Map();   // what is on the map: people, piles of people, places
     this.pad = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -35,6 +36,7 @@ export class MapView {
     this.map.on('style.load', () => this.overlays());
     this.map.on('move', () => this.later());
     this.map.on('dragstart', () => this.on.drag());
+    this.map.on('movestart', (e) => { if (e.originalEvent) this.aim = null; });   // from here on they say where to
     this.map.on('click', (e) => { if (!e.originalEvent.target.closest('.mk, .pl')) this.on.tap(e.lngLat); });
     this.map.on('idle', () => this.on.idle());
     this.watchTiles();
@@ -216,13 +218,24 @@ export class MapView {
   }
 
   go(p, zoom) {
-    this.map.easeTo({ center: [p.lon, p.lat], zoom: zoom ?? Math.max(this.map.getZoom(), 15.3), duration: calm.matches ? 0 : 650 });
+    this.aim = [p.lon, p.lat];
+    this.map.easeTo({ center: this.aim, zoom: zoom ?? Math.max(this.map.getZoom(), 15.3), duration: calm.matches ? 0 : 650 });
+  }
+
+  /** A circle of `r` metres around the middle of the map: come closer if it is too small to aim with, go further away if it doesn't fit. */
+  hug(r) {
+    const { map, pad } = this, box = map.getContainer(), room = Math.min(box.clientWidth - pad.left - pad.right, box.clientHeight - pad.top - pad.bottom), mid = map.getCenter();
+    const zoom = (px) => Math.log2(px * 40075017 * Math.cos(mid.lat * Math.PI / 180) / (512 * r)), z = Math.min(Math.max(map.getZoom(), zoom(56)), zoom(room * 0.46));
+    if (Math.abs(z - map.getZoom()) < 0.01) return;
+    if (!map.isEasing() || !this.aim) this.aim = [mid.lng, mid.lat];     // or else it is still on its way to the place, and has to get there
+    map.easeTo({ center: this.aim, zoom: z, duration: calm.matches ? 0 : 220 });
   }
 
   /** `flat`: no faces, only a route, which needs the same room on every side. */
   fit(points, max = 16, flat) {
     if (!points.length) return;
     if (points.length === 1) return this.go(points[0], 15);
+    this.aim = null;
     const b = new window.maplibregl.LngLatBounds();
     for (const p of points) b.extend([p.lon, p.lat]);
     const box = this.map.getContainer(), room = Math.min(box.clientWidth - this.pad.left - this.pad.right, box.clientHeight - this.pad.top - this.pad.bottom);

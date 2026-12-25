@@ -80,7 +80,7 @@ function astray(s, f) {
 function still(s, f, good, gap, from) {
   const { at } = s, d = dist(at, f), town = f.acc > ROUGH && at.acc > ROUGH;
   if (at.acc > ROUGH && !town) return settle(s, f, d <= 2 * at.acc + 500 ? at.since : f.ts, good || from === 'rare');   // the town was known, and now the street is
-  const near = d <= (town ? Math.max(at.acc, f.acc) : Math.max(from !== 'rare' ? 0 : f.spd >= 0.7 ? 50 : 120, Math.min(160, Math.max(35, 20 + 1.3 * f.acc) + (at.acc > 40 ? 0.7 * at.acc : 0))));
+  const near = d <= (town ? Math.max(at.acc, f.acc) : Math.max(from === 'rare' ? 50 : 0, Math.min(160, Math.max(35, 20 + 1.3 * f.acc) + (at.acc > 40 ? 0.7 * at.acc : 0))));
   if (near) {
     s.off = [];
     if (going(s, f)) return leave(s, f);

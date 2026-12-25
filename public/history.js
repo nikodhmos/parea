@@ -13,7 +13,7 @@ export const daysOf = (m, now) => [0, 1, 2, 3, 4].filter((k) => !k || k <= m.day
 
 /** What happened on that day, from the points the server sent for it: stops, trips and stretches without news, cut at midnight. */
 export function story(got, day, places, m, now) {
-  const all = visits(segments(got.pts, got.open ? now : got.pts.at(-1)?.[0]), places, got.open ? m : null), out = [];
+  const all = visits(segments(got.pts, got.open ? now : got.pts.at(-1)?.[0], places), places, got.open ? m : null), out = [];
   for (const s of all) {
     const start = Math.max(s.start, day.from), end = Math.min(s.end, day.to);
     if (end - start < (s.kind === 'stop' ? MIN : 1)) continue;

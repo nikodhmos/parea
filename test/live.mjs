@@ -88,8 +88,8 @@ export async function live(day, kind, { seed = 1, watched = true, places = [], e
   }
   await anna.say('route', { of: nikos.id });
   const news = anna.log.slice(from).filter((m) => m.t === 'event' && ['arrive', 'leave'].includes(m.e.type)).map((m) => ({ type: m.e.type, place: m.e.place, t: Math.round((m.e.ts - start) / 1000) }));
-  const { pts } = anna.last('route');
-  return { saw, news, pts, story: visits(segments(pts, clock()), anna.last('places')?.list || [], anna.sees(nikos)), start };
+  const { pts } = anna.last('route'), map = anna.last('places')?.list || [];
+  return { saw, news, pts, story: visits(segments(pts, clock(), map), map, anna.sees(nikos)), start };
 }
 export const worst = (saw, share = 1) => { const l = saw.map((s) => s.wrong).filter((w) => w !== null).sort((a, b) => a - b); return Math.round(l[Math.min(l.length - 1, Math.floor(l.length * share))]); };
 const rides = (saw) => { const n = {}; for (const s of saw) { const k = s.m.loc?.mv || 'none'; n[k] = (n[k] || 0) + 1; } return n; };

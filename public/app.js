@@ -836,16 +836,22 @@ function historyPane(r) {
     ${m.days === 1 && html`<p class="hint">${t(mine ? 'histMine' : 'histShort')}</p>`}`;
 }
 
+/** How big a place can be, in metres: small steps where it is small, and the server takes nothing below the first one. */
+const SIZES = [20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 125, 150, 175, 200, 250, 300, 350, 400, 500, 600, 700, 800, 900, 1000];
+const notch = (r) => SIZES.reduce((best, s, i) => (Math.abs(s - r) < Math.abs(SIZES[best] - r) ? i : best), 0);
+/** How close the map comes to a place: its circle takes up about two thirds of a phone's width. */
+const nearTo = (p) => Math.min(18.5, 15.6 - Math.log2(p.r / 150));
+
 function placePane() {
   const d = ui.draft;
   if (d.hand) {
     return html`<div class="form"><h2>${t('handTitle')}</h2><p class="sub">${t('handPick')}</p><p class="hint">${t('handWhy')}</p>
       <div class="row two"><button class="btn" data-do="cancelPlace">${t('cancel')}</button><button class="btn main" data-do="handHere">${t('handHere')}</button></div></div>`;
   }
-  return html`<div class="form"><h2>${t(d.id ? 'editPlace' : 'addPlace')}</h2><p class="sub">${t('movePin')}</p>
+  return html`<div class="form" data-k="${d.id || 'new'}"><h2>${t(d.id ? 'editPlace' : 'addPlace')}</h2><p class="sub">${t('movePin')}</p>
     <label>${t('placeName')}<input id="placeName" maxlength="30" autocomplete="off" placeholder="${t('placeHint')}" value="${d.name}"></label>
     <div class="icons" role="group">${PLACE_ICONS.map((i) => html`<button class="${i === d.icon ? 'on' : ''}" data-do="placeIcon" data-v="${i}" aria-label="${t(`i_${i}`)}" aria-pressed="${String(i === d.icon)}">${icon(i)}</button>`)}</div>
-    <label>${t('size')} <output>${far(d.r)}</output><input id="placeSize" type="range" min="75" max="1000" step="25" value="${d.r}"></label>
+    <label>${t('size')} <output>${far(d.r, 1)}</output><input id="placeSize" type="range" min="0" max="${SIZES.length - 1}" value="${notch(d.r)}" aria-valuetext="${far(d.r, 1)}"></label>
     <div class="row two"><button class="btn" data-do="cancelPlace">${t('cancel')}</button><button class="btn main" data-do="savePlace">${t('save')}</button></div>
     ${d.id && html`<button class="btn wide quiet" data-do="deletePlace">${icon('trash')}${t('deletePlace')}</button>`}</div>`;
 }
@@ -1306,12 +1312,12 @@ const ACT = {
     const r = room(), p = r.places.find((x) => x.id === id);
     if (!p) return;
     if (p.mid && p.mid !== r.seat.mid && !r.me?.admin && !r.seat.demo) {   // to look at, not to change
-      view?.go(p, Math.min(16.5, 15.6 - Math.log2(p.r / 150)));
+      view?.go(p, nearTo(p));
       return toast(t('placeNotYours', { p: p.name, n: r.members.get(p.mid)?.name || '?' }), { ic: p.icon, ms: 5000 });
     }
     Object.assign(ui, { draft: { ...p }, sel: null });
     snap('half');
-    view?.go(p, Math.min(16.5, 15.6 - Math.log2(p.r / 150)));
+    view?.go(p, nearTo(p));
     later();
   },
   placeIcon: (d) => { ui.draft.icon = d.v; later(); },
@@ -1433,7 +1439,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'placeSize') { ui.draft.r = +e.target.value; later(); }
+  if (e.target.id === 'placeSize') { ui.draft.r = SIZES[e.target.value]; view?.hug(ui.draft.r); later(); }
   if (e.target.id === 'placeName') ui.draft.name = e.target.value;
   if (e.target.id === 'whoName') { saved.who.name = e.target.value; later(); }
   if (e.target.id === 'pin') {

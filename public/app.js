@@ -156,6 +156,7 @@ class Room {
       if (e.type === 'checkin') toast(t('sent'), { ic: 'check' });
     }
     if (e.type === 'emoji' && this.now - e.ts < MIN) this.fly(e);
+    if (mine && e.type === 'lapsed') toast(t('sosLapsed'), { ic: 'sos', ms: 12000 });
     if (mine || e.type === 'battery') return;
     if (e.type === 'sos') return this.ring(e.mid);
     if (this.now - e.ts > 3 * MIN) return;                         // from a phone that was offline: for the list, not a surprise
@@ -646,11 +647,11 @@ function bubble(r, m) {
 /** Where I am: this phone's own fix when it's fresh, else what the group last heard. */
 const here = (r) => (geo.fix && geo.state === 'on' && !r.seat.demo && !r.me?.fake ? geo.fix : r.mine?.loc) || null;
 
-const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', battery: 'battery', emoji: 'smile' };
+const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', lapsed: 'clock', battery: 'battery', emoji: 'smile' };
 const said = (e) => ({
   arrive: () => t('evArrive', { n: e.name, p: e.place }), leave: () => t('evLeave', { n: e.name, p: e.place }), checkin: () => e.text,
   join: () => t('evJoin', { n: e.name }), left: () => t('evLeft', { n: e.name }), sos: () => t('evSos', { n: e.name }),
-  safe: () => t('evSafe', { n: e.name }), battery: () => t('evBattery', { n: e.name, b: e.bat }),
+  safe: () => t('evSafe', { n: e.name }), lapsed: () => t('evLapsed', { n: e.name }), battery: () => t('evBattery', { n: e.name, b: e.bat }),
   emoji: () => (!e.to ? t('evEmoji', { n: e.name, e: e.e }) : e.to === room()?.seat.mid ? t('evEmojiYou', { n: e.name, e: e.e }) : t('evEmojiTo', { n: e.toName, e: e.e })),
 }[e.type]?.() || '');
 

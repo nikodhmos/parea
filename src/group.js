@@ -482,9 +482,10 @@ export class Group extends DurableObject {
 
   /** An alert in the words of the one who gets it. */
   message(type, from, to, data) {
+    const kind = type.startsWith('lapsed') ? 'safe' : type;               // it takes the place of the SOS alert, as "is OK" does
     return {
-      ...words(to.lang, type, from.name, data), type, ts: type === 'sos' ? from.sos : Date.now(),
-      tag: `${type}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}`,
+      ...words(to.lang, type, from.name, data), type: kind, ts: type === 'sos' ? from.sos : Date.now(),
+      tag: `${kind}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}`,
       ...(type === 'sos' && { of: from.id }),
     };
   }
@@ -495,11 +496,11 @@ export class Group extends DurableObject {
     const jobs = [];
     let reached = 0;
     for (const to of this.members.values()) {
-      if (to === from || (only && to.id !== only) || not.includes(to.id) || (pref && to.prefs[pref] === false)) continue;
+      if ((to === from && only !== from.id) || (only && to.id !== only) || not.includes(to.id) || (pref && to.prefs[pref] === false)) continue;
       const message = this.message(type, from, to, data);
       // The Android app hears it over its open line, or as soon as it is back.
       const looking = watching.some((a) => a.mid === to.id);
-      if (to.ot && to.line && (type === 'sos' || !looking)) {
+      if (to.ot && to.line && (['sos', 'safe'].includes(message.type) || !looking)) {   // the end of an SOS also has to stop the phone in the pocket
         reached++;
         if (this.ring(to, message) && type !== 'sos') continue;
       }
@@ -651,7 +652,7 @@ export class Group extends DurableObject {
     const now = Date.now(), at = [now + 6 * HOUR];
     for (const m of this.members.values()) {
       if (m.mode === 'paused' && m.resume) at.push(m.resume);
-      if (m.sos && m.undo?.next) at.push(m.undo.next);
+      if (m.sos) at.push(m.sos + SOS_ENDS + 1000, m.undo?.next || Infinity);
       const t = this.sql.exec('SELECT ts FROM route WHERE mid = ? ORDER BY ts LIMIT 1', m.id).toArray()[0]?.ts;
       if (t) at.push(Math.max(t + KEEP_ROUTE, now + 10 * MIN));          // in batches, at most ten minutes late
     }
@@ -676,7 +677,11 @@ export class Group extends DurableObject {
         this.cast({ t: 'member', m: this.view(m) });
         this.tell(m.id, { t: 'me', me: this.self(m) });
       }
-      if (m.sos && m.sos < now - SOS_ENDS) this.calm(m); else this.insist(m);
+      if (m.sos && m.sos < now - SOS_ENDS) {                               // nobody said that all is well, so nobody may think so
+        this.calm(m);
+        this.happen('lapsed', m);
+        this.alert('lapsedMine', m, {}, m.id);
+      } else this.insist(m);
       this.sql.exec('DELETE FROM route WHERE mid = ? AND ts < ?', m.id, now - KEEP_ROUTE);
     }
     this.sql.exec('DELETE FROM events WHERE ts < ?', now - KEEP_EVENTS);

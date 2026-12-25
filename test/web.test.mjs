@@ -146,3 +146,13 @@ test('7. paused, then an SOS in the app: the phone sees to the SOS itself and is
   await wait(1000);
   assert.equal(await how(), 'paused', 'the app is closed now, "I\'m OK" is pressed on the notice, and the phone goes on sending');
 });
+
+test('22. the list says that an SOS ended by itself', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  await b.say('sos', { on: true });
+  await b.close();
+  await cloud.pass(12.3 * HOUR);
+  const p = await open(net, { storage: seatOf(a) });
+  await p.locator('[data-do=tab][data-v=activity]').click();
+  assert.ok(await has(p, '#panel', /Το SOS έκλεισε μόνο του.*Νίκος.*Δεν πάτησε «Είμαι καλά»/s), await p.text('#panel'));
+});

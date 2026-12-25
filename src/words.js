@@ -9,6 +9,8 @@ const WORDS = {
     nudge: (n) => [`${n} asks where you are`, 'Open Parea to send your location.'],
     sos: (n) => [`SOS from ${n}`, 'Needs help. Tap to see where.'],
     safe: (n) => [`${n} is OK`, 'The SOS is over.'],
+    lapsed: (n) => [`${n}’s SOS ended by itself`, 'Twelve hours have passed and they didn’t press “I’m OK”. Find out how they are.'],
+    lapsedMine: () => ['Your SOS ended by itself', 'It has been 12 hours. If you still need help, send it again.'],
   },
   el: {
     arrive: (n, d) => [`${n} έφτασε`, d.place],
@@ -19,6 +21,8 @@ const WORDS = {
     nudge: (n) => [`${n} ρωτάει πού είσαι`, 'Άνοιξε το Parea για να σταλεί η θέση σου.'],
     sos: (n) => [`SOS · ${n}`, 'Χρειάζεται βοήθεια. Πάτα για να δεις πού είναι.'],
     safe: (n) => [`${n} είναι καλά`, 'Το SOS έληξε.'],
+    lapsed: (n) => [`Το SOS έκλεισε μόνο του · ${n}`, 'Πέρασαν 12 ώρες και δεν πάτησε «Είμαι καλά». Μάθε αν είναι εντάξει.'],
+    lapsedMine: () => ['Το SOS σου έκλεισε μόνο του', 'Πέρασαν 12 ώρες. Αν χρειάζεσαι ακόμα βοήθεια, στείλε το ξανά.'],
   },
 };
 

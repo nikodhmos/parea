@@ -37,7 +37,7 @@ const EN = {
   movePin: 'Move the map to the spot', placeName: 'Name', placeHint: 'e.g. Home', size: 'Size', deletePlace: 'Delete place', editPlace: 'Edit place',
   // activity
   actNone: 'Arrivals, check-ins and SOS will show up here.', today: 'Today', yesterday: 'Yesterday',
-  evArrive: '{n} arrived at {p}', evLeave: '{n} left {p}', evJoin: '{n} joined', evLeft: '{n} left the group', evSos: '{n} sent an SOS', evSafe: '{n} is OK', evBattery: '{n}’s phone is at {b}%',
+  evArrive: '{n} arrived at {p}', evLeave: '{n} left {p}', evJoin: '{n} joined', evLeft: '{n} left the group', evSos: '{n} sent an SOS', evSafe: '{n} is OK', evLapsed: '{n}’s SOS ended by itself after 12 hours. They didn’t press “I’m OK”.', sosLapsed: 'Your SOS ended by itself after 12 hours. If you still need help, send it again.', evBattery: '{n}’s phone is at {b}%',
   // check-in and SOS
   checkin: 'Check in', checkinTo: 'Tell the group', q1: 'I’m here', q2: 'On my way', q3: 'Home safe', q4: 'Running late', message: 'Message', send: 'Send', sent: 'Sent',
   sos: 'SOS', sosTitle: 'Send an SOS to your group', sosWhy: 'Your friends get an urgent alert with your exact location, even if you’re paused.', sosHold: 'Hold to send', sosNote: 'It goes only to your friends and needs a connection. You’ll see where it rang and who has seen it.', 
@@ -131,7 +131,7 @@ const EL = {
   addPlace: 'Πρόσθεσε μέρος', placesNone: 'Βάλε το σπίτι, τη σχολή ή το στέκι σας, και μαθαίνετε όλοι πότε φτάνει κάποιος.', nobody: 'Κανείς εδώ', hereNow: 'Εδώ: {n}', herePl: 'Εδώ: {n}',
   movePin: 'Μετακίνησε τον χάρτη στο σημείο', placeName: 'Όνομα', placeHint: 'π.χ. Σπίτι', size: 'Μέγεθος', deletePlace: 'Διαγραφή μέρους', editPlace: 'Επεξεργασία μέρους',
   actNone: 'Εδώ θα φαίνονται αφίξεις, check-in και SOS.', today: 'Σήμερα', yesterday: 'Χθες',
-  evArrive: '{n} έφτασε: {p}', evLeave: '{n} έφυγε: {p}', evJoin: '{n} μπήκε στην παρέα', evLeft: '{n} έφυγε από την παρέα', evSos: '{n} έστειλε SOS', evSafe: '{n} είναι καλά', evBattery: '{n}: μπαταρία στο {b}%',
+  evArrive: '{n} έφτασε: {p}', evLeave: '{n} έφυγε: {p}', evJoin: '{n} μπήκε στην παρέα', evLeft: '{n} έφυγε από την παρέα', evSos: '{n} έστειλε SOS', evSafe: '{n} είναι καλά', evLapsed: 'Το SOS έκλεισε μόνο του μετά από 12 ώρες: {n}. Δεν πάτησε «Είμαι καλά».', sosLapsed: 'Το SOS σου έκλεισε μόνο του μετά από 12 ώρες. Αν χρειάζεσαι ακόμα βοήθεια, στείλε το ξανά.', evBattery: '{n}: μπαταρία στο {b}%',
   checkin: 'Check-in', checkinTo: 'Πες το στην παρέα', q1: 'Είμαι εδώ', q2: 'Έρχομαι', q3: 'Έφτασα σπίτι', q4: 'Θα αργήσω', message: 'Μήνυμα', send: 'Αποστολή', sent: 'Στάλθηκε',
   sos: 'SOS', sosTitle: 'Στείλε SOS στην παρέα', sosWhy: 'Οι φίλοι σου παίρνουν επείγουσα ειδοποίηση με την ακριβή σου θέση, ακόμα κι αν είσαι σε παύση.', sosHold: 'Κράτα το για αποστολή', sosNote: 'Πάει μόνο στους φίλους σου και θέλει σύνδεση. Θα δεις πού χτύπησε και ποιος το είδε.', 
   sosEnd: 'Είμαι καλά', sosFrom: '{n}: χρειάζεται βοήθεια', show: 'Δες', showWhere: 'Δες πού είναι',

@@ -219,3 +219,26 @@ test('6. looking at a sign-in link names the group and the person, and does not 
   assert.equal((await cloud.fetch('/api/claim', { body: { ticket } })).body.mid, a.id, 'and it still works afterwards');
   assert.equal((await cloud.fetch('/api/claim', { body: { ticket, look: true } })).body.error, 'badticket', 'once');
 });
+
+// ───────────── 22. an SOS that nobody ended ─────────────
+
+test('22. after 12 hours an SOS ends by itself: friends hear that, and that nobody pressed "I\'m OK"', async () => {
+  const [cloud, a, b, c] = await group('Άννα', 'Νίκος', 'Μαρία');
+  await c.subscribe();
+  await a.subscribe();
+  await b.link();
+  await b.listen(2);
+  cloud.every(12 * MIN, () => b.line.send('ping'));                        // a phone that is there
+  await a.say('sos', { on: true, loc: at(39.36, 22.94) });
+  await a.close();                                                         // their battery is empty
+  await c.close();
+  await cloud.pass(12.3 * HOUR);
+  assert.equal(b.sees(a).sos, 0);
+  const news = b.log.filter((m) => m.t === 'event' && m.e.mid === a.id).map((m) => m.e.type);
+  assert.deepEqual(news, ['sos', 'lapsed'], 'it is simply gone, as if all were well');
+  const told = c.pushed.at(-1);
+  assert.match(`${told.title} ${told.body}`, /έκλεισε μόνο του.*δεν πάτησε «Είμαι καλά»/s);
+  assert.equal(told.type, 'safe', 'it takes the place of the SOS alert, also in older versions');
+  assert.match(b.heard.at(-1).body, /δεν πάτησε/);
+  assert.match(`${a.pushed.at(-1)?.title} ${a.pushed.at(-1)?.body}`, /σου έκλεισε μόνο του.*στείλε το ξανά/s, 'and so does the one who sent it');
+});

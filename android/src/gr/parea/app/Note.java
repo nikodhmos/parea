@@ -144,7 +144,7 @@ final class Note {
             manager(c).cancel(was, 2);
             Sos.close(was);
         }
-        if (sos && Main.front) return false;                                     // our own page is open and does it itself
+        if ((sos || "safe".equals(type)) && Main.front) return false;             // our own page is open and says it itself
         String channel = sos ? ALARM : NEWS;
         Notification.Builder b = builder(c, channel).setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body)).setWhen(d.optLong("ts", System.currentTimeMillis())).setShowWhen(true).setAutoCancel(true)

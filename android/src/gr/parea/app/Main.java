@@ -127,7 +127,7 @@ public final class Main extends Activity {
                 .setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
                         stopService(new Intent(Main.this, Beacon.class));
-                        Store.box(Main.this).edit().putString("server", server).putString("links", "").putLong("hold", -1).putLong("sos", 0).putString("sosTo", "").apply();
+                        Store.box(Main.this).edit().putString("server", server).putString("links", "").putLong("hold", -1).putLong("sos", 0).putString("sosTo", "").putString("sosOn", "").putString("ending", "").apply();
                         web.clearHistory();
                         web.loadUrl(url);
                     }
@@ -239,7 +239,7 @@ public final class Main extends Activity {
             Context c = Main.this;
             try {
                 Beacon b = Beacon.self;
-                return new JSONObject().put("v", 2).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
+                return new JSONObject().put("v", 3).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
                         .put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none")
                         .put("battery", Store.unlimited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null)
                         .put("sosOff", Store.box(c).getLong("sosOff", 0)).toString();

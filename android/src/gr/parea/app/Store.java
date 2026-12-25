@@ -44,10 +44,35 @@ final class Store {
     static long sos(Context c) { return box(c).getLong("sos", 0); }
     static String sosTo(Context c) { String s = box(c).getString("sosTo", ""); return s.length() == 0 ? null : s; }
 
-    static void sos(Context c, long when, String to) {
-        SharedPreferences.Editor e = box(c).edit().putLong("sos", when).putString("sosTo", to == null ? "" : to);
-        if (when == 0) e.putLong("sosOff", System.currentTimeMillis());          // lets the web app drop an older one it still wants to send
-        e.commit();
+    /** It is on. An "I'm OK" about the one before it no longer counts. */
+    static synchronized void sos(Context c, long when, String to) {
+        box(c).edit().putLong("sos", when).putString("sosTo", to == null ? "" : to).putString("ending", "").commit();
+    }
+
+    /** The groups whose server really has it. */
+    static List<String> sosOn(Context c) { return lines(c, "sosOn"); }
+    static void sosOn(Context c, List<String> urls) { box(c).edit().putString("sosOn", join(urls)).commit(); }
+
+    /** It is over. `tell`: the groups that have not heard it yet, each with a tab and which SOS it was. */
+    static synchronized void over(Context c, List<String> tell) {
+        box(c).edit().putLong("sos", 0).putString("sosTo", "").putString("sosOn", "").putString("ending", join(tell))
+                .putLong("sosOff", System.currentTimeMillis()).commit();         // lets the web app drop an older one it still wants to send
+    }
+
+    static List<String> ending(Context c) { return lines(c, "ending"); }
+    static synchronized void ended(Context c, String line) { List<String> l = ending(c); l.remove(line); box(c).edit().putString("ending", join(l)).commit(); }
+    static synchronized void unended(Context c, String line) { List<String> l = ending(c); if (!l.contains(line)) l.add(line); box(c).edit().putString("ending", join(l)).commit(); }
+
+    private static List<String> lines(Context c, String key) {
+        List<String> all = new ArrayList<String>();
+        for (String l : box(c).getString(key, "").split("\n")) if (l.length() > 0) all.add(l);
+        return all;
+    }
+
+    private static String join(List<String> lines) {
+        StringBuilder s = new StringBuilder();
+        for (String l : lines) s.append(l).append('\n');
+        return s.toString();
     }
 
     /** Friends' SOS that somebody has seen on this phone, so that they don't ring here again. The last few are enough. */

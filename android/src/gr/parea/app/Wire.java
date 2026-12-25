@@ -95,7 +95,7 @@ final class Wire {
             in = new BufferedInputStream(s.getInputStream());
             OutputStream o = s.getOutputStream();
             o.write(("GET " + u.getPath() + " HTTP/1.1\r\nHost: " + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "")
-                    + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Parea: 2\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
+                    + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Parea: 3\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
                     + base64(key) + "\r\n\r\n").getBytes("US-ASCII"));
             o.flush();
             String status = headerLine();

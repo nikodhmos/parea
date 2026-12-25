@@ -14,6 +14,7 @@ after(async () => { for (const x of open) { await x.p.bin(); x.net.close(); } })
 async function pocket(options = {}) {
   const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), net = await network(cloud), p = new Phone(classes, cloud, net, options);
   await nikos.link();
+  if (options.mode) await nikos.say('mode', options.mode);
   await nikos.close();
   open.push({ p, net });
   await p.on();
@@ -148,4 +149,101 @@ test('6. a group that is not switched on: it rings here, gets no position, and c
   await boss.say('sos', { on: true, loc: at(...HOME) });
   await p.pass(5e3);
   assert.ok(p.seen(/^NOTIFY sos-.*LOOP/, n).length, 'but an SOS from there rings');
+});
+
+// ───────────── 7. an SOS is not forgotten when the app starts again ─────────────
+
+const PAUSED = { mode: { mode: 'paused' }, share: { how: 'paused' } };
+const call = async (p) => +(await p.ask('state', /^STATE/)).match(/call=(\d)/)[1];
+/** The battery is out, or Android has killed the app. Some time later it starts again. */
+async function again(cloud, p, away) { await p.off(); await cloud.pass(away); await p.on(); await p.do('boot'); await p.pass(1000); }
+
+test('7. the app starts again 20 minutes into an SOS: friends go on seeing where, although there was a pause before', need, async () => {
+  const { cloud, anna, nikos, net, p } = await pocket(PAUSED);
+  await p.do('widget');
+  await p.do('tap 3');                                                     // "send it now"
+  await p.walk(5 * MIN, () => HOME);
+  assert.ok(anna.sees(nikos).sos && anna.sees(nikos).loc);
+  await again(cloud, p, 15 * MIN);
+  await p.hears();
+  const n = net.sent.length;
+  await p.walk(20 * MIN, (s) => [HOME[0] + s * 1.2e-4, HOME[1], 13]);
+  assert.ok(positions(net, n).length > 20, `${positions(net, n).length} positions in 20 minutes on the road, while friends still read "SOS"`);
+  assert.ok(clock() - anna.sees(nikos).loc.ts < MIN);
+  assert.equal(await call(p), 3);
+  await p.do('shade');
+  assert.ok(p.seen(/^SHADE mine.*Το SOS είναι ανοιχτό/).length, 'and the notice with "I\'m OK" is back');
+});
+
+test('7. ended from another device while the phone was off: it does not start again, and the pause is a pause', need, async () => {
+  const { cloud, anna, nikos, net, p } = await pocket(PAUSED);
+  await p.do('widget');
+  await p.do('tap 3');
+  await p.walk(MIN, () => HOME);
+  assert.ok(anna.sees(nikos).sos);
+  await p.off();
+  await nikos.open();
+  await nikos.say('sos', { on: false });
+  await nikos.close();
+  await cloud.pass(5 * MIN);
+  await p.on();
+  await p.do('boot');
+  await p.hears();
+  await p.pass(20e3);
+  const n = net.sent.length;
+  await p.walk(5 * MIN, (s) => [HOME[0] + s * 1.2e-4, HOME[1], 13]);
+  assert.equal(anna.log.filter((m) => m.t === 'event' && m.e.type === 'sos').length, 1, 'it went off a second time by itself');
+  assert.deepEqual([anna.sees(nikos).sos, await call(p), positions(net, n).length], [0, 0, 0]);
+});
+
+test('7. an SOS that never got out does not go off half an hour later, but the phone says so', need, async () => {
+  const { cloud, anna, nikos, net, p } = await pocket();
+  net.cut();
+  await p.do('widget');
+  await p.do('tap 3');
+  await p.pass(MIN);
+  const pressed = new Date(clock() - MIN).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  await p.off();
+  net.mend();
+  await cloud.pass(30 * MIN);
+  await p.on();
+  const n = p.mark();
+  await p.do('boot');
+  await p.hears();
+  await p.pass(MIN);
+  assert.equal(anna.sees(nikos).sos, 0);
+  assert.equal(await call(p), 0);
+  assert.ok(p.seen(/NOTIFY .*δεν στάλθηκε/, n).length, `nothing on the phone says that the SOS of ${pressed} never went out`);
+});
+
+test('7. "I\'m OK" pressed where there is no signal for a long time: friends hear it as soon as there is', need, async () => {
+  const { anna, nikos, net, p } = await pocket(PAUSED);
+  await p.do('widget');
+  await p.do('tap 3');
+  await p.walk(MIN, () => HOME);
+  assert.ok(anna.sees(nikos).sos);
+  net.cut();
+  await p.do('press mine:3|Είμαι καλά');
+  await p.pass(25 * MIN);
+  assert.ok(anna.sees(nikos).sos, 'the server can\'t know yet');
+  net.mend();
+  await p.do('net');
+  await p.hears();
+  await p.pass(MIN);
+  assert.deepEqual([anna.sees(nikos).sos, await call(p)], [0, 0]);
+  assert.equal(anna.log.filter((m) => m.t === 'event' && m.e.type === 'sos').length, 1);
+});
+
+test('7. SOS sent from the computer, with the phone paused in the pocket: friends see where the phone is', need, async () => {
+  const { anna, nikos, net, p } = await pocket(PAUSED);
+  await nikos.open();
+  await nikos.say('sos', { on: true });
+  await p.pass(1000);
+  await p.walk(2 * MIN, () => HOME);
+  assert.ok(anna.sees(nikos).loc, 'the phone does not know about it, so nobody can see where it is');
+  await nikos.say('sos', { on: false });
+  await p.pass(1000);
+  const n = net.sent.length;
+  await p.walk(2 * MIN, () => HOME);
+  assert.deepEqual([await call(p), positions(net, n).length], [0, 0], 'and paused again afterwards');
 });

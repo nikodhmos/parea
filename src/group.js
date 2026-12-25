@@ -230,6 +230,7 @@ export class Group extends DurableObject {
       this.sql.exec('DELETE FROM waiting WHERE id = ?', r.id);
     }
     this.catchUp(m, true);
+    this.inform(m);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -309,7 +310,7 @@ export class Group extends DurableObject {
       prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false },
       ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
       sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [],   // where the SOS has rung, and who has really seen it
-      after: m.sos && m.undo ? { mode: m.undo.mode || 'precise', resume: m.undo.resume || 0 } : null,   // how they will share again once it's over
+      after: m.sos && m.undo ? { mode: m.undo.mode || 'precise', resume: m.undo.resume || 0, back: m.undo.back || null, fake: !!m.undo.fake } : null,   // how they will share again once it's over
       ...(m.owner && { granted: [...this.members.values()].filter((x) => x.mayfake).map((x) => x.id) }), ...(session && { push: !!session.push }),
     };
   }
@@ -520,6 +521,16 @@ export class Group extends DurableObject {
     if (saw) u.saw.push(to);
     this.save(from);
     this.tell(from.id, { t: 'me', me: this.self(from) });
+    this.inform(from);
+  }
+
+  /**
+   * How somebody's own SOS stands, for their Android app: when it comes on the
+   * line, and whenever something changes. The app may have been restarted in
+   * the middle of it, or the SOS may have come from another device.
+   */
+  inform(m) {
+    for (const ws of this.ctx.getWebSockets('bg:' + m.id)) if (ws.deserializeAttachment()?.v >= 3) say(ws, { type: 'mine', ...this.receipts(m) });
   }
 
   /**
@@ -693,7 +704,8 @@ export class Group extends DurableObject {
   async report(m, body, { off = 0, live = false } = {}) {
     const kind = body?._type;
     if (kind === 'sos') {                                                // the SOS button outside the app
-      if ('on' in body) await ACTIONS.sos(this, m, { on: !!body.on, loc: num(body.lat, -90, 90) ? { lat: body.lat, lon: body.lon, acc: body.acc, ts: body.tst ? body.tst * 1000 + off : Date.now() } : null });
+      const old = !body.on && body.since && body.since !== m.sos;        // an "I'm OK" about the one before this
+      if ('on' in body && !old) await ACTIONS.sos(this, m, { on: !!body.on, loc: num(body.lat, -90, 90) ? { lat: body.lat, lon: body.lon, acc: body.acc, ts: body.tst ? body.tst * 1000 + off : Date.now() } : null });
       return this.receipts(m);
     }
     if (kind === 'got' || kind === 'saw') { this.got(m.id, this.members.get(body.of), kind === 'saw'); return []; }
@@ -884,6 +896,7 @@ const ACTIONS = {
     g.cast({ t: 'member', m: g.view(m) });
     g.tell(m.id, { t: 'me', me: g.self(m) });
     g.happen('sos', m);
+    g.inform(m);
     await g.plan();
     g.liven({ type: 'watch', ms: 20 * MIN }, { only: m.id });
   },

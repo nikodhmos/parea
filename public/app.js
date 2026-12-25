@@ -443,12 +443,14 @@ function gotLink(r, url) {
 /**
  * What to send to which group: one private link per line, and with it how that
  * person shares there. The first version of the Android app takes only links.
+ * During an SOS the app itself sees to it that the exact spot goes out, so it
+ * is told what to go back to: "I'm OK" may be pressed with this page closed.
  */
 const links = () => [...rooms.values()].filter((r) => r.seat.link && !r.seat.demo && (r.seat.bg || APP >= 2))
   .map((r) => {
     if (APP < 2) return r.seat.link;
-    const how = calling(r) ? 'precise' : !r.seat.bg ? 'paused' : r.me?.fake ? 'hand' : sharing(r), wait = chosen(r);
-    return [r.seat.link, how, (how === 'paused' && r.seat.bg && (wait ? wait.until : r.me?.resume)) || 0, (wait ? r.me?.mode : r.me?.back) === 'approx' ? 'approx' : 'precise'].join('\t');
+    const me = r.me?.after || r.me || {}, wait = chosen(r), how = calling(r) && APP < 3 ? 'precise' : !r.seat.bg ? 'paused' : me.fake ? 'hand' : sharing(r);
+    return [r.seat.link, how, (how === 'paused' && r.seat.bg && (wait ? wait.until : me.resume)) || 0, (wait ? me.mode : me.back) === 'approx' ? 'approx' : 'precise'].join('\t');
   }).join('\n');
 let told = '';
 

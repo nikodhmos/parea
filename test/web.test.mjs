@@ -120,9 +120,10 @@ test('6. in the Android app: a new group can ring at once, but gets no position 
   assert.deepEqual(await told(), { [mine]: 'precise', [other]: 'paused' }, 'the phone reports to the new group with the screen locked, and nobody asked');
   await p.locator('#sosBtn, [data-do=sos]').first().click();
   await p.locator('#hold').dispatchEvent('keydown', { key: 'Enter' });
-  assert.ok(await until(async () => (await told())[other] === 'precise'), 'an SOS shows the real spot there too, with the app closed as well');
+  assert.ok(await until(async () => (await p.evaluate(() => __said.filter((s) => s[0] === 'sos').at(-1)))?.[2] === true), 'an SOS shows the real spot there too, with the app closed as well');
   await p.locator('[data-do=sosEnd]').click();
-  assert.ok(await until(async () => (await told())[other] === 'paused'), 'and nothing any more after "I\'m OK"');
+  assert.ok(await until(async () => (await p.evaluate(() => __said.filter((s) => s[0] === 'sos').at(-1)))[2] === false));
+  assert.equal((await told())[other], 'paused', 'and nothing any more after "I\'m OK"');
   await p.locator('[data-do=background]').first().click();
   assert.ok(await has(p, 'dialog', /μόνο για την παρέα/), await p.text('dialog'));
   await p.locator('dialog [data-do=bgSwitch]').click();
@@ -130,4 +131,18 @@ test('6. in the Android app: a new group can ring at once, but gets no position 
   await p.locator('dialog [data-do=bgSwitch]').click();
   assert.ok(await until(async () => (await told())[other] === 'paused'), 'and with one more it doesn\'t');
   assert.equal((await told())[mine], 'precise', 'the first group keeps its own switch');
+});
+
+test('7. paused, then an SOS in the app: the phone sees to the SOS itself and is never told to go on sharing after it', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  await b.say('mode', { mode: 'paused' });
+  const p = await open(net, { storage: seatOf(b, { bg: true }), native: true }), said = (what) => p.evaluate((w) => __said.filter((s) => s[0] === w), what);
+  const how = async () => ((await p.evaluate(() => __said.filter((s) => s[0] === 'begin' || s[0] === 'modes').at(-1)?.[1])) || '').split('\t')[1];
+  assert.ok(await until(async () => (await how()) === 'paused'));
+  await p.locator('[data-do=sos]').first().click();
+  await p.locator('#hold').dispatchEvent('keydown', { key: 'Enter' });
+  assert.ok(await until(() => a.sees(b).sos));
+  assert.ok(await until(async () => (await said('sos')).some((s) => s[2] === true)), 'the phone takes over');
+  await wait(1000);
+  assert.equal(await how(), 'paused', 'the app is closed now, "I\'m OK" is pressed on the notice, and the phone goes on sending');
 });

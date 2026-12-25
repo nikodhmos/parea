@@ -34,4 +34,6 @@
     <string name="my_gps_off">Βλέπουν μόνο την τελευταία σου θέση: άνοιξε την τοποθεσία.</string>
     <string name="my_gps_signal">Βλέπουν μόνο την τελευταία σου θέση: δεν υπάρχει σήμα GPS.</string>
     <string name="saw_it">Το είδα</string>
+    <string name="my_never">Το SOS που πάτησες στις %1$s δεν στάλθηκε ποτέ</string>
+    <string name="my_never_why">Δεν υπήρχε σύνδεση. Αν χρειάζεσαι ακόμα βοήθεια, στείλε το ξανά.</string>
 </resources>

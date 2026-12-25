@@ -194,11 +194,11 @@ final class Note {
             case Call.TRYING: return System.currentTimeMillis() - Call.since < 2500 ? new String[] { c.getString(R.string.my_sending), "" }
                     : new String[] { c.getString(R.string.my_not_yet), c.getString(R.string.my_not_yet_why) };
             case Call.ON:
-                String s = Call.saw.length() > 0 ? c.getString(R.string.my_saw, Call.saw) : Call.got.length() > 0 ? c.getString(R.string.my_unseen) : c.getString(R.string.my_nobody);
+                String s = !Call.answered ? "" : Call.saw.length() > 0 ? c.getString(R.string.my_saw, Call.saw) : Call.got.length() > 0 ? c.getString(R.string.my_unseen) : c.getString(R.string.my_nobody);
                 if (Call.got.length() > 0) s += " " + c.getString(R.string.my_rings, Call.got);
                 if (Call.waiting.length() > 0 && Call.got.length() + Call.saw.length() > 0) s += " " + c.getString(R.string.my_waiting, Call.waiting);
                 if (Beacon.trouble != null) s += " " + c.getString("off".equals(Beacon.trouble) ? R.string.my_gps_off : R.string.my_gps_signal);
-                return new String[] { c.getString(R.string.my_on), s };
+                return new String[] { c.getString(R.string.my_on), s.trim() };
             default: return new String[] { "", "" };
         }
     }
@@ -213,6 +213,15 @@ final class Note {
                     .setContentIntent(PendingIntent.getActivity(c, 5, Sos.mine(c), FLAGS))
                     .addAction(button(c, Boot.STOP, Call.state == Call.ON ? R.string.im_ok : R.string.no)).build());
         } catch (RuntimeException e) { /* notices are switched off; the screen still shows it */ }
+    }
+
+    /** Pressed without a connection, and then this phone was off: they should know that nobody heard it. */
+    static void never(Context c, long pressed) {
+        String title = c.getString(R.string.my_never, new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(new java.util.Date(pressed))), why = c.getString(R.string.my_never_why);
+        try {
+            manager(c).notify("never", 4, builder(c, NEWS).setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(why).setStyle(new Notification.BigTextStyle().bigText(why))
+                    .setAutoCancel(true).setColor(0xffcf2e25).setPriority(Notification.PRIORITY_HIGH).setContentIntent(open(c, "", 6)).build());
+        } catch (RuntimeException e) { /* notices are switched off */ }
     }
 
     private static volatile Ringtone playing;              // held on to, or Android may tidy it away in the middle

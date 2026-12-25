@@ -110,7 +110,7 @@ public final class Beacon extends Service implements LocationListener {
         thread.start();
         hand = new Handler(thread.getLooper());
         online = new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network n) { on(new Runnable() { @Override public void run() { hurry(); flush(); } }); }
+            @Override public void onAvailable(Network n) { on(new Runnable() { @Override public void run() { hurry(); flush(); Call.end(Beacon.this); } }); }
         };
         try {
             ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerNetworkCallback(
@@ -487,6 +487,7 @@ public final class Beacon extends Service implements LocationListener {
             if ("watch".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) watch(d.optLong("ms", 75000)); } });
             else if ("fix".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) fix(); } });
             else if ("calm".equals(type)) Call.over(Beacon.this);
+            else if ("mine".equals(type)) Call.news(Beacon.this, link, d);
             else {
                 boolean sos = "sos".equals(type);
                 if (sos && Note.known(Beacon.this, d, link)) return;
@@ -547,6 +548,7 @@ public final class Beacon extends Service implements LocationListener {
                 if (!held && motion.has && motion.sure && !motion.moving && stirSensor != null && motion.silence(now) > 10 * MINUTE) report(now);
                 else flush();
                 synchronized (ears) { for (Ear e : ears.values()) e.poke(); }
+                Call.end(Beacon.this);
                 alarm();
             }
         });

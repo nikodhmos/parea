@@ -149,6 +149,8 @@ export class Group extends DurableObject {
 
   miss() { this.sql.exec('INSERT INTO misses (at) VALUES (?)', Date.now()); }
 
+  size() { return this.members.size; }
+
   peek(secret) {
     return this.refuse(secret) || {
       group: this.meta.name,
@@ -205,9 +207,9 @@ export class Group extends DurableObject {
     const origin = new URL(req.url).origin;
     if (origin !== this.meta.origin) this.set('origin', origin);
     m.seen = Date.now();
-    if (m.admin && !this.meta.crowned) {                                 // asked once per group: is this the app's owner?
+    if (m.admin && !this.meta.settled) {                                 // is this the app's owner? Asked until there is one
       const yes = await this.hub().crown(this.meta.gid).catch(() => null);
-      if (yes !== null) this.set('crowned', 1);
+      if (yes !== null) this.set('settled', 1);
       if (yes) m.owner = 1;
     }
     this.save(m);

@@ -251,6 +251,24 @@ test('9. a position set by hand is always told apart, and an SOS replaces it wit
   await b.say('sos', { on: false }); assert.equal(a.sees(b).fake, true);
 });
 
+test('9. that right belongs to whoever started the first group in use, not a group that was tried once and left', async () => {
+  const was = server.resourcePersistencePath, fresh = mkdtempSync(join(tmpdir(), 'parea-'));
+  await mf.dispose(); server.resourcePersistencePath = fresh; await start();
+  try {
+    await send('/api/groups', { group: 'Tried', name: 'N' });                // one person, who never came back
+    const boss = new Phone((await send('/api/groups', { group: 'Ours', name: 'N' })).body);
+    await (await room(boss)).set('crowned', 1);                              // version 2.0 has already told this group "no"
+    const { me, group } = await boss.open();
+    assert.deepEqual([me.owner, me.mayfake], [true, true], 'the button is nowhere to be found');
+    const friend = new Phone((await send('/api/join', { code: group.code, name: 'F' })).body);
+    assert.deepEqual([(await friend.open()).me.owner, friend.state.me.mayfake], [false, false]);
+    const [stranger] = await crew('S', 'T');
+    assert.equal(stranger.state.me.mayfake, false);
+    await stranger.say('fake', { lat: 40, lon: 23 });
+    assert.notEqual(stranger.sees(stranger)?.fake, true);
+  } finally { await mf.dispose(); server.resourcePersistencePath = was; await start(); rmSync(fresh, { recursive: true, force: true }); }
+});
+
 // ───────────── 10. deletion ─────────────
 
 test('10. routes go after 24 hours, the news after 7 days', async () => {

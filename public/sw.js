@@ -24,12 +24,12 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch { /* empty */ }
-  const urgent = d.type === 'sos';
+  const urgent = d.type === 'sos', shake = urgent ? 3 : d.type === 'drill' ? 1 : 0;      // a test shakes once
   // "SOS" in Morse code, for phones that shake: ... --- ...
   const dot = [110, 110], dash = [330, 110], gap = (x) => [...x, ...x, x[0], 330], sos = [...gap(dot), ...gap(dash), ...gap(dot)];
   e.waitUntil(self.registration.showNotification(d.title || 'Parea', {
     body: d.body || '', tag: d.tag, renotify: !!d.tag, icon: '/icon-192.png', badge: '/badge.png', timestamp: d.ts,
-    requireInteraction: urgent, vibrate: urgent ? [...sos, ...sos, ...sos] : [120, 60, 120], data: { url: d.url || '/', ack: d.ack },
+    requireInteraction: urgent, vibrate: shake ? Array(shake).fill(sos).flat() : [120, 60, 120], data: { url: d.url || '/', ack: d.ack },
   // Tells the friend who sent an SOS that it has rung here. "Is OK" takes the SOS away.
   }).then(() => receipt(d.ack)).then(() => d.type === 'safe' && self.registration.getNotifications({ tag: d.tag.replace(/^safe-/, 'sos-') }).then((all) => all.forEach((n) => n.close()))));
 });

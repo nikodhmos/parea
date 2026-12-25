@@ -133,19 +133,22 @@ final class Note {
         }.start();
     }
 
+    /** Can a friend's SOS ring on this phone? */
+    static boolean rings(Context c) { return open(c, ALARM); }
+
     /** Shows an alert from the server. True if it is really on the screen. `link` is the group it came from. */
     static boolean alert(Context c, JSONObject d, String link) {
         String type = d.optString("type"), tag = d.optString("tag", "news"), title = d.optString("title", "Parea"), body = d.optString("body");
         String url = d.optString("url").startsWith("/#") ? d.optString("url") : "";
-        boolean sos = "sos".equals(type);
+        boolean sos = "sos".equals(type), drill = "drill".equals(type);         // a test: the same sound, once
         if ("safe".equals(type)) {                                               // over: nothing may go on ringing
             String was = tag.replaceFirst("^safe-", "sos-");
             ringing.remove(was);
             manager(c).cancel(was, 2);
             Sos.close(was);
         }
-        if ((sos || "safe".equals(type)) && Main.front) return false;             // our own page is open and says it itself
-        String channel = sos ? ALARM : NEWS;
+        if ((sos || drill || "safe".equals(type)) && Main.front) return false;             // our own page is open and says it itself
+        String channel = sos || drill ? ALARM : NEWS;
         Notification.Builder b = builder(c, channel).setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body)).setWhen(d.optLong("ts", System.currentTimeMillis())).setShowWhen(true).setAutoCancel(true)
                 .setContentIntent(sos ? PendingIntent.getActivity(c, tag.hashCode(), about(app(c, url), tag, link, d), FLAGS) : open(c, url, tag.hashCode())).setPriority(sos ? Notification.PRIORITY_MAX : Notification.PRIORITY_HIGH)
@@ -157,7 +160,7 @@ final class Note {
             b.setFullScreenIntent(PendingIntent.getActivity(c, tag.hashCode() + 1, about(Sos.alarm(c, title, body, url), tag, link, d), FLAGS), true);
         }
         if (Build.VERSION.SDK_INT < 26) {
-            if (sos) b.setSound(morse(c), asAlarm()).setVibrate(MORSE);
+            if (sos || drill) b.setSound(morse(c), asAlarm()).setVibrate(MORSE);
             else b.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)).setVibrate(new long[] { 0, 120, 60, 120 });
         }
         Notification n = b.build();

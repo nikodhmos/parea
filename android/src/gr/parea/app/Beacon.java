@@ -66,6 +66,7 @@ public final class Beacon extends Service implements LocationListener {
     private final Map<String, Ear> ears = new HashMap<String, Ear>();
     private volatile List<Link> links = new ArrayList<Link>();
     private boolean held, rough, asked;
+    private volatile boolean deaf;                         // Android shows none of our notices, so no SOS can ring here
     private String tuned = "", shown = "";
     private volatile String told;                          // the trouble with the position that friends already know about
     static volatile String trouble;                        // "off", "signal", or null: why this phone can't say where it is
@@ -119,6 +120,7 @@ public final class Beacon extends Service implements LocationListener {
         self = this;
         motion.stir(System.currentTimeMillis());
         motion.doubt(System.currentTimeMillis());
+        deaf = !Note.rings(this);
         alarm();
         hand.postDelayed(minute, MINUTE);
         Call.resume(this);
@@ -487,7 +489,7 @@ public final class Beacon extends Service implements LocationListener {
             if ("watch".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) watch(d.optLong("ms", 75000)); } });
             else if ("fix".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) fix(); } });
             else if ("calm".equals(type)) Call.over(Beacon.this);
-            else if ("mine".equals(type)) Call.news(Beacon.this, link, d);
+            else if ("mine".equals(type)) { if (deaf) line.poke(true); Call.news(Beacon.this, link, d); }
             else {
                 boolean sos = "sos".equals(type);
                 if (sos && Note.known(Beacon.this, d, link)) return;
@@ -497,6 +499,8 @@ public final class Beacon extends Service implements LocationListener {
                     if (shown) line.say("{\"_type\":\"got\",\"of\":\"" + d.optString("of").replaceAll("[^\\w-]", "") + "\"}");
                     final String tag = d.optString("tag");
                     hand.postDelayed(new Runnable() { @Override public void run() { Note.hush(Beacon.this, tag, false); } }, 75000);   // the server makes it ring again until it is seen
+                } else if ("drill".equals(type)) {
+                    if (shown) line.say("{\"_type\":\"rang\",\"of\":\"" + d.optString("of").replaceAll("[^\\w-]", "") + "\",\"ts\":" + d.optLong("ts") + "}");
                 } else if ("nudge".equals(type)) on(new Runnable() { @Override public void run() { if (!held) wake(); } });   // a friend is asking: look around, even at rest
             }
         }
@@ -507,7 +511,7 @@ public final class Beacon extends Service implements LocationListener {
         void poke() {
             if (!line.isOpen()) { hurry(); return; }
             final Wire.Line l = line;
-            l.poke();
+            l.poke(deaf);
             hand.postDelayed(new Runnable() { @Override public void run() { l.giveUp(); } }, 15000);
         }
     }
@@ -530,6 +534,9 @@ public final class Beacon extends Service implements LocationListener {
             reweigh();                                                           // a timed pause may be over
             listen();
             check();
+            boolean was = deaf;
+            deaf = !Note.rings(Beacon.this);                                     // whoever sends an SOS sees whom it can't reach
+            if (deaf != was) synchronized (ears) { for (Ear e : ears.values()) e.poke(); }
             hand.postDelayed(this, MINUTE);
         }
     };

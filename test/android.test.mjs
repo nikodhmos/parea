@@ -312,3 +312,31 @@ test('26. only the rough location is allowed: the notices don\'t claim more than
   await p.pass(5e3);
   assert.match(await p.ask('screen', /^SCREEN/), /μόνο περίπου πού είσαι/);
 });
+
+// ───────────── can it ring here at all? ─────────────
+
+test('reach: the phone tells the server when Android shows none of its notices, and when it does again', need, async () => {
+  const { anna, nikos, p } = await pocket(), why = async () => { await anna.say('reach'); return anna.last('reach')?.list.find((x) => x.id === nikos.id)?.why; };
+  await p.pass(MIN);
+  assert.equal(await why(), undefined);
+  await p.do('alerts false');
+  await p.pass(2 * MIN);
+  assert.equal(await why(), 'off');
+  await p.do('alerts true');
+  await p.pass(2 * MIN);
+  assert.equal(await why(), undefined);
+});
+
+test('drill: a test sounds like the real thing, but once and without the red screen, and the phone says that it rang', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await anna.say('drill');
+  await p.pass(5e3);
+  const l = p.seen(/^NOTIFY drill-/);
+  assert.equal(l.length, 1);
+  assert.match(l[0], /\[sos\d*\].*ΔΟΚΙΜΗ/, 'on the channel that sounds for an SOS');
+  assert.doesNotMatch(l[0], /LOOP|FULLSCREEN/);
+  assert.deepEqual(anna.last('drill').got, [nikos.id]);
+  await p.pass(10 * MIN);
+  assert.equal(p.seen(/^NOTIFY drill-/).length, 1);
+  assert.ok(!p.seen(/^NOTIFY sos-/).length);
+});

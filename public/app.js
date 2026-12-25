@@ -134,6 +134,8 @@ class Room {
       nudge: () => { const m = this.members.get(d.from); toast(t('nudged', { n: m?.name }), { ic: 'ask', ms: 6000 }); geo.now(); },
       nudged: () => { const m = this.members.get(d.to); toast(d.ok ? t('asked', { n: m?.name }) : d.why === 'soon' ? t('askSoon') : t('askedSilent', { n: m?.name }), { ic: 'ask', ms: 5000 }); },
       ot: () => gotLink(this, d.url),
+      reach: () => { this.reach = d.list; },
+      drill: () => { if (d.soon) toast(t('drillSoon'), { ic: 'clock' }); else ui.drill = { ...(ui.drill?.ts === d.ts && ui.drill), ...d, gid: this.seat.gid }; },
       ticket: () => gotTicket(this, d),
       oops: () => {},
       out: () => { leaveLocally(this); toast(t('removed', { g: this.group.name }), { ms: 6000 }); },
@@ -147,6 +149,7 @@ class Room {
   /** Just connected: tell the server where we are and what this phone can do. */
   arrived() {
     this.send({ t: 'seen', on: !document.hidden });
+    this.send({ t: 'reach' });                                     // so that the SOS screen has it at once, and nothing moves under the finger
     if (saved.who.lang !== getLang()) { saved.who.lang = getLang(); keep(); }
     this.send({ t: 'me', lang: getLang() });
     if (this.me.owner ? !saved.owner : saved.owner) this.send(this.me.owner ? { t: 'owner' } : { t: 'owner', key: saved.owner });   // the same person owns the app in every group
@@ -168,6 +171,12 @@ class Room {
     if (mine && e.type === 'lapsed') toast(t('sosLapsed'), { ic: 'sos', ms: 12000 });
     if (mine || e.type === 'battery') return;
     if (e.type === 'sos') return this.ring(e.mid);
+    if (e.type === 'drill') {                                      // a test: it rings here too, once, and says what it is
+      if (document.hidden || this.now - e.ts > MIN) return;
+      this.send({ t: 'got', of: e.mid, drill: e.at });
+      morse(1);
+      return toast(t('drillFrom', { n: e.name }), { ic: 'sos', ms: 8000 });
+    }
     const old = this.now - e.ts;
     if (old > (e.type === 'checkin' ? 12 * HOUR : 3 * MIN)) return;                          // from a phone that was offline: for the list, not a surprise
     if (e.type === 'arrive' && this === room()) view?.ping(this.places.find((p) => p.name === e.place)?.id);
@@ -670,11 +679,11 @@ function bubble(r, m) {
 /** Where I am: this phone's own fix when it's fresh, else what the group last heard. */
 const here = (r) => (geo.fix && geo.state === 'on' && !r.seat.demo && !r.me?.fake ? geo.fix : r.mine?.loc) || null;
 
-const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', lapsed: 'clock', battery: 'battery', emoji: 'smile' };
+const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', lapsed: 'clock', drill: 'bell', battery: 'battery', emoji: 'smile' };
 const said = (e) => ({
   arrive: () => t('evArrive', { n: e.name, p: e.place }), leave: () => t('evLeave', { n: e.name, p: e.place }), checkin: () => e.text,
   join: () => t('evJoin', { n: e.name }), left: () => t('evLeft', { n: e.name }), sos: () => t('evSos', { n: e.name }),
-  safe: () => t('evSafe', { n: e.name }), lapsed: () => t('evLapsed', { n: e.name }), battery: () => t('evBattery', { n: e.name, b: e.bat }),
+  safe: () => t('evSafe', { n: e.name }), lapsed: () => t('evLapsed', { n: e.name }), drill: () => t('evDrill', { n: e.name }), battery: () => t('evBattery', { n: e.name, b: e.bat }),
   emoji: () => (!e.to ? t('evEmoji', { n: e.name, e: e.e }) : e.to === room()?.seat.mid ? t('evEmojiYou', { n: e.name, e: e.e }) : t('evEmojiTo', { n: e.toName, e: e.e })),
 }[e.type]?.() || '');
 
@@ -1069,7 +1078,16 @@ const DIALOG = {
     <form class="talk" data-form="emoji"><input id="emojiText" maxlength="16" autocomplete="off" aria-label="${t('emojiOther')}" placeholder="${t('emojiOther')}"><button class="btn main">${t('send')}</button></form>`; },
 
   // The button keeps itself: redrawing it under a finger would start it over.
-  sos: () => html`${head(t('sosTitle'))}<p>${t('sosWhy')}</p><button class="hold" id="hold" data-keep><span>${icon('sos')}${t('sosHold')}</span></button><p class="hint">${t('sosNote')}</p>`,
+  sos: (r) => html`${head(t('sosTitle'))}<p>${t('sosWhy')}</p><button class="hold" id="hold" data-keep><span>${icon('sos')}${t('sosHold')}</span></button>${reachLine(r)}<p class="hint">${t('sosNote')}</p>${!r.seat.demo && r.members.size > 1 && html`<button class="btn wide quiet" data-do="drill">${icon('bell')}${t('drill')}</button>`}`,
+
+  drill(r) {
+    const d = ui.drill?.gid === r.seat.gid && ui.drill;
+    if (!d) return html`${head(t('drillTitle'))}<p>${t('drillWhy')}</p><div class="row two"><button class="btn" data-do="close">${t('cancel')}</button><button class="btn main" data-do="drillNow">${t('drillNow')}</button></div>`;
+    return html`${head(t('drillTitle'))}<p>${t('drillSent')}</p><div class="list">${others(r).map((m) => {
+      const rang = d.got.includes(m.id), no = d.cant?.find((x) => x.id === m.id);
+      return html`<div class="item">${icon(rang ? 'check' : 'bell', rang ? 'ok' : '')}<span class="txt"><b>${m.name}</b><span class="sub">${rang ? t('drillRang') : no ? `${t('drillCant')}: ${whyNot(r, no)}` : d.old?.includes(m.id) ? t('drillOld') : t(r.now - d.ts > 25e3 ? 'drillSilent' : 'drillWait')}</span></span></div>`;
+    })}</div>`;
+  },
 
   leave: (r) => {
     const mine = r.places.filter((p) => p.mid === r.seat.mid);
@@ -1111,6 +1129,19 @@ const DIALOG = {
       <p class="hint">${t('bgPause')}</p>${r.me?.ot && html`<button class="btn wide quiet" data-do="otOff">${t('bgStop')}</button>`}`;
   },
 };
+/** Before an SOS goes out: whose phone can't it ring? The server knows who has alerts, and whose phone it has heard from. */
+function reachLine(r) {
+  const all = others(r), got = r.reach?.filter((x) => r.members.has(x.id));
+  if (r.seat.demo) return '';
+  const say = (text, ic) => html`<p class="${ic === 'check' ? 'good' : 'stale'}" data-k="reach">${icon(ic)}<span>${text}</span></p>`;
+  if (!all.length) return say(t('reachAlone'), 'info');
+  if (!connected(r)) return say(t('reachOffline'), 'offline');
+  if (!got) return say('…', 'info');
+  const names = got.map((x) => `${r.members.get(x.id).name} (${whyNot(r, x)})`).join(', ');
+  return !got.length ? say(t('reachAll'), 'check') : say(t(got.length < all.length ? 'reachNot' : 'reachNobody', { n: names }), 'info');
+}
+const whyNot = (r, x) => (x.why === 'none' ? t('whyNone') : x.why === 'off' ? t('whyOff') : x.at ? t('whyAway', { t: when(x.at, r.now) }) : t('whyAwayLong'));
+
 /** Some phone makers close apps on their own; each hides the switch somewhere else. */
 function oem(maker = '') {
   const mine = /xiaomi|redmi|poco/i.test(maker) ? 'Xiaomi' : /samsung/i.test(maker) ? 'Samsung' : /huawei|honor/i.test(maker) ? 'Huawei' : '';
@@ -1200,7 +1231,9 @@ const ACT = {
 
   checkin: () => { open('checkin'); },
   say: (d, el) => { const text = String(d.v || '').trim(); if (!text) return; room().say({ t: 'checkin', text }); el.closest('dialog').close(); },
-  sos: () => { closeAll(); const d = open('sos'); holdToSend(d.querySelector('#hold'), () => { d.close(); sendSos(); }); },
+  sos: () => { closeAll(); room().send({ t: 'reach' }); const d = open('sos'); holdToSend(d.querySelector('#hold'), () => { d.close(); sendSos(); }); },
+  drill: (d, el) => { el.closest('dialog').close(); if (!(ui.drill?.ts > room().now - 2 * MIN)) ui.drill = null; open('drill'); },
+  drillNow: () => { const r = room(); if (connected(r)) r.send({ t: 'drill' }); else toast(t('reachOffline'), { ic: 'offline', ms: 5000 }); },
   sosEnd: () => { for (const r of rooms.values()) if (calling(r) || r === room()) must(r, 'sos', { on: false }); if (APP >= 2) NATIVE.sos('', false); hush(); },
   sosDrop: () => { const r = room(); must(r, 'sos', { on: false }); if (APP >= 2) NATIVE.sos('', false); if (!r.me?.sos && !connected(r)) { delete saved.todo[r.seat.gid].sos; keep(); } later(); },
   sosSound: () => { saved.sosSound = !saved.sosSound; keep(); later(); if (APP >= 2) NATIVE.quiet(!saved.sosSound); if (saved.sosSound) morse(1, 0.3); },

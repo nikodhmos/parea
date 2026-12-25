@@ -265,7 +265,9 @@ export class Group extends DurableObject {
     if (at?.bg) {
       if (!m || !m.ot || (at.ot && at.ot !== m.ot)) return shut(ws, 4001, 'gone');   // the link was replaced or switched off
       const d = typeof raw === 'string' && raw.length < 2000 && this.allow('bg:' + m.id) && parse(raw);
-      if (d) await this.report(m, d, { live: true });
+      if (!d) return;
+      if (d._type === 'alive' && !!at.deaf !== !!d.deaf) ws.serializeAttachment({ ...at, deaf: !!d.deaf });   // does Android show our notices there?
+      await this.report(m, d, { live: true });
       return;
     }
     if (!m || !this.sessions.has(at.hash)) return shut(ws, 4001, 'gone');
@@ -486,9 +488,9 @@ export class Group extends DurableObject {
   message(type, from, to, data) {
     const kind = type.startsWith('lapsed') ? 'safe' : type;               // it takes the place of the SOS alert, as "is OK" does
     return {
-      ...words(to.lang, type, from.name, data), type: kind, ts: type === 'sos' ? from.sos : Date.now(),
+      ...words(to.lang, type, from.name, data), type: kind, ts: type === 'sos' ? from.sos : data.at || Date.now(),
       tag: `${kind}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}`,
-      ...(type === 'sos' && { of: from.id }),
+      ...((type === 'sos' || type === 'drill') && { of: from.id }),
     };
   }
 
@@ -502,7 +504,7 @@ export class Group extends DurableObject {
       const message = this.message(type, from, to, data);
       // The Android app hears it over its open line, or as soon as it is back.
       const looking = watching.some((a) => a.mid === to.id);
-      if (to.ot && to.line && (['sos', 'safe'].includes(message.type) || !looking)) {   // the end of an SOS also has to stop the phone in the pocket
+      if (to.ot && to.line && (['sos', 'safe', 'drill'].includes(message.type) || !looking)) {   // the end of an SOS also has to stop the phone in the pocket
         reached++;
         if (this.ring(to, message) && type !== 'sos') continue;
       }
@@ -510,8 +512,9 @@ export class Group extends DurableObject {
         // "Is looking at the app" may be wrong: a phone that lost its signal can't say goodbye. An SOS goes out anyway.
         if (s.mid !== to.id || !s.push || (type !== 'sos' && watching.some((a) => a.hash === hash))) continue;
         reached++;
-        jobs.push(type === 'sos'
-          ? this.stub(to.id, from).then((ack) => this.deliver(hash, s, { ...message, ack: { g: this.meta.gid, m: to.id, of: from.id, k: ack } }))
+        const when = type === 'sos' ? from.sos : type === 'drill' ? data.at : 0;
+        jobs.push(when
+          ? this.stub(to.id, from, when).then((k) => this.deliver(hash, s, { ...message, ack: { g: this.meta.gid, m: to.id, of: from.id, k, ...(type === 'drill' && { drill: when }) } }))
           : this.deliver(hash, s, message));
       }
     }
@@ -520,13 +523,39 @@ export class Group extends DurableObject {
   }
 
   /** The receipt a phone hands back once it has shown an SOS. Nobody else can make one up. */
-  async stub(to, from) { return (await sha(`${this.meta.keys}|${to}|${from.id}|${from.sos}`)).slice(0, 22); }
+  async stub(to, from, when) { return (await sha(`${this.meta.keys}|${to}|${from.id}|${when}`)).slice(0, 22); }
 
-  async receipt({ m: to, of, k, saw }) {
-    const from = this.members.get(of);
-    if (!from?.sos || !this.members.has(to) || k !== (await this.stub(to, from))) return { error: 'nothing' };
-    this.got(to, from, saw === true);
+  async receipt({ m: to, of, k, saw, drill }) {
+    const from = this.members.get(of), when = num(drill, 1, 4e12) ? drill : from?.sos;
+    if (!when || !this.members.has(to) || k !== (await this.stub(to, from, when))) return { error: 'nothing' };
+    if (drill) this.rang(to, from, drill); else this.got(to, from, saw === true);
     return { ok: true };
+  }
+
+  /** A test SOS has rung on `to`'s phone. Whoever sent it is told while they still have the app open. */
+  rang(to, from, ts) {
+    if (!from || to === from.id || !this.members.has(to)) return;
+    for (const ws of this.ctx.getWebSockets(from.id)) {
+      const at = ws.deserializeAttachment(), drill = at?.drill;
+      if (drill?.ts !== ts || drill.got.includes(to)) continue;
+      drill.got.push(to);
+      ws.serializeAttachment(at);
+      say(ws, { t: 'drill', ...drill });
+    }
+  }
+
+  /** On whose phone could an SOS from `m` not ring right now, and why: no alerts at all, switched off in Android, or no sign of the phone. */
+  reach(m) {
+    const now = Date.now(), last = (ws) => +this.ctx.getWebSocketAutoResponseTimestamp(ws) || 0, list = [];
+    const looking = new Set(this.ctx.getWebSockets('app').filter((ws) => ws.deserializeAttachment()?.visible && now - Math.max(last(ws), this.members.get(ws.deserializeAttachment().mid)?.seen || 0) < 3 * MIN).map((ws) => ws.deserializeAttachment().mid));
+    for (const to of this.members.values()) {
+      if (to === m || looking.has(to.id) || [...this.sessions.values()].some((s) => s.mid === to.id && s.push)) continue;
+      if (!to.ot || !to.line) { list.push({ id: to.id, why: 'none' }); continue; }
+      const lines = this.ctx.getWebSockets('bg:' + to.id).map((ws) => ({ ...ws.deserializeAttachment(), last: last(ws) })), at = Math.max(to.pinged || 0, ...lines.map((l) => Math.max(l.since, l.last)));
+      if (!lines.length || now - at > 20 * MIN) list.push({ id: to.id, why: 'away', at });
+      else if (lines.every((l) => l.deaf)) list.push({ id: to.id, why: 'off' });
+    }
+    return list;
   }
 
   /** The same for the phone of whoever sent it, in names: it has no list of friends. */
@@ -566,8 +595,8 @@ export class Group extends DurableObject {
   ring(to, message) {
     const text = JSON.stringify(message), now = Date.now();
     let sent = 0;
-    if (message.type === 'sos') {
-      this.cried.set(`${message.of}>${to.id}`, now);
+    if (message.type === 'sos' || message.type === 'drill') {               // a test is for now: it doesn't wait for a phone that is off
+      if (message.type === 'sos') this.cried.set(`${message.of}>${to.id}`, now);
       for (const ws of this.ctx.getWebSockets('bg:' + to.id)) try { ws.send(text); sent++; } catch { /* gone */ }
       return sent > 0;
     }
@@ -586,9 +615,9 @@ export class Group extends DurableObject {
   settle(mid, tag) { this.sql.exec("DELETE FROM waiting WHERE mid = ? AND json_extract(msg, '$.tag') = ?", mid, tag); }
 
   async deliver(hash, session, message) {
-    const urgent = ['sos', 'safe', 'nudge'].includes(message.type), sos = message.type === 'sos';
+    const urgent = ['sos', 'safe', 'nudge', 'drill'].includes(message.type), sos = message.type === 'sos';
     // A phone that is off gets it when it comes on, but never an SOS that has ended: "is OK" takes its place there.
-    const status = await sendPush(session.push, message, { keys: parse(this.meta.keys), contact: this.meta.origin, urgent, ...(sos && { ttl: SOS_ENDS / 1000 }), ...(message.tag.match(/^(sos|safe)-/) && { topic: message.tag.replace(/^safe-/, 'sos-') }) });
+    const status = await sendPush(session.push, message, { keys: parse(this.meta.keys), contact: this.meta.origin, urgent, ...(sos && { ttl: SOS_ENDS / 1000 }), ...(message.type === 'drill' && { ttl: 120 }), ...(message.tag.match(/^(sos|safe)-/) && { topic: message.tag.replace(/^safe-/, 'sos-') }) });
     if (status === 404 || status === 410) {
       session.push = null;
       this.sql.exec('UPDATE sessions SET push = NULL WHERE hash = ?', hash);
@@ -735,6 +764,7 @@ export class Group extends DurableObject {
       if ('on' in body && !old) await ACTIONS.sos(this, m, { on: !!body.on, loc: num(body.lat, -90, 90) ? { lat: body.lat, lon: body.lon, acc: body.acc, ts: body.tst ? body.tst * 1000 + off : Date.now() } : null });
       return this.receipts(m);
     }
+    if (kind === 'rang') { this.rang(m.id, this.members.get(body.of), body.ts); return []; }
     if (kind === 'got' || kind === 'saw') { this.got(m.id, this.members.get(body.of), kind === 'saw'); return []; }
     if (kind === 'alive') {                                              // every 12 minutes, also in deep sleep
       m.pinged = Date.now();
@@ -932,7 +962,20 @@ const ACTIONS = {
   },
 
   /** An app that is open has put someone's SOS on the screen, or somebody has tapped it there. */
-  got(g, m, d) { g.got(m.id, g.members.get(d.of), d.saw === true); },
+  got(g, m, d) { if (d.drill) g.rang(m.id, g.members.get(d.of), d.drill); else g.got(m.id, g.members.get(d.of), d.saw === true); },
+
+  /** Asked when the SOS screen opens: whom can't it ring? */
+  reach(g, m, d, ws) { say(ws, { t: 'reach', list: g.reach(m) }); },
+
+  /** A test SOS. It rings once on every phone, says that it is a test, shows nobody's position and changes nothing. */
+  drill(g, m, d, ws) {
+    const ts = Date.now(), mine = g.ctx.getWebSockets(m.id), drill = { ts, got: [] };
+    if (mine.some((x) => ts - (x.deserializeAttachment()?.drill?.ts || 0) < MIN)) return say(ws, { t: 'drill', soon: true });
+    for (const x of mine) x.serializeAttachment({ ...x.deserializeAttachment(), drill });
+    const old = g.ctx.getWebSockets('bg').map((x) => x.deserializeAttachment()).filter((x) => x.v < 3).map((x) => x.mid);
+    say(ws, { t: 'drill', ...drill, cant: g.reach(m), old });               // older versions of the app show it, but can't say so
+    g.happen('drill', m, { at: ts }, ts);
+  },
 
   /** An emoji for everyone, or for one friend; then only the two of them see it. */
   emoji(g, m, d) {

@@ -64,7 +64,7 @@ export class Live {
 
   /** Things people did wait for the connection; positions don't, the next one is better. */
   send(m) {
-    if (!this.now(m) && !['loc', 'seen', 'look', 'fix', 'route', 'short', 'got'].includes(m.t)) this.queue.push(m);
+    if (!this.now(m) && !['loc', 'seen', 'look', 'fix', 'route', 'short', 'got', 'reach', 'drill'].includes(m.t)) this.queue.push(m);
   }
 
   /** Only if there is a connection. For what the app itself keeps and repeats until it is confirmed. */

@@ -292,3 +292,41 @@ test('32. whoever can\'t hear an SOS is asked again every few days, also in the 
   await r.p.locator('.card [data-do=install]').click();
   assert.ok(await has(r.p, 'dialog', /οθόνη Αφετηρίας/));
 });
+
+test('reach: the SOS screen says whom it can\'t ring, before anything is sent', need, async () => {
+  const { cloud, net } = await world(), [a, b, c] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await b.link();
+  await b.listen(3);
+  await b.close();
+  const p = await open(net, { storage: seatOf(a) });
+  assert.ok(await has(p, '#panel', /Μαρία/));
+  await p.locator('[data-do=sos]').first().click();
+  assert.ok(await has(p, 'dialog', /Μπορεί να χτυπήσει σε όλους/), await p.text('dialog'));
+  await c.close();
+  await p.locator('dialog [data-do=close]').first().click();
+  await p.locator('[data-do=sos]').first().click();
+  assert.ok(await has(p, 'dialog', /Δεν μπορεί να χτυπήσει σε: Μαρία \(χωρίς ειδοποιήσεις\)/), await p.text('dialog'));
+  await b.line.close(1000);
+  await p.locator('dialog [data-do=close]').first().click();
+  await p.locator('[data-do=sos]').first().click();
+  assert.ok(await has(p, 'dialog', /δεν μπορεί να χτυπήσει σε κανέναν/i), await p.text('dialog'));
+  assert.equal(a.sees(a)?.sos || 0, 0, 'and nothing has been sent');
+});
+
+test('drill: pressed in the SOS screen, it shows who it rang for; on an open page it says "test" and sounds once', need, async () => {
+  const { cloud, net } = await world(), [a, b, c] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await c.close();
+  const p = await open(net, { storage: seatOf(a) }), q = await open(net, { storage: seatOf(b) });
+  assert.ok(await has(p, '#panel', /Μαρία/) && await has(q, '#panel', /Μαρία/));
+  await p.locator('[data-do=sos]').first().click();
+  await p.locator('dialog [data-do=drill]').click();
+  assert.ok(await has(p, 'dialog', /ΔΟΚΙΜΗ/), 'it explains what will happen first');
+  assert.equal(b.log.filter((m) => m.t === 'event').length, 0 + b.log.filter((m) => m.t === 'event' && m.e.type !== 'drill').length);
+  await p.locator('dialog [data-do=drillNow]').click();
+  assert.ok(await has(q, 'body', /ΔΟΚΙΜΗ SOS.*Άννα/s), await q.text('body'));
+  assert.ok(await until(() => q.evaluate(() => __sounds.length > 0)));
+  assert.equal(await q.locator('.sosdlg').count(), 0, 'no alarm');
+  assert.ok(await has(p, 'dialog', /Νίκος\s*Χτύπησε/), await p.text('dialog'));
+  assert.ok(await has(p, 'dialog', /Μαρία\s*Δεν μπορεί να χτυπήσει/), await p.text('dialog'));
+  assert.equal(b.sees(a).sos, 0);
+});

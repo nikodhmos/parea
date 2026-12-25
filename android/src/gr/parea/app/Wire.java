@@ -137,11 +137,11 @@ final class Wire {
         }
 
         /** Every few minutes: ask "still there?". The server also takes it as the moment to hand over what we missed. */
-        void poke() {
+        void poke(boolean deaf) {
             if (out == null) return;
             giveUp();
             askedAt = System.currentTimeMillis();
-            say("{\"_type\":\"alive\"}");
+            say(deaf ? "{\"_type\":\"alive\",\"deaf\":true}" : "{\"_type\":\"alive\"}");
         }
 
         /** Hang up if the last question was never answered. */

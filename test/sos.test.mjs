@@ -261,3 +261,73 @@ test('23. a check-in that comes late keeps the time it was written, the alert sa
   await a.say('checkin', { text: 'Χαζό ρολόι', n: 'abc3', age: -5 * HOUR });
   assert.equal(checkins().at(-1).ts, clock());
 });
+
+// ───────────── before sending: on whose phone can it not ring? ─────────────
+
+test('reach: before an SOS the server says on whose phone it can\'t ring, and why', async () => {
+  const [cloud, a, phone, safari, nothing, away, off] = await group('Άννα', 'Κινητό', 'iPhone', 'Τίποτα', 'Μακριά', 'Κλειστά'), all = [phone, safari, nothing, away, off];
+  await safari.subscribe();
+  for (const p of [phone, away, off]) { await p.link(); await p.listen(3); }
+  const ask = async () => { await a.say('reach'); return Object.fromEntries((a.last('reach')?.list || []).map((x) => [all.find((p) => p.id === x.id).seat.name, x])); };
+  assert.deepEqual(await ask(), {}, 'everybody has the app open: it rings on the screen');
+  for (const p of all) await p.close();
+  const lost = clock();
+  away.line.wire.dead = true;                                              // no signal any more, and nobody has said goodbye
+  const alive = cloud.every(12 * MIN, async () => { for (const p of [phone, off]) await p.line.send(JSON.stringify({ _type: 'alive', ...(p === off && { deaf: true }) })); });
+  await cloud.pass(HOUR);
+  const list = await ask();
+  assert.deepEqual(Object.keys(list).sort(), ['Κλειστά', 'Μακριά', 'Τίποτα']);
+  assert.equal(list['Τίποτα'].why, 'none');
+  assert.equal(list['Κλειστά'].why, 'off', 'their phone is there, but Android shows none of our notices');
+  assert.equal(list['Μακριά'].why, 'away');
+  assert.ok(Math.abs(list['Μακριά'].at - lost) < MIN, 'since when');
+  await off.line.send(JSON.stringify({ _type: 'alive' }));
+  assert.ok(!('Κλειστά' in await ask()), 'switched on again');
+  alive();
+});
+
+// ───────────── a test SOS ─────────────
+
+test('drill: rings once on every phone, says that it is a test, and changes nothing', async () => {
+  const [cloud, a, b, c, d] = await group('Άννα', 'Νίκος', 'Μαρία', 'Κώστας');
+  await a.say('loc', at(...HOME));
+  await a.say('mode', { mode: 'paused' });
+  await b.link(); await b.listen(3); await b.close();
+  await c.subscribe(); await c.close();
+  await a.say('drill');
+  const mine = a.last('drill');
+  assert.deepEqual(mine?.got, []);
+  const rung = b.heard.filter((m) => m.type === 'drill'), pushed = c.pushed.filter((m) => m.type === 'drill');
+  assert.deepEqual([rung.length, pushed.length], [1, 1]);
+  for (const m of [rung[0], pushed[0]]) assert.match(m.title, /ΔΟΚΙΜΗ/);
+  assert.match(rung[0].body, /δεν χρειάζεται βοήθεια/i);
+  const seen = d.sees(a);
+  assert.deepEqual([seen.sos, seen.mode, seen.loc], [0, 'paused', null], 'nobody sees an SOS, or where she is');
+  assert.equal(d.log.filter((m) => m.t === 'event').at(-1).e.type, 'drill', 'the list says what it was');
+  // the receipts
+  cloud.sleep(a.seat.gid);
+  await b.line.send(JSON.stringify({ _type: 'rang', of: a.id, ts: rung[0].ts }));
+  assert.deepEqual(a.last('drill').got, [b.id]);
+  assert.equal((await cloud.fetch('/api/got', { body: { ...pushed[0].ack, k: 'made up' } })).body.error, 'nothing');
+  await cloud.fetch('/api/got', { body: pushed[0].ack });
+  assert.deepEqual(a.last('drill').got, [b.id, c.id]);
+  await d.say('got', { of: a.id, drill: rung[0].ts });
+  assert.deepEqual(a.last('drill').got, [b.id, c.id, d.id]);
+  await cloud.pass(20 * MIN);
+  assert.equal(b.heard.filter((m) => m.type === 'drill').length, 1, 'once');
+});
+
+test('drill: not again and again, and never later on a phone that was off', async () => {
+  const [cloud, a, b] = await group('Άννα', 'Νίκος');
+  await b.link(); await b.listen(3); await b.close();
+  await a.say('drill');
+  await a.say('drill');
+  assert.equal(b.heard.filter((m) => m.type === 'drill').length, 1);
+  assert.equal(a.last('drill').soon, true);
+  await b.line.close(1000);
+  await cloud.pass(2 * MIN);
+  await a.say('drill');
+  await cloud.pass(HOUR);
+  await b.listen(3);
+  assert.equal(b.heard.filter((m) => m.type === 'drill').length, 1, 'a test from an hour ago rings in the middle of the night');
+});

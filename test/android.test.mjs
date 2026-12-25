@@ -425,3 +425,12 @@ test('no satellites for minutes, and wifi says elsewhere: then wifi is believed 
   assert.ok(far.length, 'the group hears about it, and the server decides what to make of it');
   assert.ok(far[0].at - start >= 4 * MIN, 'but not before satellites have had their chance');
 });
+
+test('21. the phone\'s clock is set back two hours: it goes on reporting', need, async () => {
+  const { net, p } = await pocket();
+  await p.walk(3 * MIN, (s) => [...step(s * 1.3, 0), 1.3]);
+  await p.do(`clock ${-2 * HOUR}`);
+  const n = net.sent.length;
+  await p.walk(5 * MIN, (s) => [...step(234 + s * 1.3, 0), 1.3]);
+  assert.ok(told(net, n).length >= 5, `${told(net, n).length} positions in five minutes`);
+});

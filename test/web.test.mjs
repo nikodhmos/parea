@@ -408,3 +408,16 @@ test('I stand still too, however much the satellites drift indoors', need, async
   }
   assert.ok(Math.max(...far) - Math.min(...far) <= 20, `from the same chair their friend is ${far.join(', ')} m away`);
 });
+
+test('13. a window that nobody has touched for a while no longer keeps everybody\'s phone awake', need, async () => {
+  const { cloud, net } = await world(), [a] = await crew(cloud, 'Άννα', 'Νίκος'), p = await open(net, { storage: seatOf(a) });
+  assert.ok(await has(p, '#panel', /Νίκος/));
+  const looks = () => net.sent.filter((s) => s.body?.t === 'look').length, steps = async (m) => { for (let i = 0; i < m; i++) { await p.clock.runFor(MIN); await wait(20); } };
+  await steps(5);
+  const five = looks();
+  assert.ok(five >= 5, `${five} times in five minutes`);
+  await steps(15); const n = looks(); await steps(20);
+  assert.equal(looks(), n, 'forgotten on a desk, it goes on asking');
+  await p.locator('#panel').click({ position: { x: 5, y: 5 } });
+  assert.ok(await until(() => looks() > n), 'one touch and it is live again');
+});

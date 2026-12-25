@@ -118,8 +118,8 @@ public final class Beacon extends Service implements LocationListener {
                     new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), online);
         } catch (RuntimeException e) { online = null; }
         self = this;
-        motion.stir(System.currentTimeMillis());
-        motion.doubt(System.currentTimeMillis());
+        motion.stir(up());
+        motion.doubt(up());
         deaf = !Note.rings(this);
         alarm();
         hand.postDelayed(minute, MINUTE);
@@ -193,9 +193,8 @@ public final class Beacon extends Service implements LocationListener {
         boolean was = held;
         weigh();
         if (!was || held) return;
-        long now = System.currentTimeMillis();
-        motion.doubt(now);
-        motion.stir(now);
+        motion.doubt(up());
+        motion.stir(up());
     }
 
     /** Is there anyone to report to, and does anyone get more than a rough area? */
@@ -229,15 +228,18 @@ public final class Beacon extends Service implements LocationListener {
     // ───────── where am I ─────────
 
     private final TriggerEventListener stirred = new TriggerEventListener() {
-        @Override public void onTrigger(TriggerEvent e) { on(new Runnable() { @Override public void run() { motion.doubt(System.currentTimeMillis()); wake(); } }); }
+        @Override public void onTrigger(TriggerEvent e) { on(new Runnable() { @Override public void run() { motion.doubt(up()); wake(); } }); }
     };
 
     private void wake() {
-        motion.stir(System.currentTimeMillis());
+        motion.stir(up());
         listen();
     }
 
-    private boolean live() { return SystemClock.elapsedRealtime() < liveUntil; }
+    /** Time that only goes forwards. The phone's clock may be set back, and then an hour ago is still to come. */
+    private static long up() { return SystemClock.elapsedRealtime(); }
+
+    private boolean live() { return up() < liveUntil; }
 
     /** Ask Android for positions: every second while somebody watches, often while moving, rarely at rest, never while paused. */
     private void listen() {
@@ -270,7 +272,7 @@ public final class Beacon extends Service implements LocationListener {
     private static long age(Location l) { return SystemClock.elapsedRealtime() - l.getElapsedRealtimeNanos() / 1000000L; }
 
     @Override public void onLocationChanged(Location l) {
-        long now = System.currentTimeMillis();
+        long now = up();
         if (l == null || held || age(l) > 2 * MINUTE) return;
         boolean sky = "gps".equals(l.getProvider());
         if (sky) gpsAt = now;
@@ -282,7 +284,7 @@ public final class Beacon extends Service implements LocationListener {
         course = l.hasBearing() ? l.getBearing() : -1;
         if (was != motion.moving) listen();
         if (!motion.sure || !motion.fresh) return;
-        long then = now - Math.max(0, age(l));                                   // when it was measured, not when we heard of it
+        long then = System.currentTimeMillis() - Math.max(0, age(l));                                   // when it was measured, not when we heard of it
         if (worth || asked || told != null) { asked = false; report(then); check(); }
         else if (live()) whisper(then);
     }
@@ -304,8 +306,8 @@ public final class Beacon extends Service implements LocationListener {
     private void check() {
         long now = System.currentTimeMillis();
         boolean on = located(this);
-        if (!on) motion.doubt(now);
-        trouble = held ? null : !on ? "off" : motion.lost(now) > 2 * MINUTE ? "signal" : null;
+        if (!on) motion.doubt(up());
+        trouble = held ? null : !on ? "off" : motion.lost(up()) > 2 * MINUTE ? "signal" : null;
         String mood = mood();
         if (!mood.equals(shown)) Note.manager(this).notify(1, Note.ongoing(this, shown = mood));
         final String why = trouble;
@@ -330,7 +332,7 @@ public final class Beacon extends Service implements LocationListener {
         boolean fresh = now > liveUntil + 2 * MINUTE;
         liveUntil = Math.max(liveUntil, now + Math.min(ms, 30 * MINUTE));
         if (held || rough) return;
-        if (fresh) motion.stir(System.currentTimeMillis());
+        if (fresh) motion.stir(now);
         listen();
         hand.removeCallbacks(settle);
         hand.postDelayed(settle, liveUntil - now + 500);
@@ -402,8 +404,8 @@ public final class Beacon extends Service implements LocationListener {
             if ("precise".equals(how) || "approx".equals(how)) out.put(l.url, pack(then, "approx".equals(how)));
         }
         told = null;
-        motion.sent(now);
-        saidAt = now;
+        motion.sent(up());
+        saidAt = up();
         saidLat = motion.lat;
         saidLon = motion.lon;
         if (out.isEmpty()) return;
@@ -417,8 +419,8 @@ public final class Beacon extends Service implements LocationListener {
     private void whisper(long then) {
         long now = System.currentTimeMillis();
         double moved = Motion.metres(motion.lat, motion.lon, saidLat, saidLon);
-        if (now - saidAt < 900 || (moved < Math.max(2, motion.acc * 0.15) && now - saidAt < 5000)) return;
-        saidAt = now;
+        if (up() - saidAt < 900 || (moved < Math.max(2, motion.acc * 0.15) && up() - saidAt < 5000)) return;
+        saidAt = up();
         saidLat = motion.lat;
         saidLon = motion.lon;
         final String json = pack(then, false);
@@ -543,7 +545,7 @@ public final class Beacon extends Service implements LocationListener {
 
     private final Runnable minute = new Runnable() {
         @Override public void run() {
-            motion.rest(System.currentTimeMillis());
+            motion.rest(up());
             reweigh();                                                           // a timed pause may be over
             listen();
             check();
@@ -560,12 +562,12 @@ public final class Beacon extends Service implements LocationListener {
         on(new Runnable() {
             @Override public void run() {
                 long now = System.currentTimeMillis();
-                motion.rest(now);
+                motion.rest(up());
                 reweigh();
                 listen();
                 check();
                 // The motion sensor has felt nothing since the last position, so it still stands.
-                if (!held && motion.has && motion.sure && !motion.moving && stirSensor != null && motion.silence(now) > 10 * MINUTE) report(now);
+                if (!held && motion.has && motion.sure && !motion.moving && stirSensor != null && motion.silence(up()) > 10 * MINUTE) report(now);
                 else flush();
                 synchronized (ears) { for (Ear e : ears.values()) e.poke(); }
                 Call.end(Beacon.this);

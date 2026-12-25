@@ -175,3 +175,26 @@ test('a group from the version before this moves over: the owner keeps five days
   cloud.sleep(gid);
   assert.equal(cloud.group(gid).members.size, 2, 'and once is enough');
 });
+
+test('17. nor what was in the news before they joined', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.say('checkin', { text: 'πριν μπει η Εύα', n: 'a1' });
+  await cloud.pass(HOUR);
+  const { body } = await cloud.fetch('/api/join', { body: { code: anna.state.group.code, name: 'Εύα', lang: 'el' } }), { Person } = await import('./cloud.mjs'), eva = new Person(cloud, body);
+  await eva.open();
+  assert.deepEqual(eva.state.events.map((e) => e.type), ['join'], 'only that she has come');
+  await nikos.say('checkin', { text: 'καλώς την', n: 'a2' }); await eva.open();
+  assert.deepEqual(eva.state.events.map((e) => e.type), ['checkin', 'join']);
+  assert.ok((await anna.open()).events.some((e) => e.text === 'πριν μπει η Εύα'), 'Anna still has it');
+});
+
+test('18. somebody who has not sent a position for a week: the last one goes', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.say('loc', at(...HOME)); await nikos.close();
+  await cloud.pass(6 * DAY); await anna.say('look');
+  assert.ok(anna.sees(nikos).loc, 'after six days it is still there');
+  await cloud.pass(1.5 * DAY);
+  assert.equal(anna.sees(nikos).loc, null);
+  const row = cloud.sql(nikos.seat.gid, 'SELECT loc, spot, track FROM members WHERE id = ?', nikos.id)[0];
+  assert.deepEqual([row.loc, row.spot, row.track], [null, null, null], 'also on the disk');
+});

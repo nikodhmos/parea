@@ -1,6 +1,6 @@
 {
   "name": "parea",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "description": "Live location sharing for a group of friends.",
@@ -8,7 +8,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "node --test --no-warnings test/*.test.mjs",
-    "test:server": "node --test --no-warnings test/privacy.test.mjs test/sos.test.mjs",
+    "test:server": "node --test --no-warnings test/privacy.test.mjs test/sos.test.mjs test/history.test.mjs",
+    "test:moves": "node --test --no-warnings test/moves.test.mjs",
     "test:android": "node --test --no-warnings test/android.test.mjs",
     "test:web": "node --test --no-warnings test/web.test.mjs"
   },

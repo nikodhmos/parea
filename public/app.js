@@ -1092,8 +1092,8 @@ const DIALOG = {
 
   mode: (r) => {
     const m = sharing(r), opt = (v, ic, a, b) => html`<button class="item opt${m === v ? ' on' : ''}" role="radio" aria-checked="${String(m === v)}" data-do="setMode" data-v="${v}">${icon(ic)}<span class="txt"><b>${a}</b><span class="sub">${b}</span></span>${m === v && icon('check', 'go')}</button>`;
-    return html`${head(t('shareTitle'))}${calling(r) && html`<p>${t('afterSos')}</p>`}<div class="list" role="radiogroup">${opt('precise', 'exact', t('mExact'), t('mExactWhy'))}${opt('approx', 'rough', t('mRough'), t('mRoughWhy'))}
-      <div class="item opt${m === 'paused' ? ' on' : ''}">${icon('pause')}<span class="txt"><b>${t('mPause')}</b><span class="sub">${m !== 'paused' ? t('mPauseWhy') : hanging(r, 'mode') ? t('pausePending') : (r.me.after || r.me).resume ? t('pausedUntil', { t: when((r.me.after || r.me).resume, r.now) }) : t('sharingPaused')}</span></span>${m === 'paused' && icon('check', 'go')}</div>
+    return html`${head(t('shareTitle'))}${calling(r) && html`<p>${t('afterSos')}</p>`}<div class="list" role="radiogroup">${opt('precise', 'exact', t('mExact'), t('mExactWhy'))}${opt('approx', 'rough', t('mRough'), t(r.me?.ot && !r.me.line ? 'mRoughOt' : 'mRoughWhy'))}
+      <div class="item opt${m === 'paused' ? ' on' : ''}">${icon('pause')}<span class="txt"><b>${t('mPause')}</b><span class="sub">${m !== 'paused' ? t(r.me?.ot && !r.me.line ? 'mPauseOt' : 'mPauseWhy') : hanging(r, 'mode') ? t('pausePending') : (r.me.after || r.me).resume ? t('pausedUntil', { t: when((r.me.after || r.me).resume, r.now) }) : t('sharingPaused')}</span></span>${m === 'paused' && icon('check', 'go')}</div>
       <div class="pauses">${btn(t('p1h'), 'pause', '', '1')}${btn(t('pTomorrow'), 'pause', '', 'am')}${btn(t('pOff'), 'pause', '', '0')}</div></div>
       <h3>${t('history')}</h3>${pick('keep', r.me?.prefs.route === false ? '0' : String(r.me?.prefs.days || 1), [['0', t('keep0')], ['1', t('keep1')], ['5', t('keep5')]])}<p class="hint">${t('keepWhy')}</p>
       <div class="list">${(PHONE || r.me?.ot) && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}</div>`;
@@ -1476,7 +1476,11 @@ setInterval(() => { for (const r of rooms.values()) r.live.check(); }, 25e3);
 setInterval(() => { if (!document.hidden) later(); }, 5e3);
 setInterval(() => { if (!document.hidden && geo.sent && Date.now() - geo.sent.at > 18e3) geo.now(); }, 9e3);
 // As long as somebody looks, the phones of the others report every second or two.
-setInterval(() => { if (!document.hidden) room()?.send({ t: 'look' }); }, 40e3);
+// While somebody is looking, friends' phones report every second or two. A window forgotten on a desk is nobody looking.
+let touched = Date.now();
+const looked = () => { const idle = Date.now() - touched > 10 * MIN; touched = Date.now(); if (idle) room()?.send({ t: 'look' }); };
+for (const e of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'visibilitychange']) addEventListener(e, looked, { passive: true, capture: true });
+setInterval(() => { if (!document.hidden && (saved.awake || Date.now() - touched < 10 * MIN)) room()?.send({ t: 'look' }); }, 40e3);
 setInterval(() => { for (const r of rooms.values()) insist(r); }, 2500);
 setInterval(() => { if (geo.id === null && rooms.size) geo.start(); }, 9e3);          // a timed pause may be over
 

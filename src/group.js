@@ -12,7 +12,7 @@ const PHOTO = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
 
 const LONG = 5;                  // days a route is kept for whoever has agreed to that; for everybody else it is one
 const AROUND = 120;              // metres: two points this close, and minutes apart, are one stay
-const KEEP_EVENTS = 7 * DAY;     // the activity list after a week
+const KEEP_EVENTS = 7 * DAY;     // the activity list after a week, and so does the last position of somebody who sends no more
 const KEEP_IDLE = 90 * DAY;      // a group nobody opens, after 90 days
 const KEEP_WAITING = HOUR;       // an alert for a phone that was out of reach; an SOS waits as long as it is on
 const SOS_ENDS = 12 * HOUR;
@@ -34,6 +34,7 @@ const TABLES = `
   CREATE TABLE waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, mid TEXT, ts INTEGER, msg TEXT);
   CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, type TEXT, mid TEXT, data TEXT);
   CREATE TABLE misses (at INTEGER);
+  CREATE INDEX events_ts ON events (ts);
 `;
 
 const COLUMNS = ['id', 'name', 'color', 'photo', 'lang', 'admin', 'joined', 'mode', 'back', 'resume', 'loc', 'spot',
@@ -80,6 +81,7 @@ export class Group extends DurableObject {
     if (old) {
       for (const c of ['lost', 'track', 'due']) this.sql.exec(`ALTER TABLE members ADD COLUMN ${c} TEXT`);
       this.sql.exec('ALTER TABLE route ADD COLUMN mv TEXT');
+      this.sql.exec('CREATE INDEX IF NOT EXISTS events_ts ON events (ts)');
     }
     for (const r of this.sql.exec('SELECT * FROM members')) {
       for (const k of AS_JSON) r[k] = parse(r[k]);
@@ -390,7 +392,7 @@ export class Group extends DurableObject {
       group: this.about(), me: this.self(m, session),
       members: [...this.members.values()].map((x) => this.view(x)),
       places: [...this.places.values()],
-      events: this.sql.exec('SELECT id, ts, type, mid, data FROM events WHERE ts > ? ORDER BY ts DESC, id DESC LIMIT 160', Date.now() - KEEP_EVENTS)
+      events: this.sql.exec('SELECT id, ts, type, mid, data FROM events WHERE ts > ? ORDER BY ts DESC, id DESC LIMIT 160', Math.max(Date.now() - KEEP_EVENTS, m.joined - 1000))   // nobody reads what happened before they came
         .toArray().map(({ data, ...e }) => ({ ...e, ...parse(data) })).filter((e) => !e.to || e.to === m.id || e.mid === m.id),
       vapid: parse(this.meta.keys).pub,
     };
@@ -855,6 +857,11 @@ export class Group extends DurableObject {
       } else this.insist(m);
       if (m.due && now - m.due.ts >= DWELL) { this.announce(m); this.save(m); }
       this.trim(m, now - (this.days(m) || 1) * DAY);
+      if (m.loc && now - m.loc.ts > KEEP_EVENTS) {
+        this.blank(m);
+        this.save(m);
+        this.cast({ t: 'member', m: this.view(m) });
+      }
     }
     this.sql.exec('DELETE FROM events WHERE ts < ?', now - KEEP_EVENTS);
     this.sql.exec('DELETE FROM tickets WHERE expires < ?', now);

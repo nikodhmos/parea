@@ -65,12 +65,19 @@ export class Hub extends DurableObject {
   }
 
   // ───────── the owner of this copy of the app ─────────
-  // Whoever started the first group that is in use. The key proves it in their
-  // other groups. A group where somebody was alone and never came back doesn't
-  // count: people try things out, install the app again and start over.
+  // Whoever started the first group that is in use, or the one person named in
+  // the setting OWNER. The key proves it in their other groups. A group where
+  // somebody was alone and never came back doesn't count: people try things
+  // out, install the app again and start over.
 
   /** Is it whoever started this group? True or false are final; null means that nobody is the owner yet. */
-  async crown(gid) {
+  async crown(gid, named) {
+    if (named) {
+      if (this.sql.exec("SELECT v FROM meta WHERE k = 'named'").toArray()[0]?.v === named) return true;
+      this.sql.exec("DELETE FROM meta WHERE k IN ('named', 'owner')");       // the key of whoever had it before opens nothing any more
+      this.sql.exec("INSERT INTO meta (k, v) VALUES ('named', ?), ('owner', ?)", named, randomKey(24));
+      return true;
+    }
     if (this.ownerKey()) return false;
     for (const { id } of this.sql.exec('SELECT id FROM groups ORDER BY at').toArray()) {
       if (id === gid) {

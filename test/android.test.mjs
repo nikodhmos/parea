@@ -300,3 +300,15 @@ test('8. pressed by accident on the locked phone: the countdown is cancelled wit
   assert.equal(p.seen(/PIN\?/).length, 0);
   assert.ok(!anna.sees(nikos).sos && !net.sent.some((s) => s.body?.on === true));
 });
+
+test('26. only the rough location is allowed: the notices don\'t claim more than friends can see', need, async () => {
+  const { p } = await pocket();
+  await p.do('deny android.permission.ACCESS_FINE_LOCATION');
+  await p.pass(2 * MIN);
+  await p.do('shade');
+  assert.ok(p.seen(/^SHADE null:1.*βλέπουν περίπου/).length, p.seen(/^SHADE null:1/).at(-1));
+  await p.do('widget');
+  await p.do('tap 3');
+  await p.pass(5e3);
+  assert.match(await p.ask('screen', /^SCREEN/), /μόνο περίπου πού είσαι/);
+});

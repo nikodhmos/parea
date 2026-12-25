@@ -94,6 +94,9 @@ final class Store {
         return may(c, Manifest.permission.ACCESS_FINE_LOCATION) || may(c, Manifest.permission.ACCESS_COARSE_LOCATION);
     }
 
+    /** Not just "approximate", which Android offers right next to it. Without it nobody can see the exact spot, not even in an SOS. */
+    static boolean exact(Context c) { return may(c, Manifest.permission.ACCESS_FINE_LOCATION); }
+
     static boolean always(Context c) {
         return location(c) && (Build.VERSION.SDK_INT < 29 || may(c, "android.permission.ACCESS_BACKGROUND_LOCATION"));
     }

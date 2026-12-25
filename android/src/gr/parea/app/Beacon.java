@@ -218,7 +218,7 @@ public final class Beacon extends Service implements LocationListener {
         if (trouble != null && !held) return trouble;
         for (Link l : links) {
             String how = how(l, now);
-            if ("precise".equals(how)) return how;
+            if ("precise".equals(how)) return Store.exact(this) ? how : "approx";
             if ("approx".equals(how) || ("hand".equals(how) && "paused".equals(best))) best = how;
         }
         return best;

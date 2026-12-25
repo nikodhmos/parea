@@ -281,7 +281,7 @@ function retrace(r, id, changed) {
 // ───────────── this phone's own position ─────────────
 
 const geo = {
-  state: 'off', fix: null, id: null, sent: null,
+  state: 'off', fix: null, id: null, sent: null, coarse: 0,          // since when it has only been good to a kilometre or worse
 
   wanted: () => [...rooms.values()].some((r) => !r.seat.demo && (calling(r) || (r.seat.share !== false && sharing(r) !== 'paused'))),
 
@@ -320,6 +320,7 @@ const geo = {
     if (!saved.geo) { saved.geo = true; keep(); }
     this.state = 'on';
     this.fix = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed ?? undefined, hdg: Number.isFinite(c.heading) ? c.heading : undefined, ts: age >= 0 && age < DAY ? p.timestamp : Date.now() };
+    this.coarse = c.accuracy < 1000 ? 0 : this.coarse || Date.now();
     this.push(false);
     later();
   },
@@ -358,6 +359,9 @@ const geo = {
     navigator.geolocation.getCurrentPosition((p) => { this.got(p); this.push(true); }, () => {}, { enableHighAccuracy: true, maximumAge: fresh ? 0 : 5e3, timeout: 15e3 });
   },
 };
+
+/** This phone gives away only its rough location, so nobody can see the exact spot, whatever its owner has chosen. */
+const vague = () => { const x = NATIVE ? phone().exact : undefined; return x === false || (x === undefined && geo.state === 'on' && !!geo.coarse && Date.now() - geo.coarse > 20e3); };
 
 const power = {};
 navigator.getBattery?.().then((b) => {
@@ -687,6 +691,7 @@ function nextStep(r) {
   const wants = r.seat.share !== false && sharing(r) !== 'paused' && !r.me?.fake;
   if (wants && geo.state === 'denied') return card('lock', t('blocked'), t(NATIVE ? 'nbLocWhy' : IOS ? 'blockedIos' : ANDROID ? 'blockedAndroid' : 'blockedPc'), NATIVE ? btn(t('nbAllow'), 'nativeAsk', 'main', 'location') : '');
   if (wants && geo.state === 'off') return card('locate', t('shareAsk'), t('shareWhy'), btn(t('shareOn'), 'geoOn', 'main'));
+  if (wants && PHONE && vague() && sharing(r) === 'precise' && !(saved.later.exact > Date.now() - 3 * DAY)) return card('exact', t('vagueCard'), t(NATIVE ? 'vagueWhy' : IOS ? 'vagueIos' : 'vagueAndroid'), [NATIVE && btn(t('nbAllow'), 'nativeAsk', 'main', 'location'), btn(t('later'), 'later', '', 'exact')]);
   if (r.members.size < 2) return card('invite', t('alone'), t('aloneWhy'), btn(t('inviteBtn'), 'invite', 'main'));
   if (NATIVE && APP < 2) return card('download', t('newApp'), t('newAppWhy'), html`<a class="btn main" href="${apk()}">${t('newAppBtn')}</a>`);
   if (wants && !bgOn(r) && !(saved.later.bg > Date.now() - (NATIVE ? DAY : 90 * DAY)) && PHONE) {
@@ -701,9 +706,9 @@ const bgOn = (r) => (NATIVE ? !!r.seat.bg && !!phone().on : !!(r.me?.ot && (r.me
 
 function peopleTab(r) {
   const mode = shows(r), waits = hanging(r, 'mode'), off = r.seat.share === false && !r.seat.demo && !bgOn(r), hand = r.me?.fake;
-  const line = off ? t('viewOnly') : calling(r) ? t('sharingSos') : hand ? t('byHand') : waits ? t(mode === 'paused' ? 'pausePending' : 'modePending')
+  const line = off ? t('viewOnly') : calling(r) ? t(vague() ? 'sosVague' : 'sharingSos') : hand ? t('byHand') : waits ? t(mode === 'paused' ? 'pausePending' : 'modePending')
     : mode === 'paused' ? (r.me?.resume ? t('pausedUntil', { t: when(r.me.resume, r.now) }) : t('sharingPaused'))
-      : geo.state === 'looking' && !r.mine?.loc ? t('noGps') : mode === 'approx' ? t('sharingRough') : t('sharingExact');
+      : geo.state === 'looking' && !r.mine?.loc ? t('noGps') : mode === 'approx' ? t('sharingRough') : t(vague() ? 'sharingVague' : 'sharingExact');
   return html`${nextStep(r)}
     <div class="rows">
       ${r.mine && html`<div class="person self" data-k="self"><button class="hit" data-do="person" data-id="${r.seat.mid}">${face(r.mine, mode === 'paused' ? 'off' : '')}<span class="txt"><b>${t('you')}</b><span class="sub">${line}</span></span></button>
@@ -874,7 +879,7 @@ function sosNote(r) {
   if (q && r.me?.sos) return note('ending', [t('sosEnding')], 'sosEnd', t('sosEnd'));
   if (!(r.me?.sos || (r.seat.demo && mine?.sos))) return '';
   const all = others(r), saw = all.filter((m) => r.me.saw?.includes(m.id)), rings = all.filter((m) => r.me.rang?.includes(m.id) && !saw.includes(m)), rest = all.filter((m) => !saw.includes(m) && !rings.includes(m)), names = (l) => l.map((m) => m.name).join(', ');
-  const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t(mine.lost === 'off' ? 'sosOldOff' : 'sosOld', { t: since(l.ts, r.now) }) : t('sosSee');
+  const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t(mine.lost === 'off' ? 'sosOldOff' : 'sosOld', { t: since(l.ts, r.now) }) : t(vague() ? 'sosVague' : 'sosSee');
   return note('on', [!all.length ? t('sosAlone') : saw.length ? t('sosSaw', { n: names(saw) }) : rings.length ? t('sosUnseen') : t('sosNobody'), rings.length ? t('sosRings', { n: names(rings) }) : '', (saw.length || rings.length) && rest.length ? t('sosWait', { n: names(rest) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'));
 }
 
@@ -1083,7 +1088,7 @@ const DIALOG = {
   background(r) {
     if (NATIVE) {
       const s = phone(), need = (ok, ic, a, b, what) => html`<div class="item">${icon(ok ? 'check' : ic, ok ? 'ok' : '')}<span class="txt"><b>${a}</b>${!ok && html`<span class="sub">${b}</span>`}</span>${!ok && btn(t('nbAllow'), 'nativeAsk', '', what)}</div>`;
-      return html`${head(t('bgTitle'))}<p>${t('nbWhy')}</p><div class="list">${need(s.loc !== 'none', 'locate', t('nbLoc'), t('nbLocWhy'), 'location')}${need(s.alerts, 'bell', t('nbAlerts'), t('nbAlertsWhy'), 'alerts')}${need(s.loc === 'always', 'pin', t('nbAlways'), t('nbAlwaysWhy'), 'always')}${need(s.battery, 'battery', t('nbBattery'), t('nbBatteryWhy'), 'battery')}</div>
+      return html`${head(t('bgTitle'))}<p>${t('nbWhy')}</p><div class="list">${need(s.loc !== 'none' && s.exact !== false, 'locate', t('nbLoc'), t('nbLocWhy'), 'location')}${need(s.alerts, 'bell', t('nbAlerts'), t('nbAlertsWhy'), 'alerts')}${need(s.loc === 'always', 'pin', t('nbAlways'), t('nbAlwaysWhy'), 'always')}${need(s.battery, 'battery', t('nbBattery'), t('nbBatteryWhy'), 'battery')}</div>
         ${saved.seats.length > 1 && html`<p class="hint">${t('nbOnly', { g: r.group.name })}</p>`}${bgOn(r) ? html`<p class="good">${icon('check')}${t('nbIsOn')}</p>` : ''}<button class="btn wide ${bgOn(r) ? '' : 'main'}" data-do="bgSwitch" ${s.loc === 'none' ? 'disabled' : ''}>${t(bgOn(r) ? 'nbStop' : 'nbStart')}</button><p class="hint">${t('bgPause')}</p>${oem(s.maker)}`;
     }
     const step = (n, title, why, act) => html`<li><b>${title}</b>${why && html`<p>${why}</p>`}${act}</li>`;

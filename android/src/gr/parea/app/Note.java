@@ -198,6 +198,7 @@ final class Note {
                 if (Call.got.length() > 0) s += " " + c.getString(R.string.my_rings, Call.got);
                 if (Call.waiting.length() > 0 && Call.got.length() + Call.saw.length() > 0) s += " " + c.getString(R.string.my_waiting, Call.waiting);
                 if (Beacon.trouble != null) s += " " + c.getString("off".equals(Beacon.trouble) ? R.string.my_gps_off : R.string.my_gps_signal);
+                else if (!Store.exact(c)) s += " " + c.getString(R.string.my_vague);
                 return new String[] { c.getString(R.string.my_on), s.trim() };
             default: return new String[] { "", "" };
         }

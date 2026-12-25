@@ -36,4 +36,5 @@
     <string name="saw_it">Το είδα</string>
     <string name="my_never">Το SOS που πάτησες στις %1$s δεν στάλθηκε ποτέ</string>
     <string name="my_never_why">Δεν υπήρχε σύνδεση. Αν χρειάζεσαι ακόμα βοήθεια, στείλε το ξανά.</string>
+    <string name="my_vague">Βλέπουν μόνο περίπου πού είσαι: δώσε «Ακριβή» τοποθεσία στις ρυθμίσεις.</string>
 </resources>

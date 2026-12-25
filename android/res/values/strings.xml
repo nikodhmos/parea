@@ -40,4 +40,5 @@
     <string name="saw_it">I’ve seen it</string>
     <string name="my_never">The SOS you pressed at %1$s never went out</string>
     <string name="my_never_why">There was no connection. If you still need help, send it again.</string>
+    <string name="my_vague">They only see roughly where you are: allow the precise location in the settings.</string>
 </resources>

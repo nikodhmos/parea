@@ -225,3 +225,22 @@ test('33. "I\'m OK" takes the SOS notice away, on an iPhone and on a computer to
   await b.say('sos', { on: false });                                       // with the page open no alert comes
   assert.ok(await until(async () => !(await s.shown()).includes(sos)), 'the page is open and knows that it is over, but the notice stays');
 });
+
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
+test('26. only the rough location is allowed: the screen says so, and asks for the exact one', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(b, { bg: true }), native: { exact: false } });
+  assert.ok(await has(p, '.self', /μόνο περίπου/), `it says: ${await p.text('.self')}`);
+  await p.locator('.card [data-do=nativeAsk][data-v=location]').click();
+  assert.ok((await p.evaluate(() => __said)).some((s) => s[0] === 'ask' && s[1] === 'location'));
+  await b.say('sos', { on: true });
+  assert.ok(await has(p, '#notes', /μόνο περίπου πού είσαι/), 'and an SOS does not pretend either');
+  await p.evaluate(() => { __state.exact = true; nativeChanged(); });
+  assert.ok(await has(p, '#notes', /Βλέπουν πού είσαι/));
+  const i = await open(net, { storage: seatOf(a), agent: IPHONE, acc: 3000 });
+  assert.ok(await until(() => a.sees(a).loc));
+  await i.clock.fastForward(30e3);
+  assert.ok(await has(i, '.self', /μόνο περίπου/, 8000), `on an iPhone it says: ${await i.text('.self')}`);
+  assert.ok(await has(i, '.card', /Ακριβή/), await i.text('.card'));
+});

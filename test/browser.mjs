@@ -38,9 +38,9 @@ export const bridge = (state = {}) => `{
 }`;
 
 /** One phone with the web app open. `native` makes it the Android app, `storage` what it remembers from before. */
-export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context } = {}) {
+export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9 } = {}) {
   const c = context || await chrome.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: lang, timezoneId: 'Europe/Athens', serviceWorkers: sw ? 'allow' : 'block', reducedMotion: 'reduce', ...(agent && { userAgent: agent }),
-    ...(at && { geolocation: { latitude: at[0], longitude: at[1], accuracy: 9 }, permissions }) });
+    ...(at && { geolocation: { latitude: at[0], longitude: at[1], accuracy: acc }, permissions }) });
   await c.route(/openfreemap\.org/, (r) => r.abort());
   const page = await c.newPage();
   await page.clock.install({ time: clock() });
@@ -50,7 +50,7 @@ export async function open(net, { native, storage, at = [39.36, 22.94], lang = '
   if (storage) await page.addInitScript((s) => { if (!localStorage['parea.1']) localStorage['parea.1'] = JSON.stringify(s); }, storage);
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
-  if (at) { const again = setInterval(() => c.setGeolocation({ latitude: page.at[0], longitude: page.at[1], accuracy: 9 }).catch(() => clearInterval(again)), 1500); page.at = at; }
+  if (at) { const again = setInterval(() => c.setGeolocation({ latitude: page.at[0], longitude: page.at[1], accuracy: page.acc }).catch(() => clearInterval(again)), 1500); page.at = at; page.acc = acc; }
   page.text = (s) => page.locator(s).allInnerTexts().then((l) => l.join('\n')).catch(() => '');
   page.saved = () => page.evaluate(() => JSON.parse(localStorage['parea.1'] || '{}'));
   page.offline = async (on) => { await c.setOffline(on); };

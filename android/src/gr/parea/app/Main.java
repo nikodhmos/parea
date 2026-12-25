@@ -224,7 +224,7 @@ public final class Main extends Activity {
         if (request == LOCATION) {
             boolean yes = Store.location(this);
             if (asking != null) { asking.invoke(askingFor, yes, false); asking = null; }
-            else if (!yes && names.length > 0 && !shouldShowRequestPermissionRationale(names[0])) appSettings();   // refused for good earlier
+            else if (!Store.exact(this) && names.length > 0 && !shouldShowRequestPermissionRationale(names[0])) appSettings();   // refused for good earlier
             if (yes && beginAfter) Beacon.start(this);
             beginAfter = false;
         } else if (request == ALWAYS && !Store.always(this) && names.length > 0 && !shouldShowRequestPermissionRationale(names[0])) appSettings();
@@ -240,7 +240,7 @@ public final class Main extends Activity {
             try {
                 Beacon b = Beacon.self;
                 return new JSONObject().put("v", 3).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
-                        .put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none")
+                        .put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none").put("exact", Store.exact(c))
                         .put("battery", Store.unlimited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null)
                         .put("sosOff", Store.box(c).getLong("sosOff", 0)).toString();
             } catch (JSONException e) { return "{}"; }

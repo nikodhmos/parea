@@ -90,25 +90,40 @@ export class Group extends DurableObject {
     for (const r of this.sql.exec('SELECT id, name, icon, lat, lon, r, mid FROM places')) this.places.set(r.id, r);
     if (old) {
       for (const m of this.members.values()) {
+        if (m.owner) m.prefs.days = LONG;                                // whoever runs the app asked for five days; everybody else is asked
         this.smooth(m);
-        if (m.owner) { m.prefs.days = LONG; this.save(m); }              // whoever runs the app asked for five days; everybody else is asked
       }
       this.set('schema', SCHEMA);
     }
   }
 
-  /** The route from before positions were filtered: wherever wifi named another street for a moment, and they were back where they had been, that goes. */
+  /**
+   * What came in before positions were filtered goes through the filter as well.
+   * How exact a point was is not known any more, but satellites are the ones
+   * that know a speed. Arrivals and departures while nobody was moving were the
+   * same mistake.
+   */
   smooth(m) {
-    const runs = [];
-    for (const p of this.sql.exec('SELECT ts, lat, lon, spd FROM route WHERE mid = ? ORDER BY ts', m.id).toArray()) {
-      const b = runs.at(-1), a = runs.at(-2);
-      if (b && dist(b[0], p) <= 80) b.push(p);
-      else if (a && dist(a.at(-1), p) <= 80 && b.every((q) => q.spd === null)) {
-        this.sql.exec('DELETE FROM route WHERE mid = ? AND ts >= ? AND ts <= ?', m.id, b[0].ts, b.at(-1).ts);
-        runs.pop();
-        a.push(p);
-      } else runs.push([p]);
+    const old = this.sql.exec('SELECT ts, lat, lon, spd FROM route WHERE mid = ? ORDER BY ts', m.id).toArray(), s = {}, moves = [], from = !m.ot ? 'page' : m.line ? 'app' : 'rare';
+    this.forget(m);
+    for (const p of old) if (this.trace(m, s, { ...p, acc: p.spd === null ? 70 : 25 }, from).out.go) moves.push(p.ts);
+    if (s.at && !s.go) {
+      this.remember(m, s.at, true);
+      if (m.mode === 'precise' && m.loc && m.loc.ts - s.at.ts < HOUR) {
+        m.track = s;
+        Object.assign(m.loc, { lat: +s.at.lat.toFixed(6), lon: +s.at.lon.toFixed(6), spd: 0, mv: null });
+        m.spot = { ...m.spot, lat: m.loc.lat, lon: m.loc.lon, ts: s.at.since };
+      }
     }
+    let out = null;
+    for (const e of this.sql.exec("SELECT id, ts, type, json_extract(data, '$.place') AS place FROM events WHERE mid = ? AND type IN ('arrive', 'leave') ORDER BY ts, id", m.id).toArray()) {
+      if (from !== 'rare' && e.ts >= old[0]?.ts && !moves.some((ts) => Math.abs(ts - e.ts) < 5 * MIN)) this.sql.exec('DELETE FROM events WHERE id = ?', e.id);
+      else if (out && e.type === 'arrive' && e.place === out.place && e.ts - out.ts < 10 * MIN) {
+        this.sql.exec('DELETE FROM events WHERE id IN (?, ?)', out.id, e.id);
+        out = null;
+      } else out = e.type === 'leave' ? e : null;
+    }
+    this.save(m);
   }
 
   set(k, v) {

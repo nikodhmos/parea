@@ -140,3 +140,38 @@ test('what a phone kept while it was offline fills in the way, also when it come
   assert.ok(list[1].m > 850 && list[1].m < 1150, `${Math.round(list[1].m)} m on the way`);
   near(list[2].end - list[2].start, 1300e3 + 5 * MIN, 2 * MIN, 'at work since then');
 });
+
+test('a group from the version before this moves over: the owner keeps five days, the others are asked, and yesterday is cleaned up', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), { gid } = anna.seat, sql = (q, ...a) => cloud.sql(gid, q, ...a);
+  await anna.say('place', { name: 'Σπίτι', icon: 'home', lat: HOME[0], lon: HOME[1], r: 100 });
+  await nikos.link();
+  await cloud.pass(20 * HOUR);
+  // What the old version kept of two hours at home, a drive of ten minutes, and an hour there: wifi had its own ideas in between.
+  const start = clock() - 4 * HOUR, put = (min, [la, lo], spd = null) => sql('INSERT INTO route (mid, ts, lat, lon, spd) VALUES (?, ?, ?, ?, ?)', nikos.id, start + Math.round(min * MIN), la, lo, spd);
+  const street = [HOME[0] + 0.003, HOME[1] - 0.002], far = [HOME[0] + 0.045, HOME[1]];
+  put(0, HOME, 0.1); put(0.5, HOME, 0.2); put(1, HOME, 0.1);
+  for (let i = 1; i < 24; i++) put(i * 5, i % 3 ? HOME : street);
+  for (let i = 0; i <= 60; i++) put(120 + i / 6, [HOME[0] + 0.045 * i / 60, HOME[1]], 8.3);
+  for (let i = 0; i < 6; i++) put(131 + i / 2, far, 0.1);
+  for (let i = 1; i < 12; i++) put(135 + i * 5, i % 4 ? far : [far[0], far[1] + 0.004]);
+  const news = (min, type) => sql('INSERT INTO events (ts, type, mid, data) VALUES (?, ?, ?, ?)', start + min * MIN, type, nikos.id, JSON.stringify({ name: 'Νίκος', place: 'Σπίτι', icon: 'home' }));
+  for (let i = 1; i < 8; i++) { news(i * 15, 'leave'); news(i * 15 + 5, 'arrive'); }
+  news(120.5, 'leave');
+  // And back to how its tables were.
+  for (const c of ['lost', 'track', 'due']) sql(`ALTER TABLE members DROP COLUMN ${c}`);
+  sql('ALTER TABLE route DROP COLUMN mv');
+  sql("UPDATE meta SET v = '2' WHERE k = 'schema'"); sql('UPDATE members SET owner = 1 WHERE id = ?', anna.id);
+  cloud.sleep(gid);
+
+  const g = cloud.group(gid);
+  assert.deepEqual([g.members.get(anna.id).prefs.days, g.members.get(nikos.id).prefs.days], [5, undefined]);
+  await anna.open();
+  const { list } = await story(anna, nikos);
+  assert.deepEqual(list.map((s) => s.kind), ['stop', 'trip', 'stop'], JSON.stringify(list.map((s) => [s.kind, Math.round((s.end - s.start) / MIN), Math.round(s.m || 0)])));
+  near(list[0].end - list[0].start, 2 * HOUR, 6 * MIN, 'at home');
+  assert.ok(Math.abs(list[1].m - 5000) < 300, `${Math.round(list[1].m)} m`);
+  assert.deepEqual(anna.state.events.filter((e) => ['arrive', 'leave'].includes(e.type)).map((e) => e.type), ['leave'], 'only what really happened stays in the news');
+  assert.equal(sql("SELECT v FROM meta WHERE k = 'schema'")[0].v, '3');
+  cloud.sleep(gid);
+  assert.equal(cloud.group(gid).members.size, 2, 'and once is enough');
+});

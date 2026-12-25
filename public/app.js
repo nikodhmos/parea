@@ -371,7 +371,7 @@ const geo = {
     this.sent = { at: n, ts: f.ts, lat: f.lat, lon: f.lon };
     for (const r of only ? [only] : rooms.values()) {
       if (r.seat.demo || !r.me || (!calling(r) && (r.seat.share === false || r.me.fake || sharing(r) === 'paused'))) continue;
-      r.send({ t: 'loc', ...this.pack(r), ...power });
+      r.send({ t: 'loc', ...this.pack(r), ...power, ...(NATIVE && { own: 1 }) });   // own: from the very phone that also reports in the background
     }
   },
 

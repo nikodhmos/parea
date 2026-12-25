@@ -80,7 +80,7 @@ function astray(s, f) {
 function still(s, f, good, gap, from) {
   const { at } = s, d = dist(at, f), town = f.acc > ROUGH && at.acc > ROUGH;
   if (at.acc > ROUGH && !town) return settle(s, f, d <= 2 * at.acc + 500 ? at.since : f.ts, good || from === 'rare');   // the town was known, and now the street is
-  const near = d <= (town ? Math.max(at.acc, f.acc) : Math.max(from === 'rare' ? 120 : 0, Math.min(160, Math.max(35, 20 + 1.3 * f.acc) + (at.acc > 40 ? 0.7 * at.acc : 0))));
+  const near = d <= (town ? Math.max(at.acc, f.acc) : Math.max(from !== 'rare' ? 0 : f.spd >= 0.7 ? 50 : 120, Math.min(160, Math.max(35, 20 + 1.3 * f.acc) + (at.acc > 40 ? 0.7 * at.acc : 0))));
   if (near) {
     s.off = [];
     if (going(s, f)) return leave(s, f);
@@ -96,7 +96,7 @@ function still(s, f, good, gap, from) {
     if (at.sure) s.odd = [];
     return show(s);
   }
-  if (from === 'rare' && f.acc <= ROUGH) return settle(s, f, f.ts, true);       // it only speaks up when something has changed
+  if (from === 'rare' && f.acc <= ROUGH) return going(s, f) ? leave(s, f) : settle(s, f, f.ts, true);   // it only speaks up when something has changed
   if (town) return settle(s, f, f.ts - s.first < 10 * MIN ? at.since : f.ts, false);   // at the beginning it only becomes clearer
   if (from === 'rare' && d > 2 * f.acc + 500) return settle(s, f, f.ts, false);
   if (!good && astray(s, f)) return f.acc > ROUGH ? gone(s, f) : grope(s, f, true);

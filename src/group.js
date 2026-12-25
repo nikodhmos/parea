@@ -487,8 +487,8 @@ export class Group extends DurableObject {
     if (!num(raw.lat, -90, 90) || !num(raw.lon, -180, 180)) return;
     if (!num(raw.ts, now - DAY, now + 5 * MIN)) return;
     if (from === 'page' && this.covered(m)) {
-      if (!num(raw.spd, 0, 140) || !(raw.acc <= 50)) return;            // a computer, or wifi: that phone knows better
-      from = 'app';                                                     // satellites have seen it, whoever was asked
+      if (!raw.own || !num(raw.spd, 0, 140) || !(raw.acc <= 50)) return;   // another device, or only wifi: that phone knows better
+      from = 'app';                                                     // the page inside the app itself, and satellites have seen it
     }
     const prev = m.loc, before = m.place, { due } = m, exact = m.mode === 'precise';
     const fix = {

@@ -46,7 +46,18 @@ export const PHONES = {
     const next = PHONES.page(day, radio);
     return (t) => { const f = next(t); return f && { ...f, spd: null }; };
   },
-  // OwnTracks on an iPhone: every few hundred metres, or a few times an hour. Indoors it goes by wifi, and that well
+  // OwnTracks on an iPhone as Parea sets it up: every 100 metres, and every five minutes
+  often(day, radio, d) {
+    let last = null, sent = -999;
+    return (t) => {
+      const p = day.at(t), moved = last ? Math.hypot(p.x - last.x, p.y - last.y) : 1e9;
+      if (moved < 100 && t - sent < 300) return null;
+      const f = radio.gps(t) || { ...spot(p.x + d.bell(20), p.y + d.bell(20)), acc: 50, spd: null };
+      last = p; sent = t;
+      return f;
+    };
+  },
+  // OwnTracks on an iPhone, left to itself: every few hundred metres, or a few times an hour. Indoors it goes by wifi, and that well
   tracks(day, radio, d) {
     let last = null, sent = -999;
     return (t) => {

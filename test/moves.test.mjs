@@ -85,6 +85,18 @@ test('at home without satellites for two hours, also with nothing but cell tower
   }
 });
 
+test('an iPhone as Parea sets it up: never older than five minutes, a hundred metres behind at most, and a car looks like one', async () => {
+  for (const [how, m, kmh] of [['walk', 900, 4.5], ['bike', 3000, 17], ['car', 9000, 48]]) for (const seed of [1, 2, 3]) {
+    const day = new Day(seed).stay(1800).go(how, m, kmh, { lights: how === 'car' }).stay(2400), r = await live(day, 'often', { seed, places: [HOUSE] });
+    const way = during(r, day.legs[1], 60), rest = r.saw.filter((s) => s.t < day.legs[1].from || s.t > day.legs[1].to + 330), say = `${how} ${seed} ${JSON.stringify(told(r))}`;
+    assert.ok(Math.max(...r.saw.filter((s) => s.m.loc).map((s) => r.start + s.t * 1000 - s.m.loc.ts)) <= 5 * MIN, `age: ${say}`);
+    assert.ok(worst(way, 0.95) <= 110 && worst(rest, 0.95) <= 110, `${worst(way, 0.95)}, ${worst(rest, 0.95)} m: ${say}`);
+    assert.deepEqual(r.story.map((s) => s.kind), ['stop', 'trip', 'stop'], `history: ${say}`);
+    if (how === 'car') assert.ok(share(way, (s) => s.m.loc.mv === 'car') > 0.8, `looks like a car: ${say}`);
+    if (how === 'walk') assert.equal(share(way, (s) => ['bike', 'car'].includes(s.m.loc.mv)), 0, say);
+  }
+});
+
 test('an iPhone that only knows its cell tower, 40 km away: it is not at home', () => {
   const s = {}, home = { lat: 39.36, lon: 22.94, acc: 20, spd: null }, T = 1.8e12;
   steady(s, { ...home, ts: T }, 'rare');
@@ -186,7 +198,7 @@ test('the background app has not noticed that its phone is gone from the table, 
   let seen = 0;
   for (let t = 0; t < 500; t++) {
     const lat = 39.36 + t * 1.3 / 110540;
-    await nikos.say('loc', at(lat, 22.94, { acc: 6, spd: 1.3 }));
+    await nikos.say('loc', at(lat, 22.94, { acc: 6, spd: 1.3, own: 1 }));
     if (t % 240 === 120) await app(39.36, 22.94, 9);                      // "nothing has moved me"
     await cloud.pass(1000);
     if (t > 60 && wrong(lat, 22.94) < 60) seen++;
@@ -195,14 +207,14 @@ test('the background app has not noticed that its phone is gone from the table, 
   assert.equal(anna.sees(nikos).loc.mv, 'walk');
 });
 
-test('a computer at home, signed in as the same person, does not hold them back or pull them there', async () => {
+for (const [what, more] of [['a computer', { acc: 35 }], ['a tablet that sees satellites', { acc: 8, spd: 0 }]]) test(`${what} at home, signed in as the same person, does not hold them back or pull them there`, async () => {
   const { cloud, nikos, app, wrong } = await both();
-  for (let i = 0; i < 6; i++) { await app(39.36, 22.94, 9, 0); await nikos.say('loc', at(39.3601, 22.9402, { acc: 35 })); await cloud.pass(5 * MIN); }
+  for (let i = 0; i < 6; i++) { await app(39.36, 22.94, 9, 0); await nikos.say('loc', at(39.3601, 22.9402, more)); await cloud.pass(5 * MIN); }
   let bad = 0;
   for (let t = 0; t < 1500; t++) {
     const lat = 39.36 + Math.min(t, 900) * 1.3 / 110540;                   // a quarter of an hour on foot, and ten minutes there
     if (t % 10 === 0 && (t < 960 || t % 540 === 0)) await app(lat, 22.94, 6, t < 900 ? 1.3 : 0);
-    if (t % 5 === 0) await nikos.say('loc', at(39.3601 + (t % 3) * 1e-5, 22.9402, { acc: 35 }));
+    if (t % 5 === 0) await nikos.say('loc', at(39.3601 + (t % 3) * 1e-5, 22.9402, more));
     await cloud.pass(1000);
     if (t > 60 && wrong(lat, 22.94) > 60) bad++;
   }
@@ -214,7 +226,7 @@ test('both see the same walk: one way, not two', async () => {
   for (let t = 0; t < 1800; t++) {
     const lat = 39.36 + Math.max(0, Math.min(t - 600, 600)) * 1.3 / 110540, v = t > 600 && t < 1200 ? 1.3 : 0;
     if (t % 10 === 3) await app(lat, 22.94, 7, v);
-    await nikos.say('loc', at(lat, 22.94, { acc: 6, spd: v, ts: clock() + (t % 10 === 3 ? 0 : -400) }));
+    await nikos.say('loc', at(lat, 22.94, { acc: 6, spd: v, own: 1, ts: clock() + (t % 10 === 3 ? 0 : -400) }));
     await cloud.pass(1000);
     if (t > 60) assert.ok(wrong(lat, 22.94) < 60, `${Math.round(wrong(lat, 22.94))} m off after ${t} s`);
   }

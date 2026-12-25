@@ -494,17 +494,6 @@ function gotLink(r, url) {
 }
 
 /**
- * OwnTracks reads its settings out of a link. Left to itself it reports only
- * after half a kilometre, and then nothing for hours; like this it says every
- * few minutes that somebody is still there.
- */
-function ownTracks(url) {
-  let s = JSON.stringify({ _type: 'configuration', mode: 3, url, auth: false, cmd: false, monitoring: 2, locatorInterval: 300, locatorDisplacement: 100, downgrade: 20, username: 'parea', deviceId: 'iphone', tid: 'pa' });
-  while (s.length % 3) s += ' ';                                    // no "=" at the end of it, which would cut the link short
-  return `owntracks:///config?inline=${btoa(s)}`;
-}
-
-/**
  * What to send to which group: one private link per line, and with it how that
  * person shares there. The first version of the Android app takes only links.
  * During an SOS the app itself sees to it that the exact spot goes out, so it
@@ -737,6 +726,7 @@ function nextStep(r) {
   if (wants && geo.state === 'denied') return card('lock', t('blocked'), t(NATIVE ? 'nbLocWhy' : IOS ? 'blockedIos' : ANDROID ? 'blockedAndroid' : 'blockedPc'), NATIVE ? btn(t('nbAllow'), 'nativeAsk', 'main', 'location') : '');
   if (wants && geo.state === 'off') return card('locate', t('shareAsk'), t('shareWhy'), btn(t('shareOn'), 'geoOn', 'main'));
   if (wants && PHONE && vague() && sharing(r) === 'precise' && !(saved.later.exact > Date.now() - 3 * DAY)) return card('exact', t('vagueCard'), t(NATIVE ? 'vagueWhy' : IOS ? 'vagueIos' : 'vagueAndroid'), [NATIVE && btn(t('nbAllow'), 'nativeAsk', 'main', 'location'), btn(t('later'), 'later', '', 'exact')]);
+  if (wants && IOS && r.mine?.slow && !(saved.later.slow > Date.now() - 7 * DAY)) return card('background', t('slowCard'), t('slowWhy'), btn(t('later'), 'later', '', 'slow'));
   if (r.members.size < 2) return card('invite', t('alone'), t('aloneWhy'), btn(t('inviteBtn'), 'invite', 'main'));
   if (NATIVE && (phone().app || APP) < ui.latest && !(saved.later.app > Date.now() - DAY)) return card('download', t('newApp'), t('newAppWhy'), [html`<a class="btn main" href="${apk()}">${t('newAppBtn')}</a>`, btn(t('later'), 'later', '', 'app')]);
   if (wants && !bgOn(r) && !(saved.later.bg > Date.now() - (NATIVE ? DAY : 90 * DAY)) && PHONE) {
@@ -805,7 +795,7 @@ function personPane(r, m) {
       ${mine ? html`<button class="mine" data-do="myPhoto" aria-label="${t('photoMine')}">${face(m, 'mid')}<i>${icon('camera')}</i></button>` : face(m, 'mid')}
       <div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}</p></div>
       ${!mine && m.mode === 'precise' && !m.fake && html`<button class="round flat${ui.fixing ? ' spin' : ''}" data-do="refresh" data-id="${m.id}" aria-label="${t('refreshOne')}">${icon('refresh')}</button>`}</div>
-    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver', mock: 'lostMock' }[m.lost] || (m.lost ? 'lostSignal' : 'staleWhy'))}</span></p>`}
+    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver', mock: 'lostMock' }[m.lost] || (m.lost ? 'lostSignal' : m.slow ? 'staleSlow' : 'staleWhy'))}</span></p>`}
     ${l && !m.fake && html`<dl class="facts">
       ${s.ic !== 'pin' && !old && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m))}
       ${!mine && me && fact(t('distance'), far(dist(me, l)))}
@@ -1172,8 +1162,7 @@ const DIALOG = {
     const on = r.me?.ot && r.me.pinged;
     return html`${head(t('bgTitle'))}<p>${t('bgWhy')}</p>${on ? html`<p class="good">${icon('check')}${t('bgOk')}</p>` : ''}<ol class="steps">
       ${step(1, t('bg1'), '', html`<a class="btn" target="_blank" rel="noopener" href="https://apps.apple.com/app/id692424691">${icon('download')}App Store</a>`)}
-      ${step(2, t('bg2'), t('bg2Why'), ui.link ? html`<a class="btn main" href="${ownTracks(ui.link)}">${icon('play')}${t('bg2Btn')}</a><p>${t('bg3Ios')}</p><button class="btn" data-do="copyOt">${icon('copy')}${t('copyLink')}</button>`
-        : html`<button class="btn main" data-do="makeOt">${icon('play')}${t('bg2Btn')}</button>`)}${step(3, t('bg4'), t('bg4Ios'))}${step(4, t('bg5'), t('bg5Why'))}</ol>
+      ${step(2, t('bg2'), t('bg2Why'), html`<button class="btn main" data-do="copyOt">${icon('copy')}${t(r.me?.ot && !ui.link ? 'bgNew' : 'bg2Btn')}</button>`)}${step(3, t('bg3'), t('bg3Ios'))}${step(4, t('bg4'), t('bg4Ios'))}${step(5, t('bgMove'), t('bgMoveWhy'))}${step(6, t('bg5'), t('bg5Why'))}</ol>
       <p class="hint">${t('bgPause')}</p>${r.me?.ot && html`<button class="btn wide quiet" data-do="otOff">${t('bgStop')}</button>`}`;
   },
 };
@@ -1399,12 +1388,11 @@ const ACT = {
   background: () => { ui.link = ui.ticket = null; if (ANDROID && !NATIVE) room().send({ t: 'ticket' }); open('background'); },
   bgSwitch: () => { const r = room(); background(r, !bgOn(r)); setTimeout(later, 900); },
   nativeAsk: (d) => NATIVE.ask(d.v),
-  copyOt: () => copy(ui.link),
-  /** A new private link, and OwnTracks opens with it. The button stays, in case it doesn't. */
-  makeOt: async () => {
+  copyOt: async () => {
+    if (ui.link) return copy(ui.link);
     room().send({ t: 'ot', on: true });
-    for (let i = 0; i < 40 && !ui.link; i++) await new Promise((r) => setTimeout(r, 50));
-    if (ui.link) location.href = ownTracks(ui.link);
+    for (let i = 0; i < 40 && !ui.link; i++) await new Promise((r) => setTimeout(r, 100));
+    if (ui.link) copy(ui.link);
   },
   otOff: () => { ui.link = null; room().send({ t: 'ot', on: false }); },
 };

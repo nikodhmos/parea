@@ -46,12 +46,12 @@ export const PHONES = {
     const next = PHONES.page(day, radio);
     return (t) => { const f = next(t); return f && { ...f, spd: null }; };
   },
-  // OwnTracks on an iPhone as Parea sets it up: every 100 metres, and every five minutes
+  // OwnTracks on an iPhone in its Move mode: every 200 metres, and every three minutes
   often(day, radio, d) {
     let last = null, sent = -999;
     return (t) => {
       const p = day.at(t), moved = last ? Math.hypot(p.x - last.x, p.y - last.y) : 1e9;
-      if (moved < 100 && t - sent < 300) return null;
+      if (moved < 200 && t - sent < 180) return null;
       const f = radio.gps(t) || { ...spot(p.x + d.bell(20), p.y + d.bell(20)), acc: 50, spd: null };
       last = p; sent = t;
       return f;

@@ -438,7 +438,7 @@ export class Group extends DurableObject {
   }
 
   card(m) {
-    return { id: m.id, name: m.name, color: m.color, photo: m.photo, admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: !!m.ot && !!m.pinged, days: this.days(m) };
+    return { id: m.id, name: m.name, color: m.color, photo: m.photo, admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: !!m.ot && !!m.pinged, days: this.days(m), ...(m.ot && !m.line && !(m.prefs.move === 1) && { slow: 1 }) };   // slow: OwnTracks, in a mode that says nothing for hours
   }
 
   /** For how many days somebody's route is kept. 0: not at all. */
@@ -1062,14 +1062,16 @@ export class Group extends DurableObject {
       return [];
     }
     if (kind !== 'location') return [];
-    const first = !m.pinged;
+    const first = !m.pinged, move = body.m === 2 ? 1 : 0;                 // OwnTracks tells in which mode it is; 2 is the one that reports every few minutes
+    const changed = !m.line && num(body.m, -1, 2) && (m.prefs.move || 0) !== move;
+    if (changed) m.prefs.move = move;
     this.locate(m, {
       lat: body.lat, lon: body.lon, acc: body.acc, hdg: body.cog, bat: body.batt,
       ts: live ? Date.now() - (num(body.age, 0, 600) ? body.age * 1000 : 0) : body.tst * 1000 + off,
       spd: num(body.vel, 0, 500) ? body.vel / 3.6 : undefined,
       chg: body.bs === 2 || body.bs === 3 ? true : body.bs === 1 ? false : undefined,
     }, true);
-    if (first) {
+    if (first || changed) {
       this.save(m);
       this.cast({ t: 'member', m: this.view(m) });
     }

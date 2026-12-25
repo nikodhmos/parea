@@ -184,6 +184,8 @@ function trail(s, f) {
 }
 
 function leave(s, f) {
+  const l = s.run.slice(-3);
+  if (l.length === 3 && f.ts - l[0].ts >= 8 * S) s.v = middle(l.map((p) => p.spd).filter((x) => x !== null)) ?? s.v;   // three readings that far apart already tell a car from a walk
   Object.assign(s, { was: { ...s.at }, go: f.ts, odd: [], fine: null, back: 0 });
   return move(s, f);
 }
@@ -253,6 +255,8 @@ function moving(s, f, good, gap, from) {
     if (f.acc <= ROUGH) return grope(s, f);
     return f.ts - at.ts >= 3 * MIN && astray(s, f) ? gone(s, f) : hold(s);
   }
+  // A phone that reports every 200 metres or every three minutes: this time the minutes were over first.
+  if (from === 'rare' && gap >= 100 * S && !(f.spd >= 0.7) && d <= 200 + f.acc) return settle(s, f, at.ts, true);
   if (gap > 3 * MIN) {                                                     // nothing for minutes: they arrived somewhere
     if (d <= 60 + f.acc) return settle(s, good ? f : at, s.at.ts, true);
     if (good || from !== 'app') return settle(s, f, f.ts, good);

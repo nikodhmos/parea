@@ -85,12 +85,12 @@ test('at home without satellites for two hours, also with nothing but cell tower
   }
 });
 
-test('an iPhone as Parea sets it up: never older than five minutes, a hundred metres behind at most, and a car looks like one', async () => {
+test('an iPhone in OwnTracks\' Move mode: never older than three minutes, two hundred metres behind at most, and a car looks like one', async () => {
   for (const [how, m, kmh] of [['walk', 900, 4.5], ['bike', 3000, 17], ['car', 9000, 48]]) for (const seed of [1, 2, 3]) {
     const day = new Day(seed).stay(1800).go(how, m, kmh, { lights: how === 'car' }).stay(2400), r = await live(day, 'often', { seed, places: [HOUSE] });
     const way = during(r, day.legs[1], 60), rest = r.saw.filter((s) => s.t < day.legs[1].from || s.t > day.legs[1].to + 330), say = `${how} ${seed} ${JSON.stringify(told(r))}`;
-    assert.ok(Math.max(...r.saw.filter((s) => s.m.loc).map((s) => r.start + s.t * 1000 - s.m.loc.ts)) <= 5 * MIN, `age: ${say}`);
-    assert.ok(worst(way, 0.95) <= 110 && worst(rest, 0.95) <= 110, `${worst(way, 0.95)}, ${worst(rest, 0.95)} m: ${say}`);
+    assert.ok(Math.max(...r.saw.filter((s) => s.m.loc).map((s) => r.start + s.t * 1000 - s.m.loc.ts)) <= 3 * MIN, `age: ${say}`);
+    assert.ok(worst(way, 0.95) <= 210 && worst(rest, 0.95) <= 160, `${worst(way, 0.95)}, ${worst(rest, 0.95)} m: ${say}`);
     assert.deepEqual(r.story.map((s) => s.kind), ['stop', 'trip', 'stop'], `history: ${say}`);
     if (how === 'car') assert.ok(share(way, (s) => s.m.loc.mv === 'car') > 0.8, `looks like a car: ${say}`);
     if (how === 'walk') assert.equal(share(way, (s) => ['bike', 'car'].includes(s.m.loc.mv)), 0, say);

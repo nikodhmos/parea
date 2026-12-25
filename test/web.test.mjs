@@ -548,20 +548,31 @@ test('27. another app makes this phone\'s position up: the page doesn\'t pass it
   assert.ok(await until(() => a.sees(b).loc, 8000));
 });
 
-test('an iPhone is set up with one tap: OwnTracks opens with the private link, and reports every few minutes', need, async () => {
-  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+test('an iPhone whose OwnTracks says nothing for hours: friends read why, and its owner reads what to tap', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος'), fix = (m) => ({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m });
+  await b.link(false); await b.report(fix(1));
+  await cloud.pass(3 * HOUR);
+  const p = await open(net, { storage: seatOf(a) });
+  await has(p, '#panel', /Νίκος/);
+  await p.locator(`.person[data-id="${b.id}"]`).click();
+  assert.ok(await has(p, '#panel', /Αυτό το iPhone στέλνει μόνο όταν μετακινηθεί πάνω από 500 μέτρα/), await p.text('#panel'));
+  const i = await open(net, { storage: seatOf(b, { geo: false }), agent: IPHONE, at: null });
+  await i.evaluate(() => { window.__none = 1; });
+  assert.ok(await has(i, '#panel', /Άννα/));
+  await i.locator('[data-do=settings]').click();
+  await i.locator('dialog [data-do=background]').click();
+  assert.ok(await has(i, 'dialog', /Πάτα «Move» πάνω στον χάρτη του/), await i.text('dialog'));
+  await b.report(fix(2));                                                  // tapped
+  assert.equal(a.sees(b).slow, undefined);
+  await cloud.pass(HOUR); await p.clock.fastForward(HOUR);
+  assert.ok(await has(p, '#panel', /Αυτή η θέση είναι παλιά/), 'in that mode an hour of silence means something else');
+});
+
+test('the owner of such an iPhone gets a card about it, and can put it off for a week', need, async () => {
+  const { cloud, net } = await world(), [, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  await b.link(false); await b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 1 });
   const p = await open(net, { storage: seatOf(b), agent: IPHONE });
-  await has(p, '#panel', /Άννα/);
-  await p.locator('[data-do=settings]').click();
-  await p.locator('dialog [data-do=background]').click();
-  await p.locator('dialog [data-do=makeOt]').click();
-  const href = await until(() => p.locator('dialog a[href^="owntracks:"]').getAttribute('href', { timeout: 200 }).catch(() => null));
-  assert.match(href, /^owntracks:\/\/\/config\?inline=[A-Za-z0-9]+$/, 'nothing in it that an app could stumble over');
-  const conf = JSON.parse(Buffer.from(href.split('inline=')[1], 'base64').toString());
-  assert.deepEqual([conf._type, conf.mode, conf.monitoring, conf.auth, conf.cmd], ['configuration', 3, 2, false, false]);
-  assert.ok(conf.locatorInterval <= 300);
-  assert.equal((await cloud.fetch(new URL(conf.url).pathname, { body: { _type: 'location', lat: 39.5, lon: 22.9, acc: 10, tst: clock() / 1000 } })).status, 200);
-  assert.ok(await has(p, 'dialog', /Δουλεύει/), 'and the page says that it works');
-  assert.equal(a.sees(b).loc.lat, 39.5);
-  assert.ok((await p.saved()).seats[0].own.endsWith(new URL(conf.url).pathname), 'this phone knows that the link is its own');
+  assert.ok(await has(p, '.card', /ώρες πίσω[\s\S]*Move/), await p.text('.card'));
+  await p.locator('.card [data-do=later][data-v=slow]').click();
+  assert.ok(await until(async () => !/ώρες πίσω/.test(await p.text('.card'))));
 });

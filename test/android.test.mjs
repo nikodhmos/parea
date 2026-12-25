@@ -434,3 +434,223 @@ test('21. the phone\'s clock is set back two hours: it goes on reporting', need,
   await p.walk(5 * MIN, (s) => [...step(234 + s * 1.3, 0), 1.3]);
   assert.ok(told(net, n).length >= 5, `${told(net, n).length} positions in five minutes`);
 });
+
+// ───────────── a phone in a drawer: the processor sleeps, and only what holds it awake gets anything done ─────────────
+
+const rings = (p, from) => p.seen(/^NOTIFY sos-/, from).length > 0;
+
+test('asleep: the line dies without a word, again and again. A quarter of an hour later the phone can be reached again', need, async () => {
+  const { anna, nikos, net, p } = await pocket();
+  await p.walk(5 * MIN, () => HOME);
+  await p.do('doze on');
+  await p.pass(30 * MIN);
+  net.swallow();
+  await p.pass(26 * MIN);
+  const n = p.mark();
+  await anna.say('sos', { on: true });
+  await p.pass(30e3, 5e3);
+  assert.ok(rings(p, n), 'an SOS does not get to a phone that has been asleep for an hour');
+  await anna.say('sos', { on: false });
+  for (let i = 0; i < 6; i++) { net.swallow(); await p.pass(26 * MIN); const from = p.mark(); await anna.say('nudge', { to: nikos.id }); await p.pass(20e3, 5e3); assert.ok(p.seen(/^NOTIFY nudge-/, from).length, `the ${i + 1}. time it stays dead`); }
+  assert.ok(clock() - anna.sees(nikos).loc.ts < 14 * MIN, 'and friends see that it is still there');
+});
+
+test('asleep: the server restarts, and the first tries to come back fail', need, async () => {
+  const { anna, net, p } = await pocket();
+  await p.walk(5 * MIN, () => HOME);
+  await p.do('doze on');
+  await p.pass(20 * MIN);
+  net.cut();
+  await p.pass(12e3, 2e3);
+  net.mend();
+  await p.pass(MIN, 5e3);
+  const n = p.mark();
+  await anna.say('sos', { on: true });
+  await p.pass(20e3, 5e3);
+  assert.ok(rings(p, n), 'a line that was cut is back within a minute, without waiting for the next alarm');
+});
+
+test('asleep: as long as a friend looks, it says every few seconds that it is still there', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(5 * MIN, () => HOME);
+  await p.do('doze on');
+  await p.pass(30 * MIN);
+  await anna.say('look');
+  await p.pass(30e3, 5e3);
+  let oldest = 0;
+  for (let i = 0; i < 48; i++) {
+    if (i % 8 === 0) await anna.say('look');
+    await p.pass(5e3, 5e3);
+    oldest = Math.max(oldest, clock() - anna.sees(nikos).loc.ts);
+  }
+  assert.ok(oldest < 25e3, `on the open map the position gets up to ${Math.round(oldest / 1000)} s old`);
+  await p.pass(20 * MIN);
+  assert.equal(await p.ask('awake', /^AWAKE/), 'AWAKE false', 'and then it may sleep again');
+});
+
+test('the phone changes networks: the line is looked at right away, not in twelve minutes', need, async () => {
+  const { anna, net, p } = await pocket();
+  await p.walk(5 * MIN, () => HOME);
+  await p.do('doze on');
+  await p.pass(13 * MIN);
+  net.swallow();
+  await p.do('net');
+  await p.pass(40e3, 5e3);
+  const n = p.mark();
+  await anna.say('sos', { on: true });
+  await p.pass(20e3, 5e3);
+  assert.ok(rings(p, n));
+});
+
+test('the server has no line from a phone that sends positions: it hears so, and opens one', need, async () => {
+  const { anna, net, p } = await pocket();
+  await p.walk(MIN, (s) => [HOME[0] + s * 1.2e-4, HOME[1], 13]);
+  net.lose();
+  await p.walk(2 * MIN, (s) => [HOME[0] + 0.0072 + s * 1.2e-4, HOME[1], 13]);
+  const n = p.mark();
+  await anna.say('sos', { on: true });
+  await p.pass(10e3, 5e3);
+  assert.ok(rings(p, n), 'it only has to look at the answer');
+});
+
+test('Android has stopped the app and does not let it start again: it keeps trying, and says so once', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(5 * MIN, () => HOME);
+  await p.off();
+  await p.on();
+  await p.do('refuse on');
+  await p.do('tick');
+  await p.pass(40 * MIN);
+  assert.ok(p.seen(/^REFUSED/).length >= 4, `tried ${p.seen(/^REFUSED/).length} time(s) in 40 minutes`);
+  assert.equal(new Set(p.seen(/^NOTIFY null .*σταμάτησε/)).size, 1, 'whoever carries it can see that it has stopped');
+  await p.do('refuse off');
+  await p.pass(13 * MIN);
+  await p.hears();
+  assert.ok(!(await p.ask('shade', /σταμάτησε/)), 'that is over now');
+  assert.ok(clock() - anna.sees(nikos).loc.ts < 70 * MIN);
+});
+
+test('only "while the app is open" is allowed: Parea can\'t come back by itself, and says so', need, async () => {
+  const { p } = await pocket();
+  await p.off();
+  await p.on();
+  await p.do('deny android.permission.ACCESS_BACKGROUND_LOCATION');
+  await p.do('tick');
+  assert.ok(p.seen(/^NOTIFY null .*σταμάτησε/).length);
+  await p.do('boot');
+  assert.ok(!p.seen(/^START/).length || !p.seen(/CRASH/).length);
+});
+
+test('the alarm is lost: Android\'s own list of jobs brings it back', need, async () => {
+  const { net, p } = await pocket();
+  await p.walk(5 * MIN, () => HOME);
+  await p.do('lose');
+  const n = net.signs.length;
+  await p.pass(30 * MIN);
+  assert.equal(net.signs.length, n, 'nothing left that wakes it up');
+  await p.do('job');
+  await p.pass(30 * MIN);
+  assert.ok(net.signs.length >= n + 3);
+  const m = p.mark();
+  await p.do('job');
+  assert.equal(p.seen(/^ALARM/, m).length, 0, 'while all is well it changes nothing');
+  await p.do('end');
+  assert.equal(await p.ask('job', /JOB/), 'NOJOB', 'nothing is shared any more: nothing comes by');
+});
+
+test('swiped away from the list of open apps: it looks right away whether it is still running', need, async () => {
+  const { net, p } = await pocket();
+  await p.pass(2 * MIN);
+  const n = net.signs.length;
+  await p.do('swipe');
+  await p.pass(10e3, 5e3);
+  assert.equal(net.signs.length, n + 1);
+});
+
+test('refresh is pressed while the phone can\'t be reached: it answers as soon as it is back', need, async () => {
+  const { anna, nikos, net, p } = await pocket();
+  await p.walk(8 * MIN, () => HOME);
+  await p.do('doze on');
+  await p.pass(20 * MIN);
+  net.swallow();
+  const from = clock();
+  await anna.say('fix', { of: nikos.id });
+  await p.pass(14 * MIN);
+  assert.ok(anna.sees(nikos).loc.ts > from);
+});
+
+test('refresh, indoors, where not a single position can be had: it has not been moved, so it is still there, and that is an answer', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(8 * MIN, () => HOME);
+  await p.do('doze on');
+  await p.pass(30 * MIN);
+  let from = clock();
+  await anna.say('fix', { of: nikos.id });
+  await p.pass(12e3, 2e3);
+  assert.ok(anna.sees(nikos).loc.ts > from, 'answered within twelve seconds');
+  await p.pass(10 * MIN);
+  assert.equal(anna.sees(nikos).lost, null, 'looking and finding nothing doesn\'t mean that it has lost its way');
+  await p.do('stir');                                                      // but now somebody has taken it along
+  from = clock();
+  await anna.say('fix', { of: nikos.id });
+  await p.pass(5 * MIN);
+  assert.ok(anna.sees(nikos).loc.ts <= from, 'and then it does not know');
+  assert.equal(anna.sees(nikos).lost, 'signal');
+});
+
+test('the battery saver hides the position while the screen is off: friends hear that, and not "no signal"', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(8 * MIN, () => HOME);
+  await p.do('saver 2');
+  await p.do('stir');
+  await p.pass(10 * MIN);
+  assert.equal(anna.sees(nikos).lost, 'saver');
+  assert.match((await p.ask('shade', /^SHADE null:1/)), /[Εε]ξοικονόμηση/);
+  await p.do('saver 3');                                                   // this kind does nothing to an app like ours
+  await p.do('stir');
+  await p.pass(10 * MIN);
+  assert.equal(anna.sees(nikos).lost, 'signal');
+});
+
+test('no satellites at all, in a bag on the bus: after two or three minutes friends see it go along, and then where it got off', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(8 * MIN, () => HOME);
+  await p.pass(30 * MIN);
+  await p.do('doze on');
+  await p.do('stir');
+  const wrong = (lat) => (anna.sees(nikos).loc.lat - lat) * 110540, seen = [];
+  for (let t = 0; t < 900; t += 20) {                                      // 40 km/h for a quarter of an hour, and wifi says roughly where
+    const lat = HOME[0] + 11 * t / 110540;
+    await p.do(`at ${(lat + (t % 60 ? 3e-4 : -4e-4)).toFixed(6)} ${HOME[1]} ${40 + t % 50} -1 fused`);
+    await p.pass(20e3, 10e3);
+    seen.push([t, Math.round(Math.abs(wrong(lat)))]);
+  }
+  assert.ok(seen.filter(([t]) => t >= 200).every(([, m]) => m < 900), JSON.stringify(seen));
+  for (let t = 0; t < 1200; t += 60) { await p.do(`at ${(HOME[0] + 9900 / 110540 + (t % 120 ? 1e-4 : -1e-4)).toFixed(6)} ${HOME[1]} 40 -1 fused`); await p.pass(MIN); }
+  assert.ok(Math.abs(wrong(HOME[0] + 9900 / 110540)) < 60, `${Math.round(wrong(HOME[0] + 9900 / 110540))} m from where it is`);
+  assert.equal(anna.sees(nikos).loc.mv, null);
+});
+
+test('the motion sensor has slept through it, and the owner opens the app somewhere else: friends see where that is', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(8 * MIN, () => HOME);
+  await p.do('doze on');
+  await p.pass(40 * MIN);
+  const there = [HOME[0] + 0.01, HOME[1]];
+  await p.do('doze off');
+  await p.do('open');
+  assert.match(await p.ask('asked', /^ASKED/), /gps=1000/, 'it asks satellites, every second');
+  await p.walk(90e3, () => there, { every: 2e3 });
+  assert.ok(Math.abs(anna.sees(nikos).loc.lat - there[0]) < 3e-4, 'a minute and a half later friends know');
+  await p.do('shut');
+  await p.walk(6 * MIN, () => there);
+  assert.doesNotMatch(await p.ask('asked', /^ASKED/), /gps/, 'and then satellites are off again');
+});
+
+test('Parea is opened after Android had stopped it: it goes on', need, async () => {
+  const { p } = await pocket();
+  await p.off();
+  await p.on();
+  await p.do('open');
+  await p.hears();
+});

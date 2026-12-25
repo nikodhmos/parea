@@ -135,7 +135,8 @@ export class Group extends DurableObject {
   }
 
   save(m) {
-    const { track } = m, short = track && { ...track, run: track.run?.slice(-12), odd: track.odd?.slice(-12) };
+    const { track } = m, short = track && { ...track };
+    for (const k of ['run', 'odd', 'off', 'trek', 'steps']) if (short?.[k]) short[k] = short[k].slice(-12);
     const vals = COLUMNS.map((c) => (AS_JSON.has(c) ? (m[c] ? JSON.stringify(c === 'track' ? short : m[c]) : null) : m[c] ?? null));
     this.sql.exec(`INSERT OR REPLACE INTO members (${COLUMNS.join(', ')}) VALUES (${COLUMNS.map(() => '?').join(', ')})`, ...vals);
     m.savedAt = Date.now();
@@ -290,15 +291,41 @@ export class Group extends DurableObject {
     for (const old of this.ctx.getWebSockets('bg:' + m.id)) shut(old, 4000, 'replaced');
     this.ctx.acceptWebSocket(server, ['bg', 'bg:' + m.id]);
     // Older versions of the Android app would show control messages as empty alerts.
-    server.serializeAttachment({ mid: m.id, bg: true, since: Date.now(), v: +req.headers.get('X-Parea') || 1, ot: m.ot });
-    this.sql.exec('DELETE FROM waiting WHERE ts < ?', Date.now() - KEEP_WAITING);
-    for (const r of this.sql.exec('SELECT id, msg FROM waiting WHERE mid = ? ORDER BY id', m.id).toArray()) {
-      try { server.send(r.msg); } catch { break; }
-      this.sql.exec('DELETE FROM waiting WHERE id = ?', r.id);
-    }
+    const now = Date.now(), v = +req.headers.get('X-Parea') || 1;
+    server.serializeAttachment({ mid: m.id, bg: true, since: now, v, ot: m.ot });
+    this.sql.exec('DELETE FROM waiting WHERE ts < ?', now - KEEP_WAITING);
+    this.hand(m, server);
     this.catchUp(m, true);
     this.inform(m);
+    if (v >= 2 && m.mode === 'precise' && !m.fake) {                     // somebody may be looking, or have pressed refresh while it was out of reach
+      const open = this.ctx.getWebSockets('app').map((ws) => ws.deserializeAttachment()).filter((a) => a && a.mid !== m.id);
+      if (open.some((a) => a.visible)) say(server, { type: 'watch', ms: 75000 });
+      if (open.some(({ want: w }) => w && (!w.of || w.of === m.id) && now - w.at < 30 * MIN && w.at > (m.track?.app || 0))) say(server, { type: 'fix' });
+    }
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Alerts for a phone go down its line and stay here until its next sign of
+   * life on that same line. If there comes a new line instead, nobody knows
+   * whether they arrived, and they go out again.
+   */
+  hand(m, ws) {
+    const a = ws.deserializeAttachment(), sent = a.sent || [];
+    for (const r of this.sql.exec('SELECT id, msg FROM waiting WHERE mid = ? AND ts > ? ORDER BY id LIMIT 60', m.id, Date.now() - KEEP_WAITING).toArray()) {
+      if (sent.includes(r.id)) continue;
+      try { ws.send(r.msg); } catch { break; }
+      sent.push(r.id);
+    }
+    ws.serializeAttachment({ ...a, sent });
+  }
+
+  /** Something came in on that line, so everything we had sent on it has arrived. */
+  arrived(m, ws, deaf) {
+    const { sent = [], ...a } = ws.deserializeAttachment();
+    for (const id of sent) this.sql.exec('DELETE FROM waiting WHERE id = ?', id);
+    ws.serializeAttachment({ ...a, deaf, heard: Date.now() });
+    this.hand(m, ws);
   }
 
   async byKey(key) {
@@ -312,7 +339,7 @@ export class Group extends DurableObject {
       if (!m || !m.ot || (at.ot && at.ot !== m.ot)) return shut(ws, 4001, 'gone');   // the link was replaced or switched off
       const d = typeof raw === 'string' && raw.length < 2000 && this.allow('bg:' + m.id) && parse(raw);
       if (!d) return;
-      if (d._type === 'alive' && !!at.deaf !== !!d.deaf) ws.serializeAttachment({ ...at, deaf: !!d.deaf });   // does Android show our notices there?
+      if (d._type === 'alive') this.arrived(m, ws, !!d.deaf);             // deaf: Android shows none of our notices there
       await this.report(m, d, { live: true });
       return;
     }
@@ -411,12 +438,16 @@ export class Group extends DurableObject {
    * `urgent` comes along with an SOS and counts at once.
    */
   locate(m, raw, background, urgent) {
-    const now = Date.now(), from = urgent ? 'sos' : !background ? 'page' : m.line ? 'app' : 'rare';
+    const now = Date.now();
+    let from = urgent ? 'sos' : !background ? 'page' : m.line ? 'app' : 'rare';
     if (background) m.pinged = now;
     if (m.mode === 'paused' || m.fake) return;                         // dropped, from any source
     if (!num(raw.lat, -90, 90) || !num(raw.lon, -180, 180)) return;
     if (!num(raw.ts, now - DAY, now + 5 * MIN)) return;
-    if (from === 'page' && this.covered(m)) return;
+    if (from === 'page' && this.covered(m)) {
+      if (!num(raw.spd, 0, 140) || !(raw.acc <= 50)) return;            // a computer, or wifi: that phone knows better
+      from = 'app';                                                     // satellites have seen it, whoever was asked
+    }
     const prev = m.loc, before = m.place, { due } = m, exact = m.mode === 'precise';
     const fix = {
       lat: +raw.lat.toFixed(6), lon: +raw.lon.toFixed(6), ts: Math.min(raw.ts, now),
@@ -427,7 +458,7 @@ export class Group extends DurableObject {
       hdg: num(raw.hdg, 0, 360) ? Math.round(raw.hdg) : null,
     };
     if (prev && fix.ts <= Math.max(prev.ts, m.track?.heard || 0)) {     // a late report from a phone that was offline
-      if (!exact) return;
+      if (!exact || (m.track?.heard - fix.ts < MIN && now - m.track.heard < MIN)) return;   // nor does what the same phone says twice at almost the same moment
       let s = this.past.get(m.id);
       if (!s || fix.ts <= s.heard || fix.ts - s.heard > HOUR) this.past.set(m.id, s = {});
       this.trace(m, s, fix, from);
@@ -441,7 +472,7 @@ export class Group extends DurableObject {
       if (!m.spot || dist(m.spot, m.loc) > 400) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: fix.ts, off: null };
     } else {
       const s = (m.track ??= prev && prev.acc <= 60 ? { at: { lat: prev.lat, lon: prev.lon, acc: prev.acc, since: m.spot?.ts || prev.ts, ts: prev.ts, w: 0.01, sure: true, votes: 1 }, heard: prev.ts } : {});
-      if (from === 'app') s.app = now;
+      if (background && m.line) s.app = now;
       s.hurry = !!m.sos;
       const { out, was, left, came, same } = this.trace(m, s, fix, from);
       m.loc = { lat: +out.lat.toFixed(6), lon: +out.lon.toFixed(6), ts: out.ts, acc: out.acc, spd: out.spd, mv: out.mv, ...own, ...(!out.go && { hdg: null }) };
@@ -464,7 +495,7 @@ export class Group extends DurableObject {
     if (loc.bat !== null && loc.bat <= 15 && !loc.chg && prev && (prev.bat === null || prev.bat > 15)) this.happen('battery', m, { bat: loc.bat }, fix.ts);
   }
 
-  /** Does the app in the background report for them? Then a page that is open on the same phone, or on a computer, has nothing to add. */
+  /** Does the app in the background report for them? Then a page that is open on the same phone, or on a computer, has little to add. */
   covered(m) { return !!m.line && !m.lost && Date.now() - (m.track?.app || 0) < 14 * MIN && this.ctx.getWebSockets('bg:' + m.id).length > 0; }
 
   /**
@@ -694,7 +725,7 @@ export class Group extends DurableObject {
     for (const to of this.members.values()) {
       if (to === m || looking.has(to.id) || [...this.sessions.values()].some((s) => s.mid === to.id && s.push)) continue;
       if (!to.ot || !to.line) { list.push({ id: to.id, why: 'none' }); continue; }
-      const lines = this.ctx.getWebSockets('bg:' + to.id).map((ws) => ({ ...ws.deserializeAttachment(), last: last(ws) })), at = Math.max(to.pinged || 0, ...lines.map((l) => Math.max(l.since, l.last)));
+      const lines = this.ctx.getWebSockets('bg:' + to.id).map((ws) => ({ ...ws.deserializeAttachment(), last: last(ws) })), at = Math.max(to.pinged || 0, ...lines.map((l) => Math.max(l.since, l.heard || 0, l.last)));
       if (!lines.length || now - at > 20 * MIN) list.push({ id: to.id, why: 'away', at });
       else if (lines.every((l) => l.deaf)) list.push({ id: to.id, why: 'off' });
     }
@@ -730,28 +761,26 @@ export class Group extends DurableObject {
   }
 
   /**
-   * True if the Android app is on the line right now; otherwise the alert waits
-   * for it. An SOS also goes down a line that has been quiet for long: phones
-   * asleep say little, and a line can be dead without either side knowing yet.
-   * It is repeated until that phone confirms it, so it need not wait here.
+   * True if the Android app is on the line right now, as far as anybody can
+   * know: phones asleep say little, and a line can be dead without either side
+   * having noticed yet. So the alert also waits here, until that phone has shown
+   * that it got it. An SOS need not: it is repeated until the phone confirms it.
    */
   ring(to, message) {
-    const text = JSON.stringify(message), now = Date.now();
-    let sent = 0;
+    const text = JSON.stringify(message), now = Date.now(), lines = this.ctx.getWebSockets('bg:' + to.id);
     if (message.type === 'sos' || message.type === 'drill') {               // a test is for now: it doesn't wait for a phone that is off
+      let sent = 0;
       if (message.type === 'sos') this.cried.set(`${message.of}>${to.id}`, now);
-      for (const ws of this.ctx.getWebSockets('bg:' + to.id)) try { ws.send(text); sent++; } catch { /* gone */ }
+      for (const ws of lines) try { ws.send(text); sent++; } catch { /* gone */ }
       return sent > 0;
     }
-    for (const ws of this.ctx.getWebSockets('bg:' + to.id)) {
-      const a = ws.deserializeAttachment(), heard = Math.max(a?.since || 0, +this.ctx.getWebSocketAutoResponseTimestamp(ws) || 0);
-      if (now - heard > 15 * MIN) continue;
-      try { ws.send(text); sent = 1; break; } catch { /* gone */ }
-    }
-    if (sent) return true;
     this.settle(to.id, message.tag);
     this.sql.exec('INSERT INTO waiting (mid, ts, msg) VALUES (?, ?, ?)', to.id, now, text);
-    return false;
+    for (const ws of lines) this.hand(to, ws);
+    return lines.some((ws) => {
+      const a = ws.deserializeAttachment();
+      return now - Math.max(a.since, a.heard || 0, +this.ctx.getWebSocketAutoResponseTimestamp(ws) || 0) <= 15 * MIN;
+    });
   }
 
   /** That alert needs no more delivering to this person. */
@@ -909,7 +938,7 @@ export class Group extends DurableObject {
     const off = num(sent, 1.6e12, 4e12) ? Date.now() - sent : 0;
     let answer = [];
     for (const d of Array.isArray(body) ? body.slice(0, 200) : [body]) answer = await this.report(m, d, { off: Math.abs(off) > 3000 ? off : 0 });
-    return answer;
+    return { answer, cut: !!m.line && !this.ctx.getWebSockets('bg:' + m.id).length };   // cut: alerts can't reach it, whatever that phone believes
   }
 
   async report(m, body, { off = 0, live = false } = {}) {
@@ -927,7 +956,7 @@ export class Group extends DurableObject {
     }
     this.catchUp(m);
     if (kind === 'gps') {                                                // no position to send: friends hear why, and the last one keeps its time
-      const why = ['off', 'signal'].includes(body.why) ? body.why : null;
+      const why = ['off', 'signal', 'saver'].includes(body.why) ? body.why : null;
       m.pinged = Date.now();
       if ((m.lost?.why || null) === why) return [];
       m.lost = why && { why, at: Date.now() };
@@ -1112,9 +1141,10 @@ const ACTIONS = {
   look(g, m) { g.liven({ type: 'watch', ms: 75000 }, { not: m.id }); },
 
   /** The refresh button: everybody's phone answers with a fresh position. */
-  fix(g, m, d, ws) {
+  fix(g, m, d, ws, at) {
     if (Date.now() - (g.asked.get('fix' + m.id) || 0) < 2000) return;
     g.asked.set('fix' + m.id, Date.now());
+    ws.serializeAttachment({ ...at, want: { at: Date.now(), of: g.members.has(d.of) ? d.of : null } });   // a phone that is out of reach hears it when it is back
     for (const x of g.members.values()) if (!d.of || x.id === d.of) x.shown = 0;   // whoever asked hears every answer, also "nothing new"
     g.liven({ type: 'fix' }, { only: d.of, not: m.id });
     for (const s of g.ctx.getWebSockets('app')) if (s !== ws && (!d.of || s.deserializeAttachment()?.mid === d.of)) say(s, { t: 'fix' });

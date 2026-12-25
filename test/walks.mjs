@@ -44,8 +44,10 @@ export class Day {
 
 /** The receivers of one phone. */
 export class Radio {
-  constructor(day, seed = 1) {
+  /** `towers`: out in the country, where there is no wifi to go by and every cell tower stands for a few kilometres. */
+  constructor(day, seed = 1, towers = false) {
     const d = this.d = dice(seed * 7919 + 13);
+    this.towers = towers;
     Object.assign(this, { day, ex: 0, ey: 0, t: -1, wild: 0, wx: 0, wy: 0, sky: true, change: 0, ghosts: [0, 1, 2].map(() => { const a = d.between(0, 6.28), r = d.between(180, 520); return [r * Math.cos(a), r * Math.sin(a), d.between(25, 110)]; }) });
   }
 
@@ -69,6 +71,10 @@ export class Radio {
   /** What wifi and cell towers say: right, a street away, or in the next village. Never a speed. It keeps to one story for a minute or so. */
   wifi(sec) {
     const { d } = this, p = this.day.at(sec);
+    if (this.towers) {                                                     // always the middle of the same cell, word for word, however long they are there
+      const size = 3000, cell = (v) => Math.round(v / size), k = cell(p.x) * 31 + cell(p.y) * 17, e = dice(Math.abs(k) + 5);
+      return { ...spot(cell(p.x) * size + e.between(-300, 300), cell(p.y) * size + e.between(-300, 300)), acc: Math.round(e.between(1200, 2200)), spd: null };
+    }
     if (!this.story || sec > this.until) { const r = d.next(); this.story = r < 0.55 ? 'here' : r < 0.9 ? d.one(this.ghosts) : 'cell'; this.until = sec + d.between(5, 150); }
     if (this.story === 'here') return { ...spot(p.x + d.bell(18), p.y + d.bell(18)), acc: Math.round(d.between(15, 45)), spd: null };
     if (this.story === 'cell') return { ...spot(p.x + d.bell(600), p.y + d.bell(600)), acc: Math.round(d.between(600, 1800)), spd: null };

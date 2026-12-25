@@ -105,6 +105,16 @@ final class Store {
         return ((PowerManager) c.getSystemService(Context.POWER_SERVICE)).isIgnoringBatteryOptimizations(c.getPackageName());
     }
 
+    /** Is the battery saver on, and of the kind that hides the position whenever the screen is off? */
+    static boolean saver(Context c) {
+        PowerManager p = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        if (Build.VERSION.SDK_INT < 28 || !p.isPowerSaveMode()) return false;
+        try {
+            int how = (Integer) PowerManager.class.getMethod("getLocationPowerSaveMode").invoke(p);
+            return how == 1 || how == 2;                                         // no satellites, or no positions at all
+        } catch (Exception e) { return false; }
+    }
+
     static boolean alerts(Context c) {
         try {
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);

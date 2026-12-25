@@ -8,27 +8,49 @@ public final class Rig {
     // ───────── the clock stands still until a test moves it ─────────
 
     private static final class Due { long at, n; Runnable job; }
-    private static final PriorityQueue<Due> line = new PriorityQueue<>(Comparator.<Due>comparingLong(d -> d.at).thenComparingLong(d -> d.n));
-    private static long up = 3600000L, count;
+    private static PriorityQueue<Due> queue() { return new PriorityQueue<>(Comparator.<Due>comparingLong(d -> d.at).thenComparingLong(d -> d.n)); }
+    /** Alarms go by the time since boot and wake the phone up. Everything else only gets on while the processor is awake. */
+    private static final PriorityQueue<Due> line = queue(), soft = queue();
+    private static long up = 3600000L, awake = 3600000L, count;
+    /** In a drawer, screen off: the processor sleeps as soon as nobody holds it awake. */
+    public static volatile boolean doze;
     /** What the clock on the wall is ahead of the time since boot. Changing it is what "setting the clock" does. */
     public static volatile long wall;
 
     public static long up() { synchronized (line) { return up; } }
     public static long now() { return up() + wall; }
 
-    public static Object after(long ms, Runnable job) {
-        synchronized (line) { Due d = new Due(); d.at = up + Math.max(0, ms); d.n = count++; d.job = job; line.add(d); return d; }
-    }
-    public static void off(Object due) { synchronized (line) { line.remove(due); } }
+    public static long uptime() { synchronized (line) { return awake; } }
+
+    private static Object put(PriorityQueue<Due> q, long at, Runnable job) { synchronized (line) { Due d = new Due(); d.at = at; d.n = count++; d.job = job; q.add(d); return d; } }
+    public static Object alarm(long ms, Runnable job) { return put(line, up() + Math.max(0, ms), job); }
+    public static Object after(long ms, Runnable job) { return put(soft, uptime() + Math.max(0, ms), job); }
+    public static void off(Object due) { synchronized (line) { line.remove(due); soft.remove(due); } }
 
     /** Everything that is due happens, in order, each at its own time. */
     public static void pass(long ms) {
         long end = up() + ms;
         for (; ; calm()) {
             Due d;
-            synchronized (line) { d = line.peek(); if (d == null || d.at > end) { up = Math.max(up, end); break; } line.poll(); up = Math.max(up, d.at); }
+            synchronized (line) {
+                boolean on = !doze || PowerManager.held();
+                Due a = line.peek(), s = on ? soft.peek() : null;
+                long atA = a == null ? Long.MAX_VALUE : Math.max(up, a.at), atS = s == null ? Long.MAX_VALUE : up + Math.max(0, s.at - awake), at = Math.min(atA, atS);
+                if (at > end) { if (on) awake += end - up; up = Math.max(up, end); break; }
+                if (on) awake += at - up;
+                up = at;
+                d = atS <= atA ? soft.poll() : line.poll();
+            }
             d.job.run();
         }
+    }
+
+    /** The network needs this much time with the processor awake. Whoever falls asleep in the middle of it finds nobody there afterwards. */
+    public static void takes(long ms) throws java.io.IOException {
+        if (!doze) return;
+        long from = up();
+        SystemClock.sleep(ms);
+        if (up() - from > ms + 20000) throw new java.net.SocketTimeoutException("slept through it");
     }
 
     /** Object.wait(ms), by this clock. */
@@ -45,7 +67,7 @@ public final class Rig {
             for (Looper l : Looper.all) busy |= l.busy.get() > 0;
             for (Thread t : Thread.getAllStackTraces().keySet()) {
                 String n = t.getName();
-                if ((n.startsWith("pool-") || n.startsWith("sos")) && t.getState() != Thread.State.WAITING && t.getState() != Thread.State.TIMED_WAITING) busy = true;
+                if ((n.startsWith("pool-") || n.startsWith("sos") || n.equals("ask")) && t.getState() != Thread.State.WAITING && t.getState() != Thread.State.TIMED_WAITING) busy = true;
             }
             still = busy ? 0 : still + 1;
             try { Thread.sleep(busy ? 1 : 2); } catch (InterruptedException e) { return; }
@@ -59,6 +81,10 @@ public final class Rig {
     public static final Set<String> granted = Collections.synchronizedSet(new HashSet<String>());
     /** Notices allowed; no battery limit; the location switch; the lock screen, and whether it has a PIN. */
     public static volatile boolean notify = true, unlimited = true, location = true, locked, secure = true;
+    /** What the battery saver does to positions while the screen is off, as in PowerManager; -1 when it is not on. */
+    public static volatile int saver = -1;
+    /** Android doesn't let the app start by itself; its list of jobs knows about us. */
+    public static volatile boolean refuse, job;
     /** How much later than asked an ordinary alarm goes off. In deep sleep that can be an hour or more. */
     public static volatile long late;
     public static android.content.Context app;

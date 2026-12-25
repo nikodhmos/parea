@@ -1,7 +1,5 @@
 package gr.parea.app;
 
-import android.app.AlarmManager;
-import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -51,7 +49,7 @@ import org.json.JSONObject;
 public final class Beacon extends Service implements LocationListener {
     static volatile Beacon self;
 
-    private static final long MINUTE = 60000L, TICK = 12 * MINUTE;
+    private static final long MINUTE = 60000L;
 
     private HandlerThread thread;
     private Handler hand;                                  // everything below happens on this one thread
@@ -60,7 +58,8 @@ public final class Beacon extends Service implements LocationListener {
     private LocationManager places;
     private SensorManager sensors;
     private Sensor stirSensor;
-    private PowerManager.WakeLock moving, brief;
+    private Awake look, post, wire, news;                  // what the phone has to stay awake for
+    private int posts;                                     // jobs that wait or run on the net thread
     private ConnectivityManager.NetworkCallback online;
     private final Motion motion = new Motion();
     private final Map<String, Ear> ears = new HashMap<String, Ear>();
@@ -69,19 +68,28 @@ public final class Beacon extends Service implements LocationListener {
     private volatile boolean deaf;                         // Android shows none of our notices, so no SOS can ring here
     private String tuned = "", shown = "";
     private volatile String told;                          // the trouble with the position that friends already know about
-    static volatile String trouble;                        // "off", "signal", or null: why this phone can't say where it is
+    static volatile String trouble;                        // "off", "signal", "saver", or null: why this phone can't say where it is
     private long liveUntil, gpsAt, saidAt;
     private double saidLat, saidLon;
     private float speed = -1, course = -1;
 
     /** Only with permission for location: without it Android would punish the attempt with a crash. */
-    static void start(Context c) {
-        if (!Store.location(c)) return;
+    static boolean start(Context c) {
+        if (!Store.location(c)) return false;
         Intent i = new Intent(c, Beacon.class);
         try {
             if (Build.VERSION.SDK_INT >= 26) Context.class.getMethod("startForegroundService", Intent.class).invoke(c, i);
             else c.startService(i);
-        } catch (Exception e) { /* Android says not now; opening the app or the next boot tries again */ }
+            return true;
+        } catch (Exception e) { return false; }                                  // Android says not now; the next alarm tries again, or opening the app
+    }
+
+    /** The app is on the screen: whatever has been stopped goes on, and its owner sees no other position than friends do. */
+    static void seen(Context c) {
+        if (Store.links(c).isEmpty()) return;
+        final Beacon b = self;
+        if (b == null) { start(c); return; }
+        b.on(new Runnable() { @Override public void run() { b.poke(); b.watch(75000); } });
     }
 
     @Override public void onCreate() {
@@ -92,6 +100,8 @@ public final class Beacon extends Service implements LocationListener {
         try {
             startForeground(1, Note.ongoing(this, shown));
         } catch (RuntimeException e) {
+            Boot.arm(this);
+            Note.stopped(this);
             stopSelf();
             return;
         }
@@ -99,10 +109,10 @@ public final class Beacon extends Service implements LocationListener {
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         stirSensor = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
-        moving = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parea:moving");
-        brief = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parea:send");
-        moving.setReferenceCounted(false);
-        brief.setReferenceCounted(false);
+        look = new Awake(power, "look");
+        post = new Awake(power, "send");
+        wire = new Awake(power, "line");
+        news = new Awake(power, "news");
         unsent = new Unsent(new File(getFilesDir(), "unsent.txt"));
         net = Executors.newSingleThreadExecutor();
         // Live positions are worth nothing a moment later: if the line is slow, the oldest are dropped.
@@ -111,17 +121,19 @@ public final class Beacon extends Service implements LocationListener {
         thread.start();
         hand = new Handler(thread.getLooper());
         online = new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network n) { on(new Runnable() { @Override public void run() { hurry(); flush(); Call.end(Beacon.this); } }); }
+            @Override public void onAvailable(Network n) { on(new Runnable() { @Override public void run() { poke(); flush(); Call.end(Beacon.this); } }); }
         };
         try {
             ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerNetworkCallback(
                     new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), online);
         } catch (RuntimeException e) { online = null; }
         self = this;
+        motion.feels = stirSensor != null;
         motion.stir(up());
         motion.doubt(up());
         deaf = !Note.rings(this);
-        alarm();
+        Note.running(this);
+        Boot.arm(this);
         hand.postDelayed(minute, MINUTE);
         Call.resume(this);
         if (Call.active()) calling(true);
@@ -143,17 +155,35 @@ public final class Beacon extends Service implements LocationListener {
             try { places.removeUpdates(this); } catch (RuntimeException e) { /* was not listening */ }
             if (stirSensor != null) sensors.cancelTriggerSensor(stirred, stirSensor);
             if (online != null) ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(online);
-            ((AlarmManager) getSystemService(ALARM_SERVICE)).cancel(tickIntent());
+            Boot.arm(this);                                                      // if it was not us who ended this, it begins again
             final Ear[] all;
             synchronized (ears) { all = ears.values().toArray(new Ear[0]); ears.clear(); }
             new Thread() { @Override public void run() { for (Ear e : all) e.hangUp(); } }.start();
             net.shutdown();
             talk.shutdownNow();
             thread.quit();
-            if (moving.isHeld()) moving.release();
-            if (brief.isHeld()) brief.release();
+            for (Awake a : new Awake[] { look, post, wire, news }) a.done();
         }
         super.onDestroy();
+    }
+
+    /** Swiped away from the list of open apps. Some phones stop everything then, so it looks right away if it is still there. */
+    @Override public void onTaskRemoved(Intent i) { Boot.arm(this, 5000); }
+
+    /**
+     * Keeps the processor running for one purpose. Asleep, a phone counts no
+     * seconds and finishes nothing: "again in three seconds" can then take
+     * hours, and nobody can reach it in the meantime.
+     */
+    private static final class Awake {
+        private final PowerManager.WakeLock lock;
+        private long until;
+        Awake(PowerManager p, String what) { lock = p.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parea:" + what); lock.setReferenceCounted(false); }
+        /** From now on for this long, whatever was said before. */
+        synchronized void set(long ms) { if (ms <= 0) { done(); return; } until = up() + ms; lock.acquire(ms); }
+        /** Whoever needs it longest decides. */
+        synchronized void least(long ms) { if (up() + ms > until || !lock.isHeld()) set(ms); }
+        synchronized void done() { until = 0; if (lock.isHeld()) lock.release(); }
     }
 
     private void on(Runnable r) { Handler h = hand; if (h != null) h.post(r); }
@@ -181,7 +211,7 @@ public final class Beacon extends Service implements LocationListener {
                 Ear e = i.next();
                 if (!urls.contains(e.link)) { e.hangUp(); i.remove(); }
             }
-            for (String u : urls) if (!ears.containsKey(u)) { Ear e = new Ear(u); ears.put(u, e); e.start(); }
+            for (String u : urls) if (!ears.containsKey(u)) { Ear e = new Ear(u); ears.put(u, e); wire.least(MINUTE); e.start(); }
         }
         told = null;                                                             // a group that was paused may not know yet
         reweigh();
@@ -245,7 +275,7 @@ public final class Beacon extends Service implements LocationListener {
     private void listen() {
         boolean live = live() && !rough, firm = stirSensor != null && motion.firm();   // firm: nothing to ask, the motion sensor will say when it moves
         String want = held || !Store.location(this) ? "off" : (motion.moving ? "go" : firm ? "firm" : "rest") + (rough ? " rough" : live && !firm ? " live" : "");
-        if (motion.moving && !want.equals("off")) moving.acquire(10 * MINUTE); else if (moving.isHeld()) moving.release();
+        look.set(want.equals("off") ? 0 : motion.moving ? 10 * MINUTE : live ? liveUntil - up() + 1000 : 0);
         if (want.equals(tuned)) return;
         tuned = want;
         try { places.removeUpdates(this); } catch (RuntimeException e) { /* was not listening */ }
@@ -307,7 +337,7 @@ public final class Beacon extends Service implements LocationListener {
         long now = System.currentTimeMillis();
         boolean on = located(this);
         if (!on) motion.doubt(up());
-        trouble = held ? null : !on ? "off" : motion.lost(up()) > 2 * MINUTE ? "signal" : null;
+        trouble = held ? null : !on ? "off" : motion.lost(up()) > 2 * MINUTE ? Store.saver(this) ? "saver" : "signal" : null;
         String mood = mood();
         if (!mood.equals(shown)) Note.manager(this).notify(1, Note.ongoing(this, shown = mood));
         final String why = trouble;
@@ -315,15 +345,11 @@ public final class Beacon extends Service implements LocationListener {
         final List<String> to = new ArrayList<String>();
         for (Link l : links) { String how = how(l, now); if ("precise".equals(how) || "approx".equals(how)) to.add(l.url); }
         told = why;
-        brief.acquire(MINUTE);
-        try {
-            net.execute(new Runnable() {
-                @Override public void run() {
-                    for (String url : to) if (Wire.post(url, "{\"_type\":\"gps\",\"why\":\"" + why + "\"}") < 0) told = null;   // no connection: again in a minute
-                    rest();
-                }
-            });
-        } catch (RuntimeException e) { /* shutting down */ }
+        send(new Runnable() {
+            @Override public void run() {
+                for (String url : to) if (post(url, "{\"_type\":\"gps\",\"why\":\"" + why + "\"}") < 0) told = null;   // no connection: again in a minute
+            }
+        });
     }
 
     /** Somebody has the map open. The first time that also means a fresh look around, even at rest. */
@@ -344,7 +370,7 @@ public final class Beacon extends Service implements LocationListener {
     private final Runnable still = new Runnable() {
         @Override public void run() {
             if (!live() || held || rough) return;
-            if (stirSensor != null && motion.firm()) whisper(System.currentTimeMillis());
+            if (motion.feels && motion.holds()) whisper(System.currentTimeMillis());
             hand.postDelayed(this, 15000);
         }
     };
@@ -359,7 +385,14 @@ public final class Beacon extends Service implements LocationListener {
         wake();
         Location l = newest(this);
         if (l != null && age(l) < 5000) onLocationChanged(l);
+        hand.removeCallbacks(here);
+        hand.postDelayed(here, 8000);
     }
+
+    /** Whoever pressed refresh is waiting. Indoors there may be no position to be had; but if nothing has moved the phone, it is still there. */
+    private final Runnable here = new Runnable() {
+        @Override public void run() { if (asked && !held && !rough && motion.feels && motion.holds()) { asked = false; report(System.currentTimeMillis()); } }
+    };
 
     /** The last position Android knows of. */
     static Location newest(Context c) {
@@ -408,11 +441,25 @@ public final class Beacon extends Service implements LocationListener {
         saidAt = up();
         saidLat = motion.lat;
         saidLon = motion.lon;
-        if (out.isEmpty()) return;
-        brief.acquire(MINUTE);
+        if (!out.isEmpty()) send(new Runnable() { @Override public void run() { for (Map.Entry<String, String> e : out.entrySet()) deliver(e.getKey(), e.getValue()); } });
+    }
+
+    /** Sending waits in line here, and the phone stays awake until the last of it is out. */
+    private void send(final Runnable job) {
+        synchronized (post) { posts++; post.least(MINUTE); }
         try {
-            net.execute(new Runnable() { @Override public void run() { for (Map.Entry<String, String> e : out.entrySet()) deliver(e.getKey(), e.getValue()); rest(); } });
-        } catch (RuntimeException e) { /* shutting down */ }
+            net.execute(new Runnable() { @Override public void run() { try { job.run(); } finally { sent(); } } });
+        } catch (RuntimeException e) { sent(); }                                 // shutting down
+    }
+    private void sent() { synchronized (post) { if (--posts == 0) post.done(); } }
+
+    /** Every answer also says whether the server can reach this phone. If it can't, the line gets opened again at once. */
+    private int post(String link, String json) {
+        post.least(MINUTE);
+        long began = up();
+        Wire.Answer a = Wire.send(link, json);
+        if (a.cut) { Ear e; synchronized (ears) { e = ears.get(link); } if (e != null) e.again(began); }
+        return a.code;
     }
 
     /** In between, for whoever is watching: over the open line, and lost if the line is. */
@@ -435,13 +482,13 @@ public final class Beacon extends Service implements LocationListener {
     /** Oldest first. What can't be sent now stays in a file, with the time it was measured. */
     private void deliver(String link, String json) {
         if (json != null && !unsent.has(link)) {
-            if (done(link, Wire.post(link, json))) return;
+            if (done(link, post(link, json))) return;
             unsent.add(link, json);
             return;
         }
         if (json != null) unsent.add(link, json);
         while (unsent.has(link)) {
-            if (!done(link, Wire.post(link, unsent.oldest(link)))) return;
+            if (!done(link, post(link, unsent.oldest(link)))) return;
             unsent.sent(link);
         }
     }
@@ -460,19 +507,14 @@ public final class Beacon extends Service implements LocationListener {
 
     /** There is a connection again: send what was kept. */
     private void flush() {
-        brief.acquire(MINUTE);
-        try {
-            net.execute(new Runnable() { @Override public void run() { for (Link l : links) if (unsent.has(l.url)) deliver(l.url, null); rest(); } });
-        } catch (RuntimeException e) { /* shutting down */ }
+        send(new Runnable() { @Override public void run() { for (Link l : links) if (unsent.has(l.url)) deliver(l.url, null); } });
     }
-
-    private void rest() { if (brief.isHeld()) brief.release(); }
 
     // ───────── hearing from the group ─────────
 
     private final class Ear extends Thread implements Wire.Ear {
         final String link;
-        private volatile boolean stop;
+        private volatile boolean stop, soon;
         volatile Wire.Line line = new Wire.Line();
 
         Ear(String link) { super("ear"); this.link = link; setDaemon(true); }
@@ -480,7 +522,7 @@ public final class Beacon extends Service implements LocationListener {
         @Override public void run() {
             long nap = 3000;
             while (!stop) {
-                long began = SystemClock.elapsedRealtime();
+                long began = up();
                 Wire.Line l = new Wire.Line();
                 line = l;
                 try {
@@ -490,21 +532,29 @@ public final class Beacon extends Service implements LocationListener {
                     return;
                 } catch (Exception e) { /* lost it; try again below */ }
                 l.close();
-                if (SystemClock.elapsedRealtime() - began > MINUTE) nap = 3000;
-                synchronized (this) { if (!stop) try { wait(nap); } catch (InterruptedException e) { return; } }
-                nap = Math.min(nap * 2, 4 * MINUTE);
+                if (up() - began > MINUTE) nap = 3000;
+                if (nap < 20000) wire.least(nap + 30000);                        // after a few tries it sleeps on, and goes on at the next sign of life
+                synchronized (this) { if (!stop && !soon) try { wait(nap); } catch (InterruptedException e) { return; } }
+                nap = soon ? 3000 : Math.min(nap * 2, 4 * MINUTE);
+                soon = false;
             }
         }
 
+        /** Once all lines are known to be alive, the phone may go back to sleep. */
+        @Override public void alive() {
+            synchronized (ears) { for (Ear e : ears.values()) if (!e.line.fine()) return; }
+            wire.done();
+        }
+
         @Override public void heard(String text) {
-            brief.acquire(20000);
+            news.least(20000);
             final JSONObject d;
             try { d = new JSONObject(text); } catch (JSONException e) { return; }
             final String type = d.optString("type");
             if ("watch".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) watch(d.optLong("ms", 75000)); } });
             else if ("fix".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) fix(); } });
             else if ("calm".equals(type)) Call.over(Beacon.this);
-            else if ("mine".equals(type)) { if (deaf) line.poke(true); Call.news(Beacon.this, link, d); }
+            else if ("mine".equals(type)) { if (deaf) line.ask(true); Call.news(Beacon.this, link, d); }
             else {
                 boolean sos = "sos".equals(type);
                 if (sos && Note.known(Beacon.this, d, link)) return;
@@ -520,18 +570,22 @@ public final class Beacon extends Service implements LocationListener {
             }
         }
 
-        void hurry() { synchronized (this) { notifyAll(); } }
+        void hurry() { synchronized (this) { soon = true; notifyAll(); } }
         void hangUp() { stop = true; line.close(); hurry(); }
-        /** "Still there?" If no answer comes, the line has died without a word, and a new one is made. */
+        /** "Still there?" If no answer comes, the line has died without a word, and a new one is made. Until then the phone stays awake. */
         void poke() {
-            if (!line.isOpen()) { hurry(); return; }
+            wire.least(45000);
             final Wire.Line l = line;
-            l.poke(deaf);
-            hand.postDelayed(new Runnable() { @Override public void run() { l.giveUp(); } }, 15000);
+            if (!l.isOpen()) { hurry(); return; }
+            final int question = l.ask();
+            new Thread("ask") { @Override public void run() { l.ask(deaf); } }.start();   // on a dead line even this may take forever
+            hand.postDelayed(new Runnable() { @Override public void run() { l.giveUp(question); } }, 15000);
         }
+        /** The server knew of no line from here when it was asked at that time. */
+        void again(long asked) { if (line.isOpen() && line.openAt < asked) line.close(); hurry(); }
     }
 
-    private void hurry() { synchronized (ears) { for (Ear e : ears.values()) if (!e.line.isOpen()) e.hurry(); } }
+    private void poke() { synchronized (ears) { for (Ear e : ears.values()) e.poke(); } }
 
     /** Is at least one line to the server open, so that alerts can come in? */
     boolean hears() { synchronized (ears) { for (Ear e : ears.values()) if (e.line.isOpen()) return true; } return false; }
@@ -547,48 +601,34 @@ public final class Beacon extends Service implements LocationListener {
         @Override public void run() {
             motion.rest(up());
             reweigh();                                                           // a timed pause may be over
+            if (Main.front) watch(75000);                                        // satellites are being asked for the map anyway
             listen();
             check();
             boolean was = deaf;
             deaf = !Note.rings(Beacon.this);                                     // whoever sends an SOS sees whom it can't reach
-            if (deaf != was) synchronized (ears) { for (Ear e : ears.values()) e.poke(); }
+            if (deaf != was) poke();
             hand.postDelayed(this, MINUTE);
         }
     };
 
     /** Called every 12 minutes, even in deep sleep. */
     void tick() {
-        if (brief != null) brief.acquire(40000);
+        if (hand == null) return;
+        wire.least(45000);
         on(new Runnable() {
             @Override public void run() {
                 long now = System.currentTimeMillis();
                 motion.rest(up());
                 reweigh();
+                tuned = "";                                                      // asked for anew: what Android has quietly dropped would never come back
                 listen();
                 check();
                 // The motion sensor has felt nothing since the last position, so it still stands.
                 if (!held && motion.has && motion.sure && !motion.moving && stirSensor != null && motion.silence(up()) > 10 * MINUTE) report(now);
                 else flush();
-                synchronized (ears) { for (Ear e : ears.values()) e.poke(); }
+                poke();
                 Call.end(Beacon.this);
-                alarm();
             }
         });
-    }
-
-    private PendingIntent tickIntent() {
-        return PendingIntent.getBroadcast(this, 3, new Intent(this, Boot.class).setAction(Boot.TICK),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-    }
-
-    /** At the exact time: an ordinary alarm may come an hour late, and until then nobody knows if the line is alive. */
-    private void alarm() {
-        AlarmManager m = (AlarmManager) getSystemService(ALARM_SERVICE);
-        long at = SystemClock.elapsedRealtime() + TICK;
-        try {
-            m.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, tickIntent());
-        } catch (SecurityException e) {                                          // switched off for this app in Android's settings
-            m.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, tickIntent());
-        }
     }
 }

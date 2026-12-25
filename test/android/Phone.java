@@ -31,6 +31,13 @@ public class Phone {
         switch (what) {
             case "pass": Rig.pass(Long.parseLong(x)); break;
             case "clock": Rig.wall += Long.parseLong(x); break;
+            case "doze": Rig.doze = x.equals("on"); break;
+            case "saver": Rig.saver = Integer.parseInt(x); break;
+            case "refuse": Rig.refuse = x.equals("on"); break;
+            case "lose": AlarmManager.lose(); break;                               // the alarm is gone
+            case "job": if (Rig.job) new Again().onStartJob(null); else Rig.say("NOJOB"); break;
+            case "awake": Rig.say("AWAKE " + PowerManager.held()); break;
+            case "swipe": if (Beacon.self != null) Beacon.self.onTaskRemoved(null); break;
             case "late": Rig.late = Long.parseLong(x); break;
             case "location": { Rig.location = x.equals("on"); final android.location.LocationListener e = Rig.ear; if (e != null && !Rig.asked.isEmpty()) Rig.earHand.post(() -> { if (Rig.location) e.onProviderEnabled("gps"); else e.onProviderDisabled("gps"); }); break; }
             case "lock": Rig.locked = true; break;
@@ -55,6 +62,8 @@ public class Phone {
             case "screen": { Activity a = Activity.top; if (a == null || a.gone) { Rig.say("SCREEN none"); break; } StringBuilder s = new StringBuilder("SCREEN"); for (android.view.View v : ((android.view.ViewGroup) a.view).kids) if (v.vis == 0) s.append(" [").append(((android.widget.TextView) v).getText()).append("]"); Rig.say(s.toString()); break; }
             case "tap": { Activity a = Activity.top; android.view.View v = ((android.view.ViewGroup) a.view).kids.get(Integer.parseInt(x)); new Handler().post(() -> v.l.onClick(v)); break; }
             case "front": Main.front = Boolean.parseBoolean(x); break;
+            case "open": Main.front = true; Beacon.seen(c); break;                 // the app is opened, and later put away
+            case "shut": Main.front = false; break;
             case "take": Call.take(c, x); break;
             case "ok": Call.stop(c); break;
             case "page": Main.front = Boolean.parseBoolean(x); if (Call.state != Call.OFF) Note.mine(c); break;

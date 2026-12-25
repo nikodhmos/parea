@@ -660,6 +660,8 @@ function moving(r, m) {
   if (!l?.mv || m.fake || m.lost || m.mode !== 'precise' || r.now - l.ts > 90e3) return null;
   return r.ships.get(m.id) ? 'ship' : l.mv;
 }
+/** Known only by a cell tower: that is a district, not a house, and has to look like one. */
+const dim = (m) => m.mode === 'precise' && !m.fake && m.loc?.acc > 400;
 const MOVES = { walk: 'mvWalk', run: 'mvRun', bike: 'mvBike', car: 'mvCar', ship: 'mvShip' };
 
 function status(r, m, brief) {
@@ -670,6 +672,7 @@ function status(r, m, brief) {
   if (m.fake) return { text: t('byHand'), ic: 'hand' };
   const old = stale(r, m), p = r.places.find((x) => x.id === m.place);
   if (m.mode === 'approx') return old ? { text: t('lastRough', { t: since(l.ts, now) }), ic: 'clock' } : { text: t('roughHere'), ic: 'rough' };
+  if (dim(m)) return old ? { text: t('lastRough', { t: since(l.ts, now) }), ic: 'clock' } : { text: t('aboutHere', { d: far(l.acc) }), ic: 'rough' };
   const s = near(r, m);
   if (old) return { text: brief && (p || s) ? t('lastPlace', { p: p?.name || s }) : p || s ? t('lastAt', { p: p?.name || s, t: since(l.ts, now) }) : t('lastSignal', { t: since(l.ts, now) }), ic: 'clock' };
   const mv = moving(r, m);
@@ -786,7 +789,7 @@ function personPane(r, m) {
       ${mine ? html`<button class="mine" data-do="myPhoto" aria-label="${t('photoMine')}">${face(m, 'mid')}<i>${icon('camera')}</i></button>` : face(m, 'mid')}
       <div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}</p></div>
       ${!mine && m.mode === 'precise' && !m.fake && html`<button class="round flat${ui.fixing ? ' spin' : ''}" data-do="refresh" data-id="${m.id}" aria-label="${t('refreshOne')}">${icon('refresh')}</button>`}</div>
-    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t(m.lost === 'off' ? 'lostOff' : m.lost ? 'lostSignal' : 'staleWhy')}</span></p>`}
+    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver' }[m.lost] || (m.lost ? 'lostSignal' : 'staleWhy'))}</span></p>`}
     ${l && !m.fake && html`<dl class="facts">
       ${s.ic !== 'pin' && !old && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m))}
       ${!mine && me && fact(t('distance'), far(dist(me, l)))}
@@ -928,7 +931,7 @@ function sosNote(r) {
   if (q && r.me?.sos) return note('ending', [t('sosEnding')], 'sosEnd', t('sosEnd'));
   if (!(r.me?.sos || (r.seat.demo && mine?.sos))) return '';
   const all = others(r), saw = all.filter((m) => r.me.saw?.includes(m.id)), rings = all.filter((m) => r.me.rang?.includes(m.id) && !saw.includes(m)), rest = all.filter((m) => !saw.includes(m) && !rings.includes(m)), names = (l) => l.map((m) => m.name).join(', ');
-  const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t(mine.lost === 'off' ? 'sosOldOff' : 'sosOld', { t: since(l.ts, r.now) }) : t(vague() ? 'sosVague' : 'sosSee');
+  const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t({ off: 'sosOldOff', saver: 'sosOldSaver' }[mine.lost] || 'sosOld', { t: since(l.ts, r.now) }) : t(vague() ? 'sosVague' : 'sosSee');
   return note('on', [!all.length ? t('sosAlone') : saw.length ? t('sosSaw', { n: names(saw) }) : rings.length ? t('sosUnseen') : t('sosNobody'), rings.length ? t('sosRings', { n: names(rings) }) : '', (saw.length || rings.length) && rest.length ? t('sosWait', { n: names(rest) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'));
 }
 
@@ -940,7 +943,7 @@ function drawMap(r, dark) {
     const afloat = m.loc?.mv && view?.afloat(l);
     if (typeof afloat === 'boolean' && r.ships.get(m.id) !== afloat) { r.ships.set(m.id, afloat); later(); }
     const mv = m.sos ? null : moving(r, m), age = m.fake ? 0 : r.now - l.ts - (own && l === geo.seen ? r.skew : 0), old = !!m.lost || age > STALE, mood = r.moods.get(m.id);
-    return { id: m.id, name: m.name, color: m.color, photo: m.photo, lat: l.lat, lon: l.lon, acc: l.acc, me: own, sos: m.sos, rough: mode === 'approx', old, mv, at: mode === 'precise' ? r.places.find((x) => x.id === m.place) : null,
+    return { id: m.id, name: m.name, color: m.color, photo: m.photo, lat: l.lat, lon: l.lon, acc: l.acc, me: own, sos: m.sos, rough: mode === 'approx' || dim({ ...m, loc: l, mode }), old, mv, at: mode === 'precise' ? r.places.find((x) => x.id === m.place) : null,
       say: bubble(r, m), mood: mood?.until > Date.now() ? mood : null,
       tag: `${own ? t('me') : m.name}${age > 90e3 ? ` · ${ago(l.ts, r.now)}` : mv && !own ? ` · ${fast(l.spd || 0)}` : ''}` };
   }).filter(Boolean);

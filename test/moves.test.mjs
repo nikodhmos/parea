@@ -1,10 +1,11 @@
 // Standing still, walking, cycling, driving: what friends see, against where somebody really was.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MIN } from './cloud.mjs';
+import { Cloud, crew, at, clock, MIN } from './cloud.mjs';
 import { Day, HOME, spot } from './walks.mjs';
 import { live, worst, told } from './live.mjs';
 import { steady } from '../public/steady.js';
+import { segments, visits } from '../public/geo.js';
 
 const HOUSE = ['Σπίτι', HOME, 100], CASES = [['app', true], ['app', false], ['page', true], ['mute', true], ['tracks', true]];
 const share = (saw, f) => saw.filter(f).length / Math.max(1, saw.length);
@@ -49,6 +50,55 @@ test('a browser that never tells a speed: they are still seen to move, and how',
     assert.ok(how === 'walk' ? wheels <= 0.02 : how === 'car' ? wheels >= 0.9 : true, `${Math.round(wheels * 100)}% on wheels: ${say}`);
     assert.ok(worst(way, 0.95) <= 40 + 8 * kmh / 3.6, `off the road: ${say}`);
     assert.deepEqual(r.story.map((s) => s.kind), ['stop', 'trip', 'stop'], `history: ${say}`);
+  }
+});
+
+test('a phone without satellites goes along: friends see where it is, and not the place it left', async () => {
+  for (const [how, m, kmh] of [['car', 9000, 45], ['car', 20000, 80], ['bike', 5000, 18]]) for (const seed of [1, 2, 3, 4]) {
+    const day = new Day(seed).stay(1800).go(how, m, kmh, { straight: true }).stay(2700), r = await live(day, 'blind', { seed, places: [HOUSE] });
+    const way = during(r, day.legs[1], 240), after = r.saw.filter((s) => s.t > day.legs[1].to + 420), say = `${how} ${kmh} ${seed} ${JSON.stringify(told(r))}`;
+    assert.ok(worst(way, 0.5) <= 600 + 20 * kmh / 3.6 && worst(way, 0.9) <= 700 + 110 * kmh / 3.6, `on the way: ${worst(way, 0.5)}, ${worst(way, 0.9)} m: ${say}`);   // it has no wifi either for up to two and a half minutes
+    assert.ok(worst(after, 0.9) <= 560, `seven minutes after they got there: ${worst(after, 0.9)} m: ${say}`);
+    assert.ok(r.news.some((n) => n.type === 'leave' && n.t > day.legs[1].from - 60 && n.t < day.legs[1].from + 420), `left home: ${say}`);
+    assert.ok(r.story.some((s) => s.kind === 'trip'), `a trip in the history: ${say}`);
+  }
+});
+
+test('the same out in the country, where only cell towers know anything: roughly there, and not still at home', async () => {
+  for (const seed of [1, 2, 3, 4]) {
+    const day = new Day(seed).stay(1800).go('car', 30000, 80, { straight: true }).stay(3600), r = await live(day, 'blind', { seed, places: [HOUSE], towers: true });
+    const way = during(r, day.legs[1], 420), after = r.saw.filter((s) => s.t > day.legs[1].to + 300), say = `${seed} ${JSON.stringify(told(r))}`;
+    assert.ok(worst(way, 0.9) <= 4500 + 60 * 80 / 3.6, `on the way: ${say}`);
+    assert.ok(worst(after) <= 3000, `there: ${say}`);
+    assert.ok(after.every((s) => s.m.loc.acc >= 1000), 'and it says how rough that is');
+    assert.ok(r.news.filter((n) => n.type === 'leave').length <= 1 && !r.news.some((n) => n.type === 'arrive' && n.t > 300), `news: ${say}`);
+  }
+});
+
+test('at home without satellites for two hours, also with nothing but cell towers: nobody moves', async () => {
+  for (const seed of [1, 2, 3, 4, 5, 6]) for (const towers of [false, true]) {
+    const r = await live(new Day(seed).stay(2 * 3600), 'blind', { seed, places: [HOUSE], towers }), calm = r.saw.filter((s) => s.t > 1500), say = `${towers ? 'towers' : 'wifi'} ${seed} ${JSON.stringify(told(r))}`;
+    assert.ok(share(calm, (s) => s.m.loc?.mv) === 0, `moves while sitting: ${say}`);
+    if (!towers) assert.ok(worst(calm, 0.85) <= 60, `away from where they are: ${say}`);   // four of ten positions are wrong here
+    assert.deepEqual(r.news.filter((n) => n.t > 300), [], `news about nothing: ${say}`);
+    assert.ok(r.story.filter((s) => s.kind === 'trip').length === 0, `history: ${say}`);
+  }
+});
+
+test('an iPhone that only knows its cell tower, 40 km away: it is not at home', () => {
+  const s = {}, home = { lat: 39.36, lon: 22.94, acc: 20, spd: null }, T = 1.8e12;
+  steady(s, { ...home, ts: T }, 'rare');
+  const far = steady(s, { lat: 39.7, lon: 22.7, acc: 1414, spd: null, ts: T + 60 * MIN }, 'rare');
+  assert.deepEqual([far.lat, far.acc], [39.7, 1414]);
+  const back = steady(s, { ...home, ts: T + 120 * MIN }, 'rare');
+  assert.equal(back.lat, 39.36);
+  const vague = steady(s, { lat: 39.365, lon: 22.945, acc: 1414, spd: null, ts: T + 150 * MIN }, 'rare');
+  assert.equal(vague.lat, 39.36, 'a tower next door says nothing new');
+  for (const from of ['rare', 'app', 'page']) {
+    const q = {};
+    steady(q, { lat: 39.37, lon: 22.95, acc: 1414, spd: null, ts: T }, from);
+    const sharp = steady(q, { ...home, ts: T + MIN }, from);
+    assert.ok(sharp.lat === 39.36 && sharp.acc <= 100, `${from}: as soon as the street is known it is the street`);
   }
 });
 
@@ -117,4 +167,59 @@ test('the page is opened after an hour, and the phone first says where it was an
   assert.ok(away(o, 2403, 1497) < 30, `${Math.round(away(o, 2403, 1497))} m from where they are`);
   const later = go(s, Array.from({ length: 4 }, (_, i) => [3720 + i, 2290, 1420, 30, 1.5]), 'page');   // and an echo between the walls does not take them away again
   assert.ok(away(later, 2403, 1497) < 30, `${Math.round(away(later, 2403, 1497))} m`);
+});
+
+// ───────────── the same person from two sides: the app in the background, and a page that is open ─────────────
+
+/** Nikos has the Android app and at the same time a page open, on that phone or on a computer. */
+async function both() {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link();
+  await nikos.listen();
+  const app = (lat, lon, acc, spd) => nikos.report({ _type: 'location', lat, lon, acc, tst: clock() / 1000, ...(spd !== undefined && { vel: spd * 3.6 }) }), wrong = (lat, lon) => { const { loc } = anna.sees(nikos); return Math.hypot((loc.lat - lat) * 110540, (loc.lon - lon) * 86091); };
+  return { cloud, anna, nikos, app, wrong };
+}
+
+test('the background app has not noticed that its phone is gone from the table, but the page on that phone sees satellites: friends see them walk', async () => {
+  const { cloud, anna, nikos, app, wrong } = await both();
+  for (let i = 0; i < 6; i++) { await app(39.36, 22.94, 9); await cloud.pass(5 * MIN); }
+  let seen = 0;
+  for (let t = 0; t < 500; t++) {
+    const lat = 39.36 + t * 1.3 / 110540;
+    await nikos.say('loc', at(lat, 22.94, { acc: 6, spd: 1.3 }));
+    if (t % 240 === 120) await app(39.36, 22.94, 9);                      // "nothing has moved me"
+    await cloud.pass(1000);
+    if (t > 60 && wrong(lat, 22.94) < 60) seen++;
+  }
+  assert.ok(seen > 380, `right for ${seen} of 440 seconds`);
+  assert.equal(anna.sees(nikos).loc.mv, 'walk');
+});
+
+test('a computer at home, signed in as the same person, does not hold them back or pull them there', async () => {
+  const { cloud, nikos, app, wrong } = await both();
+  for (let i = 0; i < 6; i++) { await app(39.36, 22.94, 9, 0); await nikos.say('loc', at(39.3601, 22.9402, { acc: 35 })); await cloud.pass(5 * MIN); }
+  let bad = 0;
+  for (let t = 0; t < 1500; t++) {
+    const lat = 39.36 + Math.min(t, 900) * 1.3 / 110540;                   // a quarter of an hour on foot, and ten minutes there
+    if (t % 10 === 0 && (t < 960 || t % 540 === 0)) await app(lat, 22.94, 6, t < 900 ? 1.3 : 0);
+    if (t % 5 === 0) await nikos.say('loc', at(39.3601 + (t % 3) * 1e-5, 22.9402, { acc: 35 }));
+    await cloud.pass(1000);
+    if (t > 60 && wrong(lat, 22.94) > 60) bad++;
+  }
+  assert.equal(bad, 0, `wrong for ${bad} seconds`);
+});
+
+test('both see the same walk: one way, not two', async () => {
+  const { cloud, anna, nikos, app, wrong } = await both();
+  for (let t = 0; t < 1800; t++) {
+    const lat = 39.36 + Math.max(0, Math.min(t - 600, 600)) * 1.3 / 110540, v = t > 600 && t < 1200 ? 1.3 : 0;
+    if (t % 10 === 3) await app(lat, 22.94, 7, v);
+    await nikos.say('loc', at(lat, 22.94, { acc: 6, spd: v, ts: clock() + (t % 10 === 3 ? 0 : -400) }));
+    await cloud.pass(1000);
+    if (t > 60) assert.ok(wrong(lat, 22.94) < 60, `${Math.round(wrong(lat, 22.94))} m off after ${t} s`);
+  }
+  await anna.say('route', { of: nikos.id });
+  const story = visits(segments(anna.last('route').pts, clock()), [], anna.sees(nikos));
+  assert.deepEqual(story.map((x) => x.kind), ['stop', 'trip', 'stop']);
+  near(story[1].m, 780, 60, 'metres');
 });

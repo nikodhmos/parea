@@ -35,8 +35,12 @@
     <string name="my_nobody">It hasn’t rung on a phone yet.</string>
     <string name="gps_off">Location is switched off. Friends see your last position.</string>
     <string name="gps_signal">No GPS signal. Friends see your last position.</string>
+    <string name="gps_saver">Battery saver hides your position when the screen is off. Friends see the last one.</string>
     <string name="my_gps_off">They only see your last position: switch the location on.</string>
     <string name="my_gps_signal">They only see your last position: there is no GPS signal.</string>
+    <string name="stopped">Parea has stopped</string>
+    <string name="stopped_why">Your friends can’t see where you are, and no SOS will ring here. Tap to go on.</string>
+    <string name="my_gps_saver">They only see your last position: switch the battery saver off.</string>
     <string name="saw_it">I’ve seen it</string>
     <string name="my_never">The SOS you pressed at %1$s never went out</string>
     <string name="my_never_why">There was no connection. If you still need help, send it again.</string>

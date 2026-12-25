@@ -26,7 +26,7 @@ export async function network(cloud, files) {
       net.sent.push({ at: clock(), url: req.url, body });
       const r = await cloud.fetch(req.url, { method: req.method, body, headers: { 'X-Sent': req.headers['x-sent'] || '' } });
       await cloud.settle();
-      res.writeHead(r.status, { 'Content-Type': 'application/json' });
+      res.writeHead(r.status, { 'Content-Type': 'application/json', ...(r.headers?.get('X-Line') && { 'X-Line': r.headers.get('X-Line') }) });
       return res.end(JSON.stringify(r.body));
     });
   });
@@ -36,6 +36,7 @@ export async function network(cloud, files) {
     if (!net.up) return sock.destroy();
     const r = await cloud.fetch(req.url, { headers: { Upgrade: 'websocket', 'X-Parea': req.headers['x-parea'] || '', ...(req.headers['sec-websocket-protocol'] && { 'Sec-WebSocket-Protocol': req.headers['sec-websocket-protocol'] }) } });
     if (!r.ws) return sock.end(`HTTP/1.1 ${r.status} No\r\n\r\n`);
+    sock.end_ = r.ws;
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')}\r\n${req.headers['sec-websocket-protocol'] ? 'Sec-WebSocket-Protocol: parea\r\n' : ''}\r\n`);
     const frame = (op, body) => !sock.hole && sock.write(Buffer.concat([body.length < 126 ? Buffer.from([0x80 | op, body.length]) : body.length < 65536 ? Buffer.from([0x80 | op, 126, body.length >> 8, body.length & 255]) : Buffer.from([0x80 | op, 127, 0, 0, 0, 0, body.length >>> 24, (body.length >> 16) & 255, (body.length >> 8) & 255, body.length & 255]), body]));
     const hear = (text) => frame(1, Buffer.from(text));
@@ -68,6 +69,8 @@ export async function network(cloud, files) {
   net.mend = () => { net.up = true; };
   /** The open connections go nowhere from now on, and neither side is told. New ones work. */
   net.swallow = () => { for (const s of net.socks) s.hole = true; };
+  /** The same, but the server has noticed. */
+  net.lose = () => { for (const s of net.socks) { s.hole = true; s.end_?.close(1006); } };
   net.close = () => { net.cut(); server.close(); server.closeAllConnections?.(); };
   return net;
 }

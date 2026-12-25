@@ -22,6 +22,17 @@ test('1. an old position says why it is old, in the list and on the person', nee
   assert.ok(await has(p, '#panel', /Η τοποθεσία είναι κλειστή στο κινητό/), await p.text('#panel'));
 });
 
+test('known only by its cell tower: the list and the map say roughly where, and not a house', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  await b.link(false);
+  await b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 1400, tst: clock() / 1000 });
+  const p = await open(net, { storage: seatOf(a) });
+  assert.ok(await has(p, '#panel', /Κάπου εδώ, σε 1,4 χλμ/), await p.text('#panel'));
+  await cloud.pass(5000);
+  await b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 20, tst: clock() / 1000 });
+  assert.ok(await until(async () => !/Κάπου εδώ/.test(await p.text('#panel'))));
+});
+
 test('2. during an SOS the screen says "exact", and that a pause waits for "I\'m OK"', need, async () => {
   const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
   const p = await open(net, { storage: seatOf(b) });

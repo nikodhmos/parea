@@ -1,12 +1,18 @@
 package gr.parea.app;
 
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.PowerManager;
+import android.os.SystemClock;
 
 /** After a reboot or an update, every few minutes while sharing, and when a button in one of our notices is pressed. */
 public final class Boot extends BroadcastReceiver {
     static final String TICK = "gr.parea.app.TICK", SOS = "gr.parea.app.SOS", STOP = "gr.parea.app.STOP", SAW = "gr.parea.app.SAW";
+    private static final long EVERY = 12 * 60000L;
+    private static volatile long next;                     // when the alarm is due; 0 in a process that has not set one yet
 
     @Override public void onReceive(Context c, Intent i) {
         String what = String.valueOf(i.getAction());
@@ -16,8 +22,41 @@ public final class Boot extends BroadcastReceiver {
             return;
         }
         if (what.equals(SAW)) { Note.saw(c, i); return; }
+        look(c);
+    }
+
+    /**
+     * Is everything still running? The next alarm is set before anything else
+     * is tried: whatever goes wrong this time, it goes on in a few minutes.
+     */
+    static void look(Context c) {
+        arm(c);
+        if (Store.links(c).isEmpty()) return;
         Beacon b = Beacon.self;
-        if (b != null) b.tick();
-        else if (!Store.links(c).isEmpty() && Store.always(c)) Beacon.start(c);
+        if (b != null) { b.tick(); return; }
+        PowerManager p = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        p.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parea:start").acquire(30000);   // or the phone falls asleep before the service is up
+        if (!Store.always(c) || !Beacon.start(c)) Note.stopped(c);
+    }
+
+    /** Android's own list of jobs has come by as well. If the alarm got lost, this is the way back. */
+    static void second(Context c) { if (Beacon.self == null || SystemClock.elapsedRealtime() > next + 3 * 60000L) look(c); }
+
+    /** Every 12 minutes, even in deep sleep, for as long as something is shared. */
+    static void arm(Context c) { arm(c, EVERY); }
+
+    /** At the exact time: an ordinary alarm may come an hour late, and until then nobody knows if the line is alive. */
+    static void arm(Context c, long in) {
+        AlarmManager m = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        PendingIntent tick = PendingIntent.getBroadcast(c, 3, new Intent(c, Boot.class).setAction(TICK), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        boolean on = !Store.links(c).isEmpty();
+        Again.arm(c, on);
+        if (!on) { m.cancel(tick); next = 0; return; }
+        long at = next = SystemClock.elapsedRealtime() + in;
+        try {
+            m.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, tick);
+        } catch (SecurityException e) {                                          // switched off for this app in Android's settings
+            m.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, tick);
+        }
     }
 }

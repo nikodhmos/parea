@@ -121,7 +121,7 @@ export class MapView {
     const z = [];
     if (!this.draft) for (const p of this.places) z.push(area(p, p.r, ink, 0.07));
     for (const p of this.people) {
-      if (p.rough) z.push(area(p, 1000, HUES[p.color], 0.16));
+      if (p.rough) z.push(area(p, Math.max(1000, Math.min(p.acc || 0, 3000)), HUES[p.color], 0.16));
       else if ((p.id === this.sel || p.me) && p.acc > 25) z.push(area(p, Math.min(p.acc, 3000), HUES[p.color], 0.12));
     }
     if (this.draft) z.push(area(this.draft, this.draft.r, ink, 0.14));

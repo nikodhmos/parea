@@ -88,12 +88,27 @@ final class Note {
     /** The notice that stays up while sharing. Its SOS button works on the locked screen too. */
     static Notification ongoing(Context c, String mood) {
         int text = "precise".equals(mood) ? R.string.sharing : "approx".equals(mood) ? R.string.rough : "hand".equals(mood) ? R.string.hand
-                : "off".equals(mood) ? R.string.gps_off : "signal".equals(mood) ? R.string.gps_signal : R.string.paused;
+                : "off".equals(mood) ? R.string.gps_off : "signal".equals(mood) ? R.string.gps_signal : "saver".equals(mood) ? R.string.gps_saver : R.string.paused;
         return builder(c, QUIET).setSmallIcon(R.drawable.ic_stat).setContentTitle(c.getString(R.string.app))
                 .setContentText(c.getString(text)).setContentIntent(open(c, "", 1)).addAction(button(c, Boot.SOS, R.string.sos))
                 .setOngoing(true).setShowWhen(false).setPriority(Notification.PRIORITY_LOW).setCategory(Notification.CATEGORY_SERVICE)
                 .setVisibility(Notification.VISIBILITY_PUBLIC).build();
     }
+
+    /**
+     * Android has stopped the app and does not let it start by itself. Without
+     * this, nobody would notice for hours: neither friends, who take the old
+     * position for a phone that is off, nor whoever carries it.
+     */
+    static void stopped(Context c) {
+        try {
+            channels(c);
+            manager(c).notify(4, builder(c, NEWS).setSmallIcon(R.drawable.ic_stat).setContentTitle(c.getString(R.string.stopped)).setContentText(c.getString(R.string.stopped_why))
+                    .setStyle(new Notification.BigTextStyle().bigText(c.getString(R.string.stopped_why))).setContentIntent(open(c, "", 1)).setAutoCancel(true).setOnlyAlertOnce(true)
+                    .setPriority(Notification.PRIORITY_HIGH).setColor(0xff2f5bea).build());
+        } catch (RuntimeException e) { /* not even that is allowed */ }
+    }
+    static void running(Context c) { manager(c).cancel(4); }
 
     // ───────── alerts from friends ─────────
 
@@ -141,6 +156,7 @@ final class Note {
         String type = d.optString("type"), tag = d.optString("tag", "news"), title = d.optString("title", "Parea"), body = d.optString("body");
         String url = d.optString("url").startsWith("/#") ? d.optString("url") : "";
         boolean sos = "sos".equals(type), drill = "drill".equals(type);         // a test: the same sound, once
+        if (!sos && !drill && twice(tag + "@" + d.optLong("ts"))) return false;
         if ("safe".equals(type)) {                                               // over: nothing may go on ringing
             String was = tag.replaceFirst("^safe-", "sos-");
             ringing.remove(was);
@@ -173,6 +189,16 @@ final class Note {
         return open(c, channel);
     }
 
+    /** After a broken connection the server sends again what may have got lost. What did arrive makes no second sound. */
+    private static boolean twice(String key) {
+        synchronized (heard) {
+            if (!heard.add(key)) return true;
+            if (heard.size() > 60) { java.util.Iterator<String> i = heard.iterator(); i.next(); i.remove(); }
+            return false;
+        }
+    }
+    private static final java.util.Set<String> heard = new java.util.LinkedHashSet<String>();
+
     private static final Map<String, Notification> ringing = new ConcurrentHashMap<String, Notification>();   // friends' SOS that make a sound here right now
 
     /** Stop the sound but leave the notice, so it can still be tapped. Not `seen` yet? Then it says so, and rings again in a while. */
@@ -200,7 +226,7 @@ final class Note {
                 String s = !Call.answered ? "" : Call.saw.length() > 0 ? c.getString(R.string.my_saw, Call.saw) : Call.got.length() > 0 ? c.getString(R.string.my_unseen) : c.getString(R.string.my_nobody);
                 if (Call.got.length() > 0) s += " " + c.getString(R.string.my_rings, Call.got);
                 if (Call.waiting.length() > 0 && Call.got.length() + Call.saw.length() > 0) s += " " + c.getString(R.string.my_waiting, Call.waiting);
-                if (Beacon.trouble != null) s += " " + c.getString("off".equals(Beacon.trouble) ? R.string.my_gps_off : R.string.my_gps_signal);
+                if (Beacon.trouble != null) s += " " + c.getString("off".equals(Beacon.trouble) ? R.string.my_gps_off : "saver".equals(Beacon.trouble) ? R.string.my_gps_saver : R.string.my_gps_signal);
                 else if (!Store.exact(c)) s += " " + c.getString(R.string.my_vague);
                 return new String[] { c.getString(R.string.my_on), s.trim() };
             default: return new String[] { "", "" };

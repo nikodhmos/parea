@@ -1,5 +1,6 @@
 package gr.parea.app;
 
+import android.os.SystemClock;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
@@ -7,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
@@ -22,13 +24,18 @@ final class Wire {
     /** The link was cancelled: sharing was switched off, or the person was removed. */
     static final class Gone extends IOException { }
 
-    interface Ear { void heard(String text); }
+    interface Ear {
+        void heard(String text);
+        /** The line is known to be alive: it has just been opened, or something came in. */
+        void alive();
+    }
 
     /** The HTTP status, or -1 when there was no connection, and what the server said. */
     static final class Answer {
         final int code;
         final String text;
-        Answer(int code, String text) { this.code = code; this.text = text; }
+        final boolean cut;                                 // the server has no open line from this phone
+        Answer(int code, String text, boolean cut) { this.code = code; this.text = text; this.cut = cut; }
     }
 
     static int post(String link, String json) { return send(link, json).code; }
@@ -57,28 +64,40 @@ final class Wire {
                 for (int n; (n = in.read(part)) > 0; ) if (said.size() < 65536) said.write(part, 0, n);   // to the end, so the connection can be reused
                 in.close();
             }
-            return new Answer(code, said.toString("UTF-8"));
+            return new Answer(code, said.toString("UTF-8"), "0".equals(c.getHeaderField("X-Line")));
         } catch (Exception e) {
             if (c != null) c.disconnect();
-            return new Answer(-1, "");
+            return new Answer(-1, "", false);
         }
     }
 
-    /** One WebSocket connection. Reads until it breaks; {@link #poke} asks if it is still alive. */
+    /** One WebSocket connection. Reads until it breaks; {@link #ask} finds out if it is still alive. */
     static final class Line {
         private final SecureRandom random = new SecureRandom();
         private volatile Socket socket;
         private volatile OutputStream out;
         private InputStream in;
-        private volatile long heardAt, askedAt;
+        private volatile int asked, answered;              // questions, and the last one that something came in after
+        private volatile boolean closed;
+        volatile long openAt;
 
         void open(String link, Ear ear) throws IOException {
             URL u = new URL(link);
             boolean secure = "https".equals(u.getProtocol());
             int port = u.getPort() > 0 ? u.getPort() : secure ? 443 : 80;
-            Socket plain = new Socket();
-            socket = plain;
-            plain.connect(new InetSocketAddress(u.getHost(), port), 15000);
+            Socket plain = null;
+            InetAddress[] all = InetAddress.getAllByName(u.getHost());
+            for (int i = 0; plain == null; i++) {                                // some networks have an address of a kind that leads nowhere
+                Socket s = new Socket();
+                socket = s;
+                try {
+                    s.connect(new InetSocketAddress(all[i], port), 10000);
+                    plain = s;
+                } catch (IOException e) {
+                    try { s.close(); } catch (IOException x) { /* was not open */ }
+                    if (closed || i + 1 >= Math.min(all.length, 4)) throw e;
+                }
+            }
             plain.setSoTimeout(20000);
             if (secure) {
                 SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
@@ -102,10 +121,11 @@ final class Wire {
             while (headerLine().length() > 0) { /* skip the rest of the header */ }
             if (status.contains(" 404") || status.contains(" 410")) throw new Gone();
             if (!status.contains(" 101")) throw new IOException(status);
-            heardAt = System.currentTimeMillis();
-            askedAt = 0;
-            out = o;
             s.setSoTimeout(0);
+            openAt = SystemClock.elapsedRealtime();
+            if (closed) throw new IOException("closed");
+            out = o;
+            ear.alive();
 
             ByteArrayOutputStream message = new ByteArrayOutputStream();
             while (true) {
@@ -120,7 +140,8 @@ final class Wire {
                     if (n < 0) throw new EOFException();
                     at += n;
                 }
-                heardAt = System.currentTimeMillis();
+                answered = asked;
+                ear.alive();
                 if (op == 8) {
                     int code = part.length > 1 ? ((part[0] & 255) << 8) | (part[1] & 255) : 0;
                     if (code == 4001) throw new Gone();
@@ -136,16 +157,15 @@ final class Wire {
             }
         }
 
-        /** Every few minutes: ask "still there?". The server also takes it as the moment to hand over what we missed. */
-        void poke(boolean deaf) {
-            if (out == null) return;
-            giveUp();
-            askedAt = System.currentTimeMillis();
-            say(deaf ? "{\"_type\":\"alive\",\"deaf\":true}" : "{\"_type\":\"alive\"}");
-        }
+        /** "Still there?" The server also takes it as the moment to hand over what we missed. Until it has said something, the line is not {@link #fine}. */
+        int ask() { return ++asked; }
+        void ask(boolean deaf) { say(deaf ? "{\"_type\":\"alive\",\"deaf\":true}" : "{\"_type\":\"alive\"}"); }
 
-        /** Hang up if the last question was never answered. */
-        void giveUp() { if (askedAt > 0 && heardAt < askedAt) close(); }
+        /** Nothing has come in since that question: hang up. The connection has died without a word. */
+        void giveUp(int question) { if (answered < question) close(); }
+
+        /** Open, and no question is waiting for an answer. */
+        boolean fine() { return out != null && answered >= asked; }
 
         /** Say something on the open line. False if it could not be handed over. */
         boolean say(String text) {
@@ -155,6 +175,7 @@ final class Wire {
         boolean isOpen() { return out != null; }
 
         void close() {
+            closed = true;
             out = null;
             Socket s = socket;
             if (s != null) try { s.close(); } catch (IOException e) { /* already closed */ }

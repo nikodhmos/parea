@@ -20,6 +20,15 @@ export const PHONES = {
       return f;
     };
   },
+  // the Android app in a bag on the bus, or with a receiver that is broken: no satellites, only what wifi and cell towers say
+  blind(day, radio) {
+    let awake = 240;
+    return (t, watched) => {
+      if (day.at(t).v > 0.5) awake = 240; else awake--;
+      const f = t % (awake > 0 ? 20 : watched ? 15 : 600) === 0 ? radio.wifi(t) : null;
+      return f && f.acc <= 3000 ? f : null;
+    };
+  },
   // a browser with the page open
   page(day, radio) {
     let last = null, sent = -99;
@@ -51,10 +60,10 @@ export const PHONES = {
 };
 
 /** Somebody lives through this day while a friend has the map open. Returns what the friend saw, every few seconds. */
-export async function live(day, kind, { seed = 1, watched = true, places = [], every = 5 } = {}) {
-  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), radio = new Radio(day, seed), start = clock();
+export async function live(day, kind, { seed = 1, watched = true, places = [], every = 5, towers = false } = {}) {
+  const native = kind === 'app' || kind === 'blind', cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), radio = new Radio(day, seed, towers), start = clock();
   for (const [name, at, r] of places) await anna.say('place', { name, icon: 'home', ...at, r });
-  if (kind !== 'page' && kind !== 'mute') { await nikos.link(kind === 'app'); if (kind === 'app') await nikos.listen(2); await nikos.close(); }
+  if (kind !== 'page' && kind !== 'mute') { await nikos.link(native); if (native) await nikos.listen(2); await nikos.close(); }
   const next = PHONES[kind](day, radio, radio.d), saw = [], from = anna.log.length;
   for (let t = 0; t < day.now; t++) {
     const f = next(t, watched);
@@ -63,7 +72,7 @@ export async function live(day, kind, { seed = 1, watched = true, places = [], e
       else await nikos.report({ _type: 'location', tst: clock() / 1000, lat: f.lat, lon: f.lon, acc: f.acc, ...(f.spd !== null && { vel: f.spd * 3.6 }) });
     }
     await cloud.pass(1000);
-    if (kind === 'app' && t % 600 === 0) await nikos.line.send('{"_type":"alive"}');
+    if (native && t % 600 === 0) await nikos.line.send('{"_type":"alive"}');
     if (t % every === every - 1) { const m = anna.sees(nikos); saw.push({ t, m, wrong: m.loc ? off(m.loc, day, t) : null, truth: day.at(t) }); }
   }
   await anna.say('route', { of: nikos.id });

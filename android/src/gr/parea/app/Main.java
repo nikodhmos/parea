@@ -80,6 +80,7 @@ public final class Main extends Activity {
         resumed = true;
         front = trusted;
         if (Call.state != Call.OFF) Note.mine(this);
+        Beacon.seen(this);
         changed();
     }
 

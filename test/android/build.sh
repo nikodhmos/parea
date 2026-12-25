@@ -17,7 +17,7 @@ javac -nowarn -cp out/mock.jar -d out/fake $(find fake -name '*.java')
 aapt package -f -m -J out/gen -M $APP/AndroidManifest.xml -S $APP/res -I "$RES"
 # The only change to the app's code: it asks the pretend phone for the time.
 for f in $APP/src/gr/parea/app/*.java; do
-  [ "$(basename $f)" = Main.java ] || sed -e 's/System\.currentTimeMillis()/android.os.Rig.now()/g' -e 's/bell\.wait(\(ms\))/android.os.Rig.nap(bell, \1)/' -e 's/ wait(nap)/ android.os.Rig.nap(this, nap)/' $f > out/src/$(basename $f)
+  [ "$(basename $f)" = Main.java ] || sed -e 's/System\.currentTimeMillis()/android.os.Rig.now()/g' -e 's/bell\.wait(\(ms\))/android.os.Rig.nap(bell, \1)/' -e 's/ wait(nap)/ android.os.Rig.nap(this, nap)/' -e 's/plain\.connect(/android.os.Rig.takes(3000); plain.connect(/' -e 's/OutputStream out = c\.getOutputStream()/android.os.Rig.takes(1200); OutputStream out = c.getOutputStream()/' $f > out/src/$(basename $f)
 done
 javac -nowarn -cp "out/fake:out/mock.jar:$JSON" -d out/app out/src/*.java out/gen/gr/parea/app/R.java Phone.java Main.java
 echo "$PWD/out/app:$PWD/out/fake:$PWD/out/mock.jar:$JSON"

@@ -124,7 +124,7 @@ export class Cloud {
   async fetch(path, { body, headers = {}, method } = {}) {
     const res = await worker.fetch(new Request(`https://parea.test${path}`, { method: method || (body === undefined ? 'GET' : 'POST'), headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) }), this.env);
     if (res.webSocket) return { status: 101, ws: res.webSocket };
-    return { status: res.status, body: await res.json().catch(() => null) };
+    return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };
   }
 
   every(ms, f) { const t = { at: clock() + ms, ms, f }; this.timers.push(t); return () => { this.timers = this.timers.filter((x) => x !== t); }; }

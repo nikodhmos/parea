@@ -8,8 +8,8 @@ const CODE = /^[2-9A-HJKMNP-TV-Z]{12}$/;
 const GID = /^[2-9A-HJKMNP-TV-Z]{6}$/;
 const STATUS = { badcode: 404, badticket: 404, full: 409, crowded: 409, locked: 429 };
 
-const json = (o, status = o.error ? STATUS[o.error] || 400 : 200) =>
-  new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+const json = (o, status = o.error ? STATUS[o.error] || 400 : 200, more) =>
+  new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...more } });
 
 const group = (env, gid) => env.GROUPS.get(env.GROUPS.idFromName(gid));
 
@@ -40,8 +40,8 @@ export default {
       if (!(post || line) || !GID.test(gid || '') || !/^[\w-]{24}$/.test(key || '')) return json({ error: 'nothing' }, 404);
       if (line) return group(env, gid).fetch(req);
       const body = await read(req);
-      const answer = await group(env, gid).track(key, body, +req.headers.get('X-Sent'));
-      return answer ? json(answer) : json({ error: 'nothing' }, 404);
+      const r = await group(env, gid).track(key, body, +req.headers.get('X-Sent'));
+      return r ? json(r.answer, 200, r.cut && { 'X-Line': '0' }) : json({ error: 'nothing' }, 404);
     }
 
     // iPhones keep Home Screen apps apart from Safari, so there the app's

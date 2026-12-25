@@ -46,6 +46,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density" />
 
         <service android:name=".Beacon" android:exported="false" android:foregroundServiceType="location" />
+        <service android:name=".Again" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <receiver android:name=".Boot" android:exported="false">
             <intent-filter>

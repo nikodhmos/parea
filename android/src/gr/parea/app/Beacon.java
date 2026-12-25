@@ -494,7 +494,13 @@ public final class Beacon extends Service implements LocationListener {
 
         void hurry() { synchronized (this) { notifyAll(); } }
         void hangUp() { stop = true; line.close(); hurry(); }
-        void poke() { if (line.isOpen()) line.poke(); else hurry(); }
+        /** "Still there?" If no answer comes, the line has died without a word, and a new one is made. */
+        void poke() {
+            if (!line.isOpen()) { hurry(); return; }
+            final Wire.Line l = line;
+            l.poke();
+            hand.postDelayed(new Runnable() { @Override public void run() { l.giveUp(); } }, 15000);
+        }
     }
 
     private void hurry() { synchronized (ears) { for (Ear e : ears.values()) if (!e.line.isOpen()) e.hurry(); } }
@@ -521,7 +527,7 @@ public final class Beacon extends Service implements LocationListener {
 
     /** Called every 12 minutes, even in deep sleep. */
     void tick() {
-        if (brief != null) brief.acquire(30000);
+        if (brief != null) brief.acquire(40000);
         on(new Runnable() {
             @Override public void run() {
                 long now = System.currentTimeMillis();
@@ -543,8 +549,14 @@ public final class Beacon extends Service implements LocationListener {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    /** At the exact time: an ordinary alarm may come an hour late, and until then nobody knows if the line is alive. */
     private void alarm() {
-        ((AlarmManager) getSystemService(ALARM_SERVICE)).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + TICK, tickIntent());
+        AlarmManager m = (AlarmManager) getSystemService(ALARM_SERVICE);
+        long at = SystemClock.elapsedRealtime() + TICK;
+        try {
+            m.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, tickIntent());
+        } catch (SecurityException e) {                                          // switched off for this app in Android's settings
+            m.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, tickIntent());
+        }
     }
 }

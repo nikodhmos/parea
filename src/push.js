@@ -78,7 +78,7 @@ async function identify(keys, origin, contact) {
 }
 
 /** Returns the delivery service's HTTP status; 404 or 410 means the phone is gone. */
-export async function sendPush(sub, message, { keys, contact, ttl = 3600, urgent = false }) {
+export async function sendPush(sub, message, { keys, contact, ttl = 3600, urgent = false, topic }) {
   const token = await identify(keys, new URL(sub.endpoint).origin, contact);
   const res = await fetch(sub.endpoint, {
     method: 'POST',
@@ -88,6 +88,7 @@ export async function sendPush(sub, message, { keys, contact, ttl = 3600, urgent
       'Content-Type': 'application/octet-stream',
       TTL: String(ttl),
       Urgency: urgent ? 'high' : 'normal',
+      ...(topic && { Topic: topic.slice(0, 32) }),                         // takes the place of an undelivered one on the same topic
     },
     body: await encrypt(sub, enc.encode(JSON.stringify(message))),
   });

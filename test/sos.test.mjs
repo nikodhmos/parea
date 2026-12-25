@@ -72,3 +72,90 @@ test('3. the same while an SOS is on: back to normal after "I\'m OK"', async () 
   await a.say('sos', { on: false });
   assert.equal(b.sees(a).mode, 'precise');
 });
+
+// ───────────── 4. an SOS rings on every phone that can be reached, now or later ─────────────
+
+const APP = 3;                                                             // the version of the Android app that these tests stand in for
+/** The Android app's side: it confirms an SOS as soon as it is on the screen. */
+const confirms = (p) => { p.onsos = (d) => p.line.send(JSON.stringify({ _type: 'got', of: d.of })); };
+
+test('4. a line that has been quiet for half an hour or more still gets the SOS, at once', async () => {
+  let missed = 0, late = 0;
+  for (const every of [30, 60, 90]) for (let k = 0; k < 10; k++) {
+    const [cloud, a, b] = await group('Α', 'Β');
+    await b.link();
+    await b.listen(APP);
+    await b.close();
+    confirms(b);
+    cloud.every(every * MIN, () => b.line.send('ping'));
+    await cloud.pass(3 * HOUR + (k * every * MIN) / 10);
+    const pressed = clock();
+    await a.say('sos', { on: true, loc: at(...HOME) });
+    await cloud.pass(3 * HOUR);
+    if (!b.rung.length) missed++; else if (b.rung[0].at - pressed > MIN) late++;
+  }
+  assert.deepEqual({ missed, late }, { missed: 0, late: 0 }, 'of 30');
+});
+
+test('4. a line that died without a word: the SOS arrives with the next one', async () => {
+  const [cloud, a, b] = await group('Α', 'Β');
+  await b.link();
+  await b.listen(APP);
+  await b.close();
+  b.line.wire.dead = true;
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  await cloud.pass(3 * HOUR);
+  assert.equal(b.rung.length, 0);
+  await b.listen(APP);
+  assert.equal(b.rung.length, 1);
+});
+
+test('4. a phone that was off for two hours rings when it is back, if the SOS is still on', async () => {
+  const [cloud, a, b] = await group('Α', 'Β');
+  await b.link();
+  await b.listen(APP);
+  await b.close();
+  b.line.close();
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  await cloud.pass(2 * HOUR);
+  await b.listen(APP);
+  assert.equal(b.rung.length, 1, 'nothing rings although the SOS is still on');
+  await a.say('sos', { on: false });
+  b.line.close();
+  await b.listen(APP);
+  assert.equal(b.rung.length, 1, 'and not again once it is over');
+});
+
+test('4. a sign of life is enough: whoever has not confirmed gets it again', async () => {
+  const [cloud, a, b] = await group('Α', 'Β');
+  await b.link();
+  await b.listen(APP);
+  await b.close();
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  await cloud.pass(11 * HOUR + 7 * MIN);
+  const n = b.rung.length;
+  await b.line.send(JSON.stringify({ _type: 'alive' }));
+  assert.equal(b.rung.length, n + 1);
+});
+
+test('4. an iPhone or a browser that was cut off with the app on the screen still gets the alert', async () => {
+  const [cloud, a, b] = await group('Α', 'Β');
+  await b.subscribe();
+  b.ws.wire.dead = true;                                                   // the server believes that they are looking at the app
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  await cloud.pass(MIN);
+  assert.ok(b.pushed.length > 0, 'no alert was sent');
+  assert.equal(b.pushed[0].type, 'sos');
+  assert.ok(b.pushed[0].ttl >= 12 * HOUR / 1000, `the alert is thrown away after ${b.pushed[0].ttl / 60} minutes if the phone is off`);
+});
+
+test('4. "is OK" takes the place of an SOS alert that is still on its way', async () => {
+  const [cloud, a, b] = await group('Α', 'Β');
+  await b.subscribe();
+  await b.close();
+  await a.say('sos', { on: true, loc: at(...HOME) });
+  await a.say('sos', { on: false });
+  const [sos, safe] = [b.pushed.find((p) => p.type === 'sos'), b.pushed.find((p) => p.type === 'safe')];
+  assert.ok(sos.topic && sos.topic === safe.topic, 'a phone that comes on later would hear of an SOS that is over');
+  assert.match(sos.topic, /^[A-Za-z0-9_-]{1,32}$/);
+});

@@ -11,7 +11,8 @@ const PHOTO = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
 const KEEP_ROUTE = DAY;          // routes are deleted after 24 hours
 const KEEP_EVENTS = 7 * DAY;     // the activity list after a week
 const KEEP_IDLE = 90 * DAY;      // a group nobody opens, after 90 days
-const KEEP_WAITING = HOUR;       // an alert for a phone that was out of reach
+const KEEP_WAITING = HOUR;       // an alert for a phone that was out of reach; an SOS waits as long as it is on
+const SOS_ENDS = 12 * HOUR;
 const SHARP = 150;               // metres: anything vaguer counts neither as an arrival nor for the route
 const MAX_MEMBERS = 30, MAX_PLACES = 40;
 
@@ -60,6 +61,7 @@ export class Group extends DurableObject {
     this.asked = new Map();    // when somebody last asked somebody where they are
     this.told = new Map();     // when someone last heard that their background sharing works
     this.said = new Map();     // the last message of each person, so a repeat is not a second one
+    this.cried = new Map();    // when an SOS last went out to somebody
   }
 
   load() {
@@ -224,8 +226,9 @@ export class Group extends DurableObject {
     this.sql.exec('DELETE FROM waiting WHERE ts < ?', Date.now() - KEEP_WAITING);
     for (const r of this.sql.exec('SELECT id, msg FROM waiting WHERE mid = ? ORDER BY id', m.id).toArray()) {
       try { server.send(r.msg); } catch { break; }
-      if (!(parse(r.msg)?.type === 'sos' && +req.headers.get('X-Parea') >= 2)) this.sql.exec('DELETE FROM waiting WHERE id = ?', r.id);
+      this.sql.exec('DELETE FROM waiting WHERE id = ?', r.id);
     }
+    this.catchUp(m, true);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -430,14 +433,31 @@ export class Group extends DurableObject {
     if (type !== 'battery' && Date.now() - ts < 15 * MIN) this.alert(type, m, data, data.to);
   }
 
-  /** Phones that have not confirmed an SOS get it again: after 15 seconds, then ever more slowly. */
-  async insist(from) {
-    const u = from.undo, now = Date.now();
+  /** Phones that have not confirmed an SOS get it again, for as long as it is on. */
+  insist(from) {
+    const u = from.undo, now = Date.now(), age = now - from.sos;
     if (!from.sos || !u?.next || u.next > now) return;
-    u.tries = (u.tries || 0) + 1;
-    u.next = u.tries < 5 ? now + 15e3 * 2 ** u.tries : 0;
+    u.next = now + (age < MIN ? 15e3 : age < 5 * MIN ? MIN : age < HOUR ? 5 * MIN : 15 * MIN);
     this.save(from);
     this.alert('sos', from, {}, null, u.got);
+  }
+
+  /** A phone is there: does it know about every SOS that is on? `fresh`: it has only just come on the line. */
+  catchUp(m, fresh) {
+    for (const from of this.members.values()) {
+      if (!from.sos || from === m || from.undo?.got?.includes(m.id)) continue;
+      if (!fresh && Date.now() - (this.cried.get(`${from.id}>${m.id}`) || 0) < 15e3) continue;
+      this.ring(m, this.message('sos', from, m, {}));
+    }
+  }
+
+  /** An alert in the words of the one who gets it. */
+  message(type, from, to, data) {
+    return {
+      ...words(to.lang, type, from.name, data), type, ts: type === 'sos' ? from.sos : Date.now(),
+      tag: `${type}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}`,
+      ...(type === 'sos' && { of: from.id }),
+    };
   }
 
   alert(type, from, data, only, not = []) {
@@ -447,11 +467,7 @@ export class Group extends DurableObject {
     let reached = 0;
     for (const to of this.members.values()) {
       if (to === from || (only && to.id !== only) || not.includes(to.id) || (pref && to.prefs[pref] === false)) continue;
-      const message = {
-        ...words(to.lang, type, from.name, data), type, ts: Date.now(),
-        tag: `${type}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}`,
-        ...(type === 'sos' && { of: from.id }),
-      };
+      const message = this.message(type, from, to, data);
       // The Android app hears it over its open line, or as soon as it is back.
       const looking = watching.some((a) => a.mid === to.id);
       if (to.ot && to.line && (type === 'sos' || !looking)) {
@@ -459,7 +475,8 @@ export class Group extends DurableObject {
         if (this.ring(to, message) && type !== 'sos') continue;
       }
       for (const [hash, s] of this.sessions) {
-        if (s.mid !== to.id || !s.push || watching.some((a) => a.hash === hash)) continue;
+        // "Is looking at the app" may be wrong: a phone that lost its signal can't say goodbye. An SOS goes out anyway.
+        if (s.mid !== to.id || !s.push || (type !== 'sos' && watching.some((a) => a.hash === hash))) continue;
         reached++;
         jobs.push(type === 'sos'
           ? this.stub(to.id, from).then((ack) => this.deliver(hash, s, { ...message, ack: { g: this.meta.gid, m: to.id, of: from.id, k: ack } }))
@@ -486,36 +503,42 @@ export class Group extends DurableObject {
     const u = (from.undo ??= { got: [] });
     if (u.got.includes(to)) return;
     u.got.push(to);
-    this.settle(to, `sos-${from.id}`);
     this.save(from);
     this.tell(from.id, { t: 'me', me: this.self(from) });
   }
 
   /**
    * True if the Android app is on the line right now; otherwise the alert waits
-   * for it. An SOS waits in any case, until that phone confirms it: a line can
-   * be dead without either side knowing yet.
+   * for it. An SOS also goes down a line that has been quiet for long: phones
+   * asleep say little, and a line can be dead without either side knowing yet.
+   * It is repeated until that phone confirms it, so it need not wait here.
    */
   ring(to, message) {
     const text = JSON.stringify(message), now = Date.now();
     let sent = 0;
+    if (message.type === 'sos') {
+      this.cried.set(`${message.of}>${to.id}`, now);
+      for (const ws of this.ctx.getWebSockets('bg:' + to.id)) try { ws.send(text); sent++; } catch { /* gone */ }
+      return sent > 0;
+    }
     for (const ws of this.ctx.getWebSockets('bg:' + to.id)) {
       const a = ws.deserializeAttachment(), heard = Math.max(a?.since || 0, +this.ctx.getWebSocketAutoResponseTimestamp(ws) || 0);
       if (now - heard > 15 * MIN) continue;
-      try { ws.send(text); sent = a.v; break; } catch { /* gone */ }
+      try { ws.send(text); sent = 1; break; } catch { /* gone */ }
     }
-    if (sent && !(message.type === 'sos' && sent >= 2)) return true;
+    if (sent) return true;
     this.settle(to.id, message.tag);
     this.sql.exec('INSERT INTO waiting (mid, ts, msg) VALUES (?, ?, ?)', to.id, now, text);
-    return !!sent;
+    return false;
   }
 
   /** That alert needs no more delivering to this person. */
   settle(mid, tag) { this.sql.exec("DELETE FROM waiting WHERE mid = ? AND json_extract(msg, '$.tag') = ?", mid, tag); }
 
   async deliver(hash, session, message) {
-    const urgent = message.type === 'sos' || message.type === 'nudge';
-    const status = await sendPush(session.push, message, { keys: parse(this.meta.keys), contact: this.meta.origin, urgent });
+    const urgent = ['sos', 'safe', 'nudge'].includes(message.type), sos = message.type === 'sos';
+    // A phone that is off gets it when it comes on, but never an SOS that has ended: "is OK" takes its place there.
+    const status = await sendPush(session.push, message, { keys: parse(this.meta.keys), contact: this.meta.origin, urgent, ...(sos && { ttl: SOS_ENDS / 1000 }), ...(message.tag.match(/^(sos|safe)-/) && { topic: message.tag.replace(/^safe-/, 'sos-') }) });
     if (status === 404 || status === 410) {
       session.push = null;
       this.sql.exec('UPDATE sessions SET push = NULL WHERE hash = ?', hash);
@@ -606,7 +629,7 @@ export class Group extends DurableObject {
         this.cast({ t: 'member', m: this.view(m) });
         this.tell(m.id, { t: 'me', me: this.self(m) });
       }
-      if (m.sos && m.sos < now - 12 * HOUR) this.calm(m); else this.insist(m);
+      if (m.sos && m.sos < now - SOS_ENDS) this.calm(m); else this.insist(m);
       this.sql.exec('DELETE FROM route WHERE mid = ? AND ts < ?', m.id, now - KEEP_ROUTE);
     }
     this.sql.exec('DELETE FROM events WHERE ts < ?', now - KEEP_EVENTS);
@@ -622,7 +645,6 @@ export class Group extends DurableObject {
     const u = m.undo;
     m.sos = 0;
     m.undo = null;
-    this.sql.exec("DELETE FROM waiting WHERE json_extract(msg, '$.tag') = ?", `sos-${m.id}`);   // nobody's phone rings for it any more
     for (const ws of this.ctx.getWebSockets('bg:' + m.id)) if (ws.deserializeAttachment()?.v >= 2) say(ws, { type: 'calm' });
     if (u?.mode === 'paused' && !(u.resume && u.resume <= Date.now())) Object.assign(m, { mode: 'paused', back: u.back, resume: u.resume, loc: null, spot: null, place: null });
     else if (u?.mode === 'approx' || (u?.mode === 'paused' && u.back === 'approx')) this.blur(m);
@@ -661,6 +683,11 @@ export class Group extends DurableObject {
       return { sos: m.sos || 0, got: rest.filter((x) => got.includes(x.id)).map((x) => x.name), wait: rest.filter((x) => !got.includes(x.id)).map((x) => x.name) };
     }
     if (kind === 'got') { this.got(m.id, this.members.get(body.of)); return []; }
+    if (kind === 'alive') {                                              // every 12 minutes, also in deep sleep
+      m.pinged = Date.now();
+      for (const ws of this.ctx.getWebSockets('bg:' + m.id)) try { ws.send('pong'); } catch { /* gone */ }
+    }
+    this.catchUp(m);
     if (kind === 'gps') {                                                // no position to send: friends hear why, and the last one keeps its time
       const why = ['off', 'signal'].includes(body.why) ? body.why : null;
       m.pinged = Date.now();

@@ -64,7 +64,7 @@ final class Wire {
         }
     }
 
-    /** One WebSocket connection. Reads until it breaks; {@link #poke} keeps it alive. */
+    /** One WebSocket connection. Reads until it breaks; {@link #poke} asks if it is still alive. */
     static final class Line {
         private final SecureRandom random = new SecureRandom();
         private volatile Socket socket;
@@ -136,13 +136,16 @@ final class Wire {
             }
         }
 
-        /** Every few minutes: ask "still there?", and hang up if the last question was never answered. */
+        /** Every few minutes: ask "still there?". The server also takes it as the moment to hand over what we missed. */
         void poke() {
             if (out == null) return;
-            if (askedAt > 0 && heardAt < askedAt) { close(); return; }
+            giveUp();
             askedAt = System.currentTimeMillis();
-            try { write(1, new byte[] { 'p', 'i', 'n', 'g' }); } catch (IOException e) { close(); }
+            say("{\"_type\":\"alive\"}");
         }
+
+        /** Hang up if the last question was never answered. */
+        void giveUp() { if (askedAt > 0 && heardAt < askedAt) close(); }
 
         /** Say something on the open line. False if it could not be handed over. */
         boolean say(String text) {

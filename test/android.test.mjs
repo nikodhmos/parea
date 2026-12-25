@@ -71,3 +71,24 @@ test('1. asleep at home with the location on: still "now", because nothing has m
   assert.ok(clock() - anna.sees(nikos).loc.ts < 13 * MIN);
   assert.ok(!anna.sees(nikos).lost);
 });
+
+// ───────────── 4. the line that an SOS comes in on is known to be alive ─────────────
+
+test('4. a sign of life every 12 minutes, even when Android puts ordinary alarms off by an hour', need, async () => {
+  const { net, p } = await pocket();
+  await p.do(`late ${50 * MIN}`);
+  await p.pass(12 * MIN, 5 * MIN);
+  const n = net.signs.length, from = clock();
+  await p.pass(3 * HOUR, 5 * MIN);
+  const gaps = [from, ...net.signs.slice(n)].map((t, i, all) => (i ? t - all[i - 1] : 0));
+  assert.ok(net.signs.length - n >= 13 && Math.max(...gaps) < 18 * MIN, `${net.signs.length - n} in three hours, up to ${Math.round(Math.max(...gaps) / MIN)} min apart`);
+});
+
+test('4. the line has died without a word: noticed at the next sign of life, and the SOS rings', need, async () => {
+  const { anna, net, p } = await pocket();
+  await p.pass(MIN);
+  net.swallow();
+  await anna.say('sos', { on: true, loc: at(...HOME) });
+  await p.pass(14 * MIN);
+  assert.ok(p.seen(/^NOTIFY sos-/).length, 'a quarter of an hour later it still has not rung');
+});

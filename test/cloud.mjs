@@ -201,7 +201,7 @@ export class Person {
   /** Alerts in the browser or on an iPhone's home screen. */
   async subscribe(name = this.seat.name || this.id) {
     const ecdh = crypto.createECDH('prime256v1'); ecdh.generateKeys();
-    const key = `${name}-${this.id}`;
+    const key = this.id;
     this.cloud.phones[key] = { name, ecdh, auth: crypto.randomBytes(16) };
     await this.say('push', { sub: { endpoint: `https://push.test/${key}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: this.cloud.phones[key].auth.toString('base64url') } } });
   }

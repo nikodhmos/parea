@@ -27,4 +27,8 @@
     <string name="my_got">Έφτασε σε: %1$s.</string>
     <string name="my_waiting">Δεν απάντησε ακόμα: %1$s.</string>
     <string name="my_nobody">Δεν έχει φτάσει ακόμα σε κινητό.</string>
+    <string name="gps_off">Η τοποθεσία είναι κλειστή. Βλέπουν την τελευταία σου θέση.</string>
+    <string name="gps_signal">Χωρίς σήμα GPS. Βλέπουν την τελευταία σου θέση.</string>
+    <string name="my_gps_off">Βλέπουν μόνο την τελευταία σου θέση: άνοιξε την τοποθεσία.</string>
+    <string name="my_gps_signal">Βλέπουν μόνο την τελευταία σου θέση: δεν υπάρχει σήμα GPS.</string>
 </resources>

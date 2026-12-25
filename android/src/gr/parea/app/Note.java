@@ -87,7 +87,8 @@ final class Note {
 
     /** The notice that stays up while sharing. Its SOS button works on the locked screen too. */
     static Notification ongoing(Context c, String mood) {
-        int text = "precise".equals(mood) ? R.string.sharing : "approx".equals(mood) ? R.string.rough : "hand".equals(mood) ? R.string.hand : R.string.paused;
+        int text = "precise".equals(mood) ? R.string.sharing : "approx".equals(mood) ? R.string.rough : "hand".equals(mood) ? R.string.hand
+                : "off".equals(mood) ? R.string.gps_off : "signal".equals(mood) ? R.string.gps_signal : R.string.paused;
         return builder(c, QUIET).setSmallIcon(R.drawable.ic_stat).setContentTitle(c.getString(R.string.app))
                 .setContentText(c.getString(text)).setContentIntent(open(c, "", 1)).addAction(button(c, Boot.SOS, "", R.string.sos))
                 .setOngoing(true).setShowWhen(false).setPriority(Notification.PRIORITY_LOW).setCategory(Notification.CATEGORY_SERVICE)
@@ -151,7 +152,9 @@ final class Note {
                     : new String[] { c.getString(R.string.my_not_yet), c.getString(R.string.my_not_yet_why) };
             case Call.ON:
                 String s = Call.got.length() > 0 ? c.getString(R.string.my_got, Call.got) : c.getString(R.string.my_nobody);
-                return new String[] { c.getString(R.string.my_on), Call.waiting.length() > 0 && Call.got.length() > 0 ? s + " " + c.getString(R.string.my_waiting, Call.waiting) : s };
+                if (Call.waiting.length() > 0 && Call.got.length() > 0) s += " " + c.getString(R.string.my_waiting, Call.waiting);
+                if (Beacon.trouble != null) s += " " + c.getString("off".equals(Beacon.trouble) ? R.string.my_gps_off : R.string.my_gps_signal);
+                return new String[] { c.getString(R.string.my_on), s };
             default: return new String[] { "", "" };
         }
     }

@@ -21,7 +21,7 @@ const TABLES = `
     id TEXT PRIMARY KEY, name TEXT, color TEXT, photo TEXT, lang TEXT, admin INTEGER, joined INTEGER,
     mode TEXT, back TEXT, resume INTEGER, loc TEXT, spot TEXT, place TEXT, exited TEXT,
     prefs TEXT, sos INTEGER, seen INTEGER, ot TEXT, line INTEGER, pinged INTEGER,
-    owner INTEGER, mayfake INTEGER, fake TEXT, undo TEXT);
+    owner INTEGER, mayfake INTEGER, fake TEXT, undo TEXT, lost TEXT);
   CREATE TABLE sessions (hash TEXT PRIMARY KEY, mid TEXT, at INTEGER, push TEXT);
   CREATE TABLE tickets (hash TEXT PRIMARY KEY, mid TEXT, expires INTEGER);
   CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, icon TEXT, lat REAL, lon REAL, r INTEGER, mid TEXT, at INTEGER);
@@ -32,9 +32,9 @@ const TABLES = `
 `;
 
 const COLUMNS = ['id', 'name', 'color', 'photo', 'lang', 'admin', 'joined', 'mode', 'back', 'resume', 'loc', 'spot',
-  'place', 'exited', 'prefs', 'sos', 'seen', 'ot', 'line', 'pinged', 'owner', 'mayfake', 'fake', 'undo'];
-const AS_JSON = new Set(['loc', 'spot', 'exited', 'prefs', 'fake', 'undo']);
-const SCHEMA = 2;
+  'place', 'exited', 'prefs', 'sos', 'seen', 'ot', 'line', 'pinged', 'owner', 'mayfake', 'fake', 'undo', 'lost'];
+const AS_JSON = new Set(['loc', 'spot', 'exited', 'prefs', 'fake', 'undo', 'lost']);
+const SCHEMA = 3;
 
 /** One group of friends: who is in it, where they are, their places and alerts. */
 export class Group extends DurableObject {
@@ -69,6 +69,9 @@ export class Group extends DurableObject {
     if (+(this.meta.schema || 1) < 2) {                                  // groups made by the first version
       for (const c of ['owner INTEGER', 'mayfake INTEGER', 'fake TEXT', 'undo TEXT']) this.sql.exec(`ALTER TABLE members ADD COLUMN ${c}`);
       this.sql.exec('CREATE TABLE IF NOT EXISTS misses (at INTEGER)');
+    }
+    if (+(this.meta.schema || 1) < 3) {
+      this.sql.exec('ALTER TABLE members ADD COLUMN lost TEXT');
       this.set('schema', SCHEMA);
     }
     for (const r of this.sql.exec('SELECT * FROM members')) {
@@ -118,7 +121,7 @@ export class Group extends DurableObject {
       color: taken.has(wish) ? COLORS.find((c) => !taken.has(c)) || wish : wish,
       photo: photo(who.photo), lang: who.lang === 'el' ? 'el' : 'en',
       mode: 'precise', back: null, resume: 0, loc: null, spot: null, place: null, exited: null,
-      prefs: {}, sos: 0, seen: Date.now(), ot: null, line: 0, pinged: 0, owner: 0, mayfake: 0, fake: null, undo: null,
+      prefs: {}, sos: 0, seen: Date.now(), ot: null, line: 0, pinged: 0, owner: 0, mayfake: 0, fake: null, undo: null, lost: null,
     };
     this.members.set(m.id, m);
     this.save(m);
@@ -282,7 +285,7 @@ export class Group extends DurableObject {
       return { ...this.card(m), loc: { lat: m.fake.lat, lon: m.fake.lon, acc: 10, ts: Date.now(), spd: null, hdg: null, bat: m.fake.bat ?? null, chg: null }, place: null, since: m.fake.at, fake: true };
     }
     return {
-      ...this.card(m), loc: hidden ? null : m.loc, place: hidden ? null : m.place, fake: false, ...this.stay(m),
+      ...this.card(m), loc: hidden ? null : m.loc, place: hidden ? null : m.place, fake: false, lost: (!hidden && m.lost?.why) || null, ...this.stay(m),
     };
   }
 
@@ -358,6 +361,7 @@ export class Group extends DurableObject {
       if (m.place && s0?.in) m.spot.in = s0.in;                          // moved about inside the same place
     }
     m.loc = loc;
+    if (m.lost && loc.ts > m.lost.at) m.lost = null;                    // an older one, sent late, doesn't mean that all is well
 
     const before = m.place;
     if (exact) {
@@ -367,7 +371,7 @@ export class Group extends DurableObject {
     const s = m.saved;
     if (!s || before !== m.place || loc.ts - s.ts > 30e3 || dist(s, loc) > 100) this.save(m);
 
-    this.cast({ t: 'loc', id: m.id, loc, place: m.place, bg: !!m.ot && !!m.pinged, ...this.stay(m) });
+    this.cast({ t: 'loc', id: m.id, loc, place: m.place, bg: !!m.ot && !!m.pinged, lost: m.lost?.why || null, ...this.stay(m) });
     if (loc.bat !== null && loc.bat <= 15 && !loc.chg && prev && (prev.bat === null || prev.bat > 15)) this.happen('battery', m, { bat: loc.bat }, loc.ts);
   }
 
@@ -656,11 +660,20 @@ export class Group extends DurableObject {
       return { sos: m.sos || 0, got: rest.filter((x) => got.includes(x.id)).map((x) => x.name), wait: rest.filter((x) => !got.includes(x.id)).map((x) => x.name) };
     }
     if (kind === 'got') { this.got(m.id, this.members.get(body.of)); return []; }
+    if (kind === 'gps') {                                                // no position to send: friends hear why, and the last one keeps its time
+      const why = ['off', 'signal'].includes(body.why) ? body.why : null;
+      m.pinged = Date.now();
+      if ((m.lost?.why || null) === why) return [];
+      m.lost = why && { why, at: Date.now() };
+      this.save(m);
+      this.cast({ t: 'member', m: this.view(m) });
+      return [];
+    }
     if (kind !== 'location') return [];
     const first = !m.pinged;
     this.locate(m, {
       lat: body.lat, lon: body.lon, acc: body.acc, hdg: body.cog, bat: body.batt,
-      ts: live ? Date.now() : body.tst * 1000 + off,
+      ts: live ? Date.now() - (num(body.age, 0, 600) ? body.age * 1000 : 0) : body.tst * 1000 + off,
       spd: num(body.vel, 0, 500) ? body.vel / 3.6 : undefined,
       chg: body.bs === 2 || body.bs === 3 ? true : body.bs === 1 ? false : undefined,
     }, true);

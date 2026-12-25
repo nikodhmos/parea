@@ -96,7 +96,7 @@ class Room {
         const m = this.members.get(d.id);
         if (!m) return;
         const went = m.place !== d.place || m.since !== d.since;
-        Object.assign(m, { loc: d.loc, place: d.place, since: d.since, off: d.off, bg: d.bg, fake: false });
+        Object.assign(m, { loc: d.loc, place: d.place, since: d.since, off: d.off, bg: d.bg, fake: false, lost: d.lost || null });
         if (ui.sel === d.id && this === room()) retrace(this, d.id, went);
       },
       member: () => {
@@ -558,12 +558,12 @@ function near(r, m) {
 }
 const streets = new Map();
 
-/** Nobody should mistake an old position for a live one. */
-const stale = (r, m) => !!m.loc && !m.fake && r.now - m.loc.ts > STALE;
+/** Nobody should mistake an old position for a live one. `lost`: their phone says it can't tell where it is. */
+const stale = (r, m) => !!m.loc && !m.fake && (!!m.lost || r.now - m.loc.ts > STALE);
 /** How they are moving right now: walk, run, bike, car or ship. */
 function moving(r, m) {
   const l = m.loc;
-  if (!l?.mv || m.fake || m.mode !== 'precise' || r.now - l.ts > 90e3) return null;
+  if (!l?.mv || m.fake || m.lost || m.mode !== 'precise' || r.now - l.ts > 90e3) return null;
   return r.ships.get(m.id) ? 'ship' : l.mv;
 }
 const MOVES = { walk: 'mvWalk', run: 'mvRun', bike: 'mvBike', car: 'mvCar', ship: 'mvShip' };
@@ -681,7 +681,7 @@ function personPane(r, m) {
       ${mine ? html`<button class="mine" data-do="myPhoto" aria-label="${t('photoMine')}">${face(m, 'mid')}<i>${icon('camera')}</i></button>` : face(m, 'mid')}
       <div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}</p></div>
       ${!mine && m.mode === 'precise' && !m.fake && html`<button class="round flat${ui.fixing ? ' spin' : ''}" data-do="refresh" data-id="${m.id}" aria-label="${t('refreshOne')}">${icon('refresh')}</button>`}</div>
-    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t('staleWhy')}</span></p>`}
+    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t(m.lost === 'off' ? 'lostOff' : m.lost ? 'lostSignal' : 'staleWhy')}</span></p>`}
     ${l && !m.fake && html`<dl class="facts">
       ${s.ic !== 'pin' && !old && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m))}
       ${!mine && me && fact(t('distance'), far(dist(me, l)))}
@@ -806,7 +806,7 @@ function sosNote(r) {
   if (q && r.me?.sos) return note('ending', [t('sosEnding')], 'sosEnd', t('sosEnd'));
   if (!(r.me?.sos || (r.seat.demo && mine?.sos))) return '';
   const all = others(r), got = all.filter((m) => r.me.rang?.includes(m.id)), rest = all.filter((m) => !got.includes(m)), names = (l) => l.map((m) => m.name).join(', ');
-  const l = mine?.loc, seen = !l ? t('sosBlind') : r.now - l.ts > 2 * MIN ? t('sosOld', { t: since(l.ts, r.now) }) : t('sosSee');
+  const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t(mine.lost === 'off' ? 'sosOldOff' : 'sosOld', { t: since(l.ts, r.now) }) : t('sosSee');
   return note('on', [!all.length ? t('sosAlone') : got.length ? t('sosGot', { n: names(got) }) : t('sosNobody'), got.length && rest.length ? t('sosWait', { n: names(rest) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'));
 }
 
@@ -817,7 +817,7 @@ function drawMap(r, dark) {
     if (!l || mode === 'paused') return null;
     const afloat = m.loc?.mv && view?.afloat(l);
     if (typeof afloat === 'boolean' && r.ships.get(m.id) !== afloat) { r.ships.set(m.id, afloat); later(); }
-    const mv = m.sos ? null : moving(r, m), age = m.fake ? 0 : r.now - l.ts - (own && l === geo.fix ? r.skew : 0), old = age > STALE, mood = r.moods.get(m.id);
+    const mv = m.sos ? null : moving(r, m), age = m.fake ? 0 : r.now - l.ts - (own && l === geo.fix ? r.skew : 0), old = !!m.lost || age > STALE, mood = r.moods.get(m.id);
     return { id: m.id, name: m.name, color: m.color, photo: m.photo, lat: l.lat, lon: l.lon, acc: l.acc, me: own, sos: m.sos, rough: mode === 'approx', old, mv, at: mode === 'precise' ? r.places.find((x) => x.id === m.place) : null,
       say: bubble(r, m), mood: mood?.until > Date.now() ? mood : null,
       tag: `${own ? t('me') : m.name}${age > 90e3 ? ` · ${ago(l.ts, r.now)}` : mv && !own ? ` · ${fast(l.spd || 0)}` : ''}` };

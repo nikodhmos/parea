@@ -67,6 +67,8 @@ public final class Beacon extends Service implements LocationListener {
     private volatile List<Link> links = new ArrayList<Link>();
     private boolean held, rough, asked;
     private String tuned = "", shown = "";
+    private volatile String told;                          // the trouble with the position that friends already know about
+    static volatile String trouble;                        // "off", "signal", or null: why this phone can't say where it is
     private long liveUntil, gpsAt, saidAt;
     private double saidLat, saidLon;
     private float speed = -1, course = -1;
@@ -115,6 +117,8 @@ public final class Beacon extends Service implements LocationListener {
                     new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), online);
         } catch (RuntimeException e) { online = null; }
         self = this;
+        motion.stir(System.currentTimeMillis());
+        motion.doubt(System.currentTimeMillis());
         alarm();
         hand.postDelayed(minute, MINUTE);
         Call.resume(this);
@@ -131,6 +135,7 @@ public final class Beacon extends Service implements LocationListener {
 
     @Override public void onDestroy() {
         self = null;
+        trouble = null;
         if (hand != null) {
             hand.removeCallbacksAndMessages(null);
             try { places.removeUpdates(this); } catch (RuntimeException e) { /* was not listening */ }
@@ -170,10 +175,19 @@ public final class Beacon extends Service implements LocationListener {
             }
             for (String u : urls) if (!ears.containsKey(u)) { Ear e = new Ear(u); ears.put(u, e); e.start(); }
         }
+        told = null;                                                             // a group that was paused may not know yet
+        reweigh();
+        listen();
+    }
+
+    /** While paused nobody was looking, so the old position means nothing any more. */
+    private void reweigh() {
         boolean was = held;
         weigh();
-        if (was && !held) motion.stir(System.currentTimeMillis());
-        listen();
+        if (!was || held) return;
+        long now = System.currentTimeMillis();
+        motion.doubt(now);
+        motion.stir(now);
     }
 
     /** Is there anyone to report to, and does anyone get more than a rough area? */
@@ -195,6 +209,7 @@ public final class Beacon extends Service implements LocationListener {
     private String mood() {
         long now = System.currentTimeMillis();
         String best = "paused";
+        if (trouble != null && !held) return trouble;
         for (Link l : links) {
             String how = how(l, now);
             if ("precise".equals(how)) return how;
@@ -206,7 +221,7 @@ public final class Beacon extends Service implements LocationListener {
     // ───────── where am I ─────────
 
     private final TriggerEventListener stirred = new TriggerEventListener() {
-        @Override public void onTrigger(TriggerEvent e) { on(new Runnable() { @Override public void run() { wake(); } }); }
+        @Override public void onTrigger(TriggerEvent e) { on(new Runnable() { @Override public void run() { motion.doubt(System.currentTimeMillis()); wake(); } }); }
     };
 
     private void wake() {
@@ -256,13 +271,48 @@ public final class Beacon extends Service implements LocationListener {
         speed = l.hasSpeed() ? l.getSpeed() : -1;
         course = l.hasBearing() ? l.getBearing() : -1;
         if (was != motion.moving) listen();
-        if (worth || asked) { asked = false; report(now); }
-        else if (live()) whisper(now);
+        if (!motion.sure) return;
+        long then = now - Math.max(0, age(l));                                   // when it was measured, not when we heard of it
+        if (worth || asked || told != null) { asked = false; report(then); check(); }
+        else if (live()) whisper(then);
     }
 
-    @Override public void onProviderEnabled(String p) { }
-    @Override public void onProviderDisabled(String p) { }
+    @Override public void onProviderEnabled(String p) { on(new Runnable() { @Override public void run() { tuned = ""; wake(); check(); } }); }
+    @Override public void onProviderDisabled(String p) { on(new Runnable() { @Override public void run() { check(); } }); }
     @Override public void onStatusChanged(String p, int status, Bundle extras) { }
+
+    /** Is the location switched on in Android's own settings? */
+    static boolean located(Context c) {
+        LocationManager m = (LocationManager) c.getSystemService(LOCATION_SERVICE);
+        try { return m.isProviderEnabled("gps") || m.isProviderEnabled("network"); } catch (RuntimeException e) { return true; }
+    }
+
+    /**
+     * Without a position friends must not take the last one for a new one. They
+     * hear what is wrong instead, and see the old position with its real time.
+     */
+    private void check() {
+        long now = System.currentTimeMillis();
+        boolean on = located(this);
+        if (!on) motion.doubt(now);
+        trouble = held ? null : !on ? "off" : motion.lost(now) > 2 * MINUTE ? "signal" : null;
+        String mood = mood();
+        if (!mood.equals(shown)) Note.manager(this).notify(1, Note.ongoing(this, shown = mood));
+        final String why = trouble;
+        if (why == null || why.equals(told)) return;                             // a new position says by itself that all is well
+        final List<String> to = new ArrayList<String>();
+        for (Link l : links) { String how = how(l, now); if ("precise".equals(how) || "approx".equals(how)) to.add(l.url); }
+        told = why;
+        brief.acquire(MINUTE);
+        try {
+            net.execute(new Runnable() {
+                @Override public void run() {
+                    for (String url : to) if (Wire.post(url, "{\"_type\":\"gps\",\"why\":\"" + why + "\"}") < 0) told = null;   // no connection: again in a minute
+                    rest();
+                }
+            });
+        } catch (RuntimeException e) { /* shutting down */ }
+    }
 
     /** Somebody has the map open. The first time that also means a fresh look around, even at rest. */
     private void watch(long ms) {
@@ -303,11 +353,12 @@ public final class Beacon extends Service implements LocationListener {
 
     // ───────── telling the group ─────────
 
-    private String pack(long now, boolean rough) {
+    /** `then` is when we were there. Over the open line the server needs the age, because it can't check this clock. */
+    private String pack(long then, boolean rough) {
         try {
             JSONObject o = new JSONObject();
             double[] at = rough ? Motion.coarse(motion.lat, motion.lon) : new double[] { motion.lat, motion.lon };
-            o.put("_type", "location").put("tid", "pa").put("tst", now / 1000.0);
+            o.put("_type", "location").put("tid", "pa").put("tst", then / 1000.0).put("age", Math.max(0, System.currentTimeMillis() - then) / 1000.0);
             o.put("lat", at[0]).put("lon", at[1]).put("acc", rough ? 1000 : Math.round(motion.acc));
             if (!rough && motion.moving && speed >= 0) o.put("vel", Math.round(speed * 36) / 10.0);
             if (!rough && motion.moving && course >= 0) o.put("cog", Math.round(course) % 360);
@@ -322,12 +373,14 @@ public final class Beacon extends Service implements LocationListener {
     }
 
     /** A position worth keeping: sent for certain, now or once there is a connection. */
-    private void report(long now) {
+    private void report(long then) {
+        final long now = System.currentTimeMillis();
         final Map<String, String> out = new LinkedHashMap<String, String>();
         for (Link l : links) {
             String how = how(l, now);
-            if ("precise".equals(how) || "approx".equals(how)) out.put(l.url, pack(now, "approx".equals(how)));
+            if ("precise".equals(how) || "approx".equals(how)) out.put(l.url, pack(then, "approx".equals(how)));
         }
+        told = null;
         motion.sent(now);
         saidAt = now;
         saidLat = motion.lat;
@@ -340,13 +393,14 @@ public final class Beacon extends Service implements LocationListener {
     }
 
     /** In between, for whoever is watching: over the open line, and lost if the line is. */
-    private void whisper(long now) {
+    private void whisper(long then) {
+        long now = System.currentTimeMillis();
         double moved = Motion.metres(motion.lat, motion.lon, saidLat, saidLon);
         if (now - saidAt < 900 || (moved < Math.max(2, motion.acc * 0.15) && now - saidAt < 5000)) return;
         saidAt = now;
         saidLat = motion.lat;
         saidLon = motion.lon;
-        final String json = pack(now, false);
+        final String json = pack(then, false);
         for (Link l : links) {
             final Ear e;
             synchronized (ears) { e = ears.get(l.url); }
@@ -458,10 +512,9 @@ public final class Beacon extends Service implements LocationListener {
     private final Runnable minute = new Runnable() {
         @Override public void run() {
             motion.rest(System.currentTimeMillis());
-            boolean was = held;
-            weigh();                                                             // a timed pause may be over
-            if (was && !held) motion.stir(System.currentTimeMillis());
+            reweigh();                                                           // a timed pause may be over
             listen();
+            check();
             hand.postDelayed(this, MINUTE);
         }
     };
@@ -473,10 +526,11 @@ public final class Beacon extends Service implements LocationListener {
             @Override public void run() {
                 long now = System.currentTimeMillis();
                 motion.rest(now);
-                weigh();
+                reweigh();
                 listen();
+                check();
                 // The motion sensor has felt nothing since the last position, so it still stands.
-                if (!held && motion.has && !motion.moving && stirSensor != null && motion.silence(now) > 10 * MINUTE) report(now);
+                if (!held && motion.has && motion.sure && !motion.moving && stirSensor != null && motion.silence(now) > 10 * MINUTE) report(now);
                 else flush();
                 synchronized (ears) { for (Ear e : ears.values()) e.poke(); }
                 alarm();

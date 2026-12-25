@@ -7,3 +7,4 @@ public/*.idsig
 # signing key: never in a public repo
 *.keystore
 *.jks
+test/android/out/

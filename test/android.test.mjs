@@ -1,0 +1,73 @@
+// The Android app's own code, on a pretend phone, against the real server code: npm run test:android
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { Cloud, crew, at, clock, MIN, HOUR } from './cloud.mjs';
+import { build, network, Phone } from './android/phone.mjs';
+
+const HOME = [39.36, 22.94];
+const classes = build();
+const need = { skip: classes ? false : 'needs Java and the Android library, see test/android/build.sh', timeout: 180000 };
+const open = [];
+after(async () => { for (const x of open) { await x.p.bin(); x.net.close(); } });
+
+/** Anna has the app open and looks; Nikos has an Android phone in his pocket that reports in the background. */
+async function pocket(options = {}) {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), net = await network(cloud), p = new Phone(classes, cloud, net, options);
+  await nikos.link();
+  await nikos.close();
+  open.push({ p, net });
+  await p.on();
+  await p.share({ url: nikos.url, ...options.share });
+  return { cloud, anna, nikos, net, p };
+}
+const positions = (net, from = 0) => net.sent.slice(from).filter((s) => [s.body].flat().some((d) => d?._type === 'location'));
+
+// ───────────── 1. an old position never goes out as a new one ─────────────
+
+test('1. location switched off, then an hour away: friends see the old place with its old time, and why', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(8 * MIN, () => HOME);
+  const last = clock();
+  assert.ok(anna.sees(nikos).loc.ts > last - 11 * MIN);
+  await p.do('location off');
+  for (let i = 0; i < 12; i++) { await p.do('stir'); await p.pass(5 * MIN); }
+  const seen = anna.sees(nikos);
+  assert.ok(seen.loc.ts <= last, `the position is ${Math.round((clock() - last) / MIN)} min old, but is shown as ${Math.round((clock() - seen.loc.ts) / MIN)} min old`);
+  assert.equal(seen.lost, 'off');
+});
+
+test('1. the same with an SOS on', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(8 * MIN, () => HOME);
+  const last = clock();
+  await p.do('location off');
+  await p.do('stir');
+  await p.do('widget');
+  await p.do('tap 3');
+  for (let i = 0; i < 8; i++) { await p.pass(5 * MIN); await p.do('stir'); }
+  const seen = anna.sees(nikos);
+  assert.ok(seen.sos, 'the SOS is on');
+  assert.ok(seen.loc.ts <= last, `an SOS shows a place from ${Math.round((clock() - last) / MIN)} min ago as ${Math.round((clock() - seen.loc.ts) / MIN)} min old`);
+  assert.equal(seen.lost, 'off');
+});
+
+test('1. the signal is lost on the road: the last point stays old', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(5 * MIN, (s) => [HOME[0] + s * 1.2e-4, HOME[1], 13]);
+  const last = clock();
+  await p.pass(40 * MIN);                                                  // a garage: not a single position, and nothing says "standing still"
+  const seen = anna.sees(nikos);
+  assert.ok(seen.loc.ts <= last, `shown as ${Math.round((clock() - seen.loc.ts) / MIN)} min old after 40 min without a signal`);
+  assert.equal(seen.lost, 'signal');
+  await p.walk(2 * MIN, () => [39.4, 22.9]);
+  assert.ok(Math.abs(anna.sees(nikos).loc.lat - 39.4) < 1e-4);
+  assert.equal(anna.sees(nikos).lost, null, 'and all is well once there is a position again');
+});
+
+test('1. asleep at home with the location on: still "now", because nothing has moved the phone', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.walk(8 * MIN, () => HOME);
+  await p.pass(3 * HOUR);
+  assert.ok(clock() - anna.sees(nikos).loc.ts < 13 * MIN);
+  assert.ok(!anna.sees(nikos).lost);
+});

@@ -727,6 +727,7 @@ function nextStep(r) {
   if (wants && geo.state === 'off') return card('locate', t('shareAsk'), t('shareWhy'), btn(t('shareOn'), 'geoOn', 'main'));
   if (wants && PHONE && vague() && sharing(r) === 'precise' && !(saved.later.exact > Date.now() - 3 * DAY)) return card('exact', t('vagueCard'), t(NATIVE ? 'vagueWhy' : IOS ? 'vagueIos' : 'vagueAndroid'), [NATIVE && btn(t('nbAllow'), 'nativeAsk', 'main', 'location'), btn(t('later'), 'later', '', 'exact')]);
   if (wants && IOS && r.mine?.slow && !(saved.later.slow > Date.now() - 7 * DAY)) return card('background', t('slowCard'), t('slowWhy'), btn(t('later'), 'later', '', 'slow'));
+  if (wants && IOS && r.mine?.move && r.me?.pinged && r.now - r.me.pinged > 20 * MIN && !(saved.later.shut > Date.now() - DAY / 4)) return card('background', t('shutCard'), t('shutWhy', { t: since(r.me.pinged, r.now) }), btn(t('later'), 'later', '', 'shut'));
   if (r.members.size < 2) return card('invite', t('alone'), t('aloneWhy'), btn(t('inviteBtn'), 'invite', 'main'));
   if (NATIVE && (phone().app || APP) < ui.latest && !(saved.later.app > Date.now() - DAY)) return card('download', t('newApp'), t('newAppWhy'), [html`<a class="btn main" href="${apk()}">${t('newAppBtn')}</a>`, btn(t('later'), 'later', '', 'app')]);
   if (wants && !bgOn(r) && !(saved.later.bg > Date.now() - (NATIVE ? DAY : 90 * DAY)) && PHONE) {
@@ -795,7 +796,7 @@ function personPane(r, m) {
       ${mine ? html`<button class="mine" data-do="myPhoto" aria-label="${t('photoMine')}">${face(m, 'mid')}<i>${icon('camera')}</i></button>` : face(m, 'mid')}
       <div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}</p></div>
       ${!mine && m.mode === 'precise' && !m.fake && html`<button class="round flat${ui.fixing ? ' spin' : ''}" data-do="refresh" data-id="${m.id}" aria-label="${t('refreshOne')}">${icon('refresh')}</button>`}</div>
-    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver', mock: 'lostMock' }[m.lost] || (m.lost ? 'lostSignal' : m.slow ? 'staleSlow' : 'staleWhy'))}</span></p>`}
+    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver', mock: 'lostMock' }[m.lost] || (m.lost ? 'lostSignal' : m.slow ? 'staleSlow' : m.move ? 'staleMove' : 'staleWhy'))}</span></p>`}
     ${l && !m.fake && html`<dl class="facts">
       ${s.ic !== 'pin' && !old && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m))}
       ${!mine && me && fact(t('distance'), far(dist(me, l)))}
@@ -1165,8 +1166,8 @@ const DIALOG = {
     }
     const step = (n, title, why, act) => html`<li><b>${title}</b>${why && html`<p>${why}</p>`}${act}</li>`;
     if (ANDROID) return html`${head(t('appGet'))}<p>${t('appWhy')}</p><ol class="steps">${step(1, t('appStep1'), t('appStep1Why'), html`<a class="btn main" href="/parea.apk" download="parea.apk">${icon('download')}${t('appDownload')}</a>`)}${step(2, t('appStep2'), t('appStep2Why'), ui.ticket && html`<a class="btn" href="parea://open?u=${encodeURIComponent(ui.ticket)}">${icon('play')}${t('appOpen')}</a>`)}</ol>`;
-    const on = r.me?.ot && r.me.pinged;
-    return html`${head(t('bgTitle'))}<p>${t('bgWhy')}</p>${on ? html`<p class="good">${icon('check')}${t('bgOk')}</p>` : ''}<ol class="steps">
+    const on = r.me?.ot && r.me.pinged, slow = r.mine?.slow;
+    return html`${head(t('bgTitle'))}<p>${t('bgWhy')}</p>${on ? (slow ? html`<p class="stale">${icon('clock')}<span>${t('bgSlow')}</span></p>` : html`<p class="good">${icon('check')}${t('bgOk')}</p>`) : ''}<ol class="steps">
       ${step(1, t('bg1'), '', html`<a class="btn" target="_blank" rel="noopener" href="https://apps.apple.com/app/id692424691">${icon('download')}App Store</a>`)}
       ${step(2, t('bg2'), t('bg2Why'), html`<button class="btn main" data-do="copyOt">${icon('copy')}${t(r.me?.ot && !ui.link ? 'bgNew' : 'bg2Btn')}</button>`)}${step(3, t('bg3'), t('bg3Ios'))}${step(4, t('bg4'), t('bg4Ios'))}${step(5, t('bgMove'), t('bgMoveWhy'))}${step(6, t('bg5'), t('bg5Why'))}</ol>
       <p class="hint">${t('bgPause')}</p>${r.me?.ot && html`<button class="btn wide quiet" data-do="otOff">${t('bgStop')}</button>`}`;
@@ -1192,7 +1193,7 @@ function oem(maker = '') {
   return html`${mine && html`<h3>${t('oemTitle')}</h3><p>${t('oemWhy')}</p>${steps(mine)}${APP >= 2 && html`<button class="btn wide" data-do="nativeAsk" data-v="app">${icon('gear')}${t('oemOpen')}</button>`}`}
     <details><summary>${t(mine ? 'oemOther' : 'oemTitle')}</summary>${['Xiaomi', 'Samsung', 'Huawei'].filter((b) => b !== mine).map((b) => html`<h3>${b}</h3>${steps(b)}`)}</details>`;
 }
-const bgLine = (r) => (NATIVE ? t(bgOn(r) ? 'nbIsOn' : 'nbRow') : r.me?.ot ? (r.me.pinged ? t('bgRowOn', { t: ago(r.me.pinged, r.now) }) : t('bgRowWait')) : t('bgRowOff'));
+const bgLine = (r) => (NATIVE ? t(bgOn(r) ? 'nbIsOn' : 'nbRow') : r.me?.ot ? (r.me.pinged ? t('bgRowOn', { t: since(r.me.pinged, r.now) }) : t('bgRowWait')) : t('bgRowOff'));
 const open = (name, opts) => { const r = room(); return dialog(() => (rooms.has(r?.seat.gid) || !r ? DIALOG[name](r) : ''), { cls: name, ...opts }); };
 
 let installer = null;
@@ -1396,6 +1397,7 @@ const ACT = {
   nativeAsk: (d) => NATIVE.ask(d.v),
   copyOt: async () => {
     if (ui.link) return copy(ui.link);
+    if (room().me?.ot && !(await confirmBox({ text: t('bgNewSure'), yes: t('bgNew'), no: t('cancel'), danger: true }))) return;
     room().send({ t: 'ot', on: true });
     for (let i = 0; i < 40 && !ui.link; i++) await new Promise((r) => setTimeout(r, 100));
     if (ui.link) copy(ui.link);

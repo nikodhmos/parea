@@ -16,6 +16,7 @@ const WORDS = {
     drill: (n) => [`SOS TEST from ${n}`, 'This is only a test. Nobody needs help.'],
     lapsed: (n) => [`${n}’s SOS ended by itself`, 'Twelve hours have passed and they didn’t press “I’m OK”. Find out how they are.'],
     lapsedMine: () => ['Your SOS ended by itself', 'It has been 12 hours. If you still need help, send it again.'],
+    shut: () => ['OwnTracks has stopped', 'Friends can’t see where you are. Open it once, then leave it without swiping it away.'],
   },
   el: {
     arrive: (n, d) => [`${n} έφτασε`, d.place],
@@ -29,6 +30,7 @@ const WORDS = {
     drill: (n) => [`ΔΟΚΙΜΗ SOS · ${n}`, 'Είναι μόνο δοκιμή. Δεν χρειάζεται βοήθεια.'],
     lapsed: (n) => [`Το SOS έκλεισε μόνο του · ${n}`, 'Πέρασαν 12 ώρες και δεν πάτησε «Είμαι καλά». Μάθε αν είναι εντάξει.'],
     lapsedMine: () => ['Το SOS σου έκλεισε μόνο του', 'Πέρασαν 12 ώρες. Αν χρειάζεσαι ακόμα βοήθεια, στείλε το ξανά.'],
+    shut: () => ['Το OwnTracks σταμάτησε', 'Οι φίλοι δεν βλέπουν πού είσαι. Άνοιξέ το μία φορά, και βγες χωρίς να το κλείσεις.'],
   },
 };
 

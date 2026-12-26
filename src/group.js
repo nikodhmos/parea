@@ -438,7 +438,7 @@ export class Group extends DurableObject {
   }
 
   card(m) {
-    return { id: m.id, name: m.name, color: m.color, photo: m.photo, admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: !!m.ot && !!m.pinged, days: this.days(m), ...(m.ot && !m.line && !(m.prefs.move === 1) && { slow: 1 }) };   // slow: OwnTracks, in a mode that says nothing for hours
+    return { id: m.id, name: m.name, color: m.color, photo: m.photo, admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: !!m.ot && !!m.pinged, days: this.days(m), ...(m.ot && !m.line && (m.prefs.move === 1 ? { move: 1 } : { slow: 1 })) };   // OwnTracks: every three minutes, or in a mode that says nothing for hours
   }
 
   /** For how many days somebody's route is kept. 0: not at all. */
@@ -684,6 +684,18 @@ export class Group extends DurableObject {
     else if (due && !due.set && !m.late) { due.set = 1; this.ctx.waitUntil(this.plan()); }
   }
 
+  /**
+   * When is it time to do something about an iPhone that has gone quiet? In its
+   * Move mode OwnTracks speaks up every three minutes. After a quarter of an
+   * hour without a word that is noted (`mute`), and if it goes on, somebody has
+   * swiped the app away: whoever carries it hears about it (`hush`), once.
+   */
+  hushed(m) {
+    const { move, mute = 0, hush = 0 } = m.prefs;
+    if (!m.ot || m.line || move !== 1 || !m.pinged || m.mode === 'paused' || m.fake) return Infinity;
+    return m.pinged > mute ? m.pinged + 15 * MIN : hush >= mute ? Infinity : Math.max(mute + 10 * MIN, hush + 6 * HOUR);
+  }
+
   /** A phone that says something every three minutes has to have said it twice. */
   dwell(m) { return m.prefs.move === 1 && m.ot && !m.line ? 2 * DWELL : DWELL; }
 
@@ -890,7 +902,7 @@ export class Group extends DurableObject {
   async deliver(hash, session, message) {
     const urgent = ['sos', 'safe', 'nudge', 'drill'].includes(message.type), sos = message.type === 'sos';
     // A phone that is off gets it when it comes on, but never an SOS that has ended: "is OK" takes its place there.
-    const status = await sendPush(session.push, message, { keys: parse(this.meta.keys), contact: this.meta.origin, urgent, ...(sos && { ttl: SOS_ENDS / 1000 }), ...(message.type === 'drill' && { ttl: 120 }), ...(message.tag.match(/^(sos|safe)-/) && { topic: message.tag.replace(/^safe-/, 'sos-') }) });
+    const status = await sendPush(session.push, message, { keys: parse(this.meta.keys), contact: this.meta.origin, urgent, ...(sos && { ttl: SOS_ENDS / 1000 }), ...(['drill', 'shut'].includes(message.type) && { ttl: 120 }), ...(message.tag.match(/^(sos|safe)-/) && { topic: message.tag.replace(/^safe-/, 'sos-') }) });
     if (status === 404 || status === 410) {
       session.push = null;
       this.sql.exec('UPDATE sessions SET push = NULL WHERE hash = ?', hash);
@@ -966,6 +978,7 @@ export class Group extends DurableObject {
       if (m.mode === 'paused' && m.resume) at.push(m.resume);
       if (m.sos) at.push(m.sos + SOS_ENDS + 1000, m.undo?.next || Infinity);
       if (m.due) at.push((m.due.at || m.due.ts) + this.dwell(m) + 1000);
+      at.push(this.hushed(m) + 1000);
       const t = this.sql.exec('SELECT ts FROM route WHERE mid = ? ORDER BY ts LIMIT 1', m.id).toArray()[0]?.ts;
       if (t) at.push(Math.max(t + (this.days(m) || 1) * DAY, now + 10 * MIN));   // in batches, at most ten minutes late
     }
@@ -996,6 +1009,10 @@ export class Group extends DurableObject {
         this.alert('lapsedMine', m, {}, m.id);
       } else this.insist(m);
       if (age(m.due, now) >= this.dwell(m)) { this.announce(m); this.save(m); }
+      if (this.hushed(m) <= now) {
+        if (m.pinged > (m.prefs.mute || 0)) m.prefs.mute = now; else { m.prefs.hush = now; this.alert('shut', m, {}, m.id); }
+        this.save(m);
+      }
       this.trim(m, now - (this.days(m) || 1) * DAY);
       if (m.loc && now - m.loc.ts > KEEP_EVENTS) {
         this.blank(m);
@@ -1088,12 +1105,12 @@ export class Group extends DurableObject {
       return [];
     }
     if (kind !== 'location') return [];
-    const first = !m.pinged, move = body.m === 2 ? 1 : 0;                 // OwnTracks tells in which mode it is; 2 is the one that reports every few minutes
+    const first = !m.pinged, silent = this.hushed(m) === Infinity, move = body.m === 2 ? 1 : 0;   // OwnTracks tells in which mode it is; 2 is the one that reports every few minutes
     const changed = !m.line && num(body.m, -1, 2) && (m.prefs.move || 0) !== move;
     if (changed) m.prefs.move = move;
     this.locate(m, {
       lat: body.lat, lon: body.lon, acc: body.acc, hdg: body.cog, bat: body.batt,
-      ts: live ? Date.now() - (num(body.age, 0, 600) ? body.age * 1000 : 0) : body.tst * 1000 + off,
+      ts: live ? Date.now() - (num(body.age, 0, 600) ? body.age * 1000 : 0) : (stillThere(body) || body.tst) * 1000 + off,
       spd: num(body.vel, 0, 500) ? body.vel / 3.6 : undefined,
       chg: body.bs === 2 || body.bs === 3 ? true : body.bs === 1 ? false : undefined,
     }, true);
@@ -1101,6 +1118,7 @@ export class Group extends DurableObject {
       this.save(m);
       this.cast({ t: 'member', m: this.view(m) });
     }
+    if (silent && this.hushed(m) < Infinity) this.ctx.waitUntil(this.plan());
     if (first || Date.now() - (this.told.get(m.id) || 0) > 20e3) {        // "last signal" in the settings
       this.told.set(m.id, Date.now());
       this.tell(m.id, { t: 'me', me: this.self(m) });
@@ -1128,6 +1146,9 @@ const today = () => Math.floor(Date.now() / DAY);                         // Clo
 const photo = (p) => (typeof p === 'string' && p.length <= 40000 && PHOTO.test(p) ? p : null);
 const say = (ws, msg) => { try { ws.send(JSON.stringify(msg)); } catch { /* closing */ } };
 const shut = (ws, code, why) => { try { ws.close(code, why); } catch { /* already closed */ } };
+
+/** An iPhone that lies still repeats its last position, with the time that had. It is there now: `created_at` is when it said so. */
+const stillThere = ({ tst, created_at: at, vel, motionactivities: feels }) => num(at, tst, Date.now() / 1000 + 300) && (Array.isArray(feels) ? feels.includes('stationary') : !(vel > 0)) && at;
 
 /** For how long has this been waiting to be told? */
 const age = (due, now) => (due ? now - (due.at || due.ts) : -1);

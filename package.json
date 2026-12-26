@@ -8,7 +8,7 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "node --test --no-warnings test/*.test.mjs",
-    "test:server": "node --test --no-warnings test/privacy.test.mjs test/rules.test.mjs test/line.test.mjs test/limits.test.mjs test/sos.test.mjs test/history.test.mjs test/places.test.mjs",
+    "test:server": "node --test --no-warnings test/privacy.test.mjs test/rules.test.mjs test/line.test.mjs test/limits.test.mjs test/sos.test.mjs test/history.test.mjs test/places.test.mjs test/iphone.test.mjs",
     "test:moves": "node --test --no-warnings test/moves.test.mjs",
     "test:android": "node --test --no-warnings test/android.test.mjs",
     "test:web": "node --test --no-warnings test/web.test.mjs test/map.test.mjs"

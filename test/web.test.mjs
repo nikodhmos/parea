@@ -581,17 +581,51 @@ test('an iPhone whose OwnTracks says nothing for hours: friends read why, and it
   const p = await open(net, { storage: seatOf(a) });
   await has(p, '#panel', /Νίκος/);
   await p.locator(`.person[data-id="${b.id}"]`).click();
-  assert.ok(await has(p, '#panel', /Αυτό το iPhone στέλνει μόνο όταν μετακινηθεί πάνω από 500 μέτρα/), await p.text('#panel'));
+  assert.ok(await has(p, '#panel', /Αυτό το iPhone στέλνει μόνο όταν μετακινηθεί πάνω από 500 μέτρα.*Move/s), await p.text('#panel'));
   const i = await open(net, { storage: seatOf(b, { geo: false }), agent: IPHONE, at: null });
   await i.evaluate(() => { window.__none = 1; });
   assert.ok(await has(i, '#panel', /Άννα/));
   await i.locator('[data-do=settings]').click();
   await i.locator('dialog [data-do=background]').click();
   assert.ok(await has(i, 'dialog', /Πάτα «Move» πάνω στον χάρτη του/), await i.text('dialog'));
+  assert.ok(/Μένει ένα βήμα/.test(await i.text('dialog')) && !/Δουλεύει/.test(await i.text('dialog')), `one report is not enough to say that it works: ${await i.text('dialog')}`);
   await b.report(fix(2));                                                  // tapped
+  assert.ok(await has(i, 'dialog', /Δουλεύει/), await i.text('dialog'));
+  assert.doesNotMatch(await i.text('dialog'), /Μένει ένα βήμα/);
   assert.equal(a.sees(b).slow, undefined);
   await cloud.pass(HOUR); await p.clock.fastForward(HOUR);
-  assert.ok(await has(p, '#panel', /Αυτή η θέση είναι παλιά/), 'in that mode an hour of silence means something else');
+  assert.ok(await has(p, '#panel', /έκλεισε το OwnTracks/), `in that mode an hour of silence means something else: ${await p.text('#panel')}`);
+});
+
+test('a new private link silences the OwnTracks that has the old one, so it is asked about first', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος'), fix = () => ({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 2 });
+  await b.link(false); await b.report(fix());
+  const i = await open(net, { storage: seatOf(b), agent: IPHONE }), setup = async () => { await i.locator('[data-do=settings]').click(); await i.locator('dialog [data-do=background]').click(); };
+  await cloud.pass(3 * MIN);
+  assert.ok(await has(i, '#panel', /Άννα/)); await i.locator('[data-do=settings]').click();
+  assert.ok(await has(i, 'dialog', /τελευταίο σήμα (πριν|τώρα)/), await i.text('dialog'));
+  await i.locator('dialog [data-do=background]').click();
+  await i.locator('[data-do=copyOt]').click();
+  assert.ok(await has(i, 'dialog[open]:last-of-type, dialog', /σταματάει να στέλνει/), 'it says what will happen');
+  await i.locator('dialog button', { hasText: 'Άκυρο' }).click(); await wait(300);
+  assert.equal((await b.report(fix())).status, 200, 'nothing has changed');
+  await i.locator('[data-do=copyOt]').click(); await i.locator('dialog button', { hasText: 'Φτιάξε νέο link' }).last().click();
+  assert.ok(await until(async () => (await b.report(fix())).status === 404), 'now the old one is worth nothing');
+  assert.ok(a.sees(b).loc);
+  assert.deepEqual(i.errors, []);
+});
+
+test('OwnTracks was swiped away: whoever opens Parea on that iPhone reads it, until it reports again', need, async () => {
+  const { cloud, net } = await world(), [, b] = await crew(cloud, 'Άννα', 'Νίκος'), fix = () => ({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 2 });
+  await b.link(false); await b.report(fix());
+  const p = await open(net, { storage: seatOf(b), agent: IPHONE });
+  assert.ok(await has(p, '#panel', /Άννα/));
+  await wait(300); assert.doesNotMatch(await p.text('#panel'), /σταμάτησε/);
+  await cloud.pass(50 * MIN); await p.clock.fastForward(50 * MIN);
+  assert.ok(await has(p, '.card', /Το OwnTracks σταμάτησε[\s\S]*χωρίς να το κλείσεις[\s\S]*πριν 50 λεπ\.(?!\.)/, 8000), await p.text('#panel'));
+  await b.report(fix());
+  assert.ok(await until(async () => !/σταμάτησε/.test(await p.text('#panel')), 8000), await p.text('#panel'));
+  assert.deepEqual(p.errors, []);
 });
 
 test('the owner of such an iPhone gets a card about it, and can put it off for a week', need, async () => {

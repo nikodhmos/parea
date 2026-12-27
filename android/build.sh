@@ -1,8 +1,12 @@
 #!/bin/sh
-# Builds public/parea.apk. On Ubuntu or Debian it needs only:
+# Builds public/parea.apk, the one that everybody is offered. To try a new one out first, without
+# telling anybody:  OUT=/somewhere/parea.apk ./build.sh
+# On Ubuntu or Debian it needs only:
 #   apt install default-jdk-headless aapt apksigner zipalign dalvik-exchange libandroid-23-java android-framework-res
 set -e
+[ -z "$OUT" ] || OUT=$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")
 cd "$(dirname "$0")"
+OUT=${OUT:-../public/parea.apk}
 SDK=${ANDROID_JAR:-/usr/lib/android-sdk/platforms/android-23/android.jar}
 RES=${FRAMEWORK_RES:-/usr/share/android-framework-res/framework-res.apk}
 unset _JAVA_OPTIONS JAVA_TOOL_OPTIONS
@@ -35,7 +39,7 @@ if [ -z "$PAREA_KEY_PASS" ]; then
   PAREA_KEY_PASS=$(cat keystore.pass)
 fi
 export PAREA_KEY_PASS
-apksigner sign --ks parea.keystore --ks-pass env:PAREA_KEY_PASS --ks-key-alias parea --min-sdk-version 24 --out ../public/parea.apk out/aligned.apk
-rm -f ../public/parea.apk.idsig
-apksigner verify --min-sdk-version 24 --print-certs ../public/parea.apk | head -3
-ls -la ../public/parea.apk
+apksigner sign --ks parea.keystore --ks-pass env:PAREA_KEY_PASS --ks-key-alias parea --min-sdk-version 24 --out "$OUT" out/aligned.apk
+rm -f "$OUT.idsig"
+apksigner verify --min-sdk-version 24 --print-certs "$OUT" | head -3
+ls -la "$OUT"

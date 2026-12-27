@@ -6,9 +6,9 @@ import { spawnSync } from 'node:child_process';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
-test('31. the version the server calls the newest is the one in the APK', async () => {
+test('31. the version the server calls the newest is the one in the APK, and the code here is that one or the next, which is still being tried out', async () => {
   const { LATEST } = await import('../public/version.js'), code = +read('android/AndroidManifest.xml').match(/versionCode="(\d+)"/)[1];
-  assert.equal(code, LATEST);
+  assert.ok(code === LATEST || code === LATEST + 1, `${code}, and everybody is offered ${LATEST}`);
   const r = spawnSync('aapt', ['dump', 'badging', 'public/parea.apk'], { encoding: 'utf8', cwd: new URL('..', import.meta.url) });
   if (!r.error) assert.equal(+r.stdout.match(/versionCode='(\d+)'/)[1], LATEST, 'public/parea.apk is an older one: run android/build.sh');
 });

@@ -1,3 +1,3 @@
-// The newest version of the Android app: versionCode in android/AndroidManifest.xml.
-// The server tells it to every phone; an older app then offers the new one.
+// The version of the Android app that everybody is offered: the versionCode of public/parea.apk,
+// and only to be changed together with that file. The server tells it to every phone.
 export const LATEST = 4;

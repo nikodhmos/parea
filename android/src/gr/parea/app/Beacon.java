@@ -1,6 +1,7 @@
 package gr.parea.app;
 
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -63,6 +64,9 @@ public final class Beacon extends Service implements LocationListener {
     private Awake look, post, wire, news, touch;           // what the phone has to stay awake for
     private int posts;                                     // jobs that wait or run on the net thread
     private ConnectivityManager.NetworkCallback online;
+    private BroadcastReceiver events;                      // plugged in, unplugged, picked up
+    static volatile boolean plugged;
+    private long beatAt = -HOUR;
     private final Motion motion = new Motion();
     private final Map<String, Ear> ears = new HashMap<String, Ear>();
     private volatile List<Link> links = new ArrayList<Link>();
@@ -138,8 +142,23 @@ public final class Beacon extends Service implements LocationListener {
             ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerNetworkCallback(
                     new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), online);
         } catch (RuntimeException e) { online = null; }
+        events = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                final String what = String.valueOf(i.getAction());
+                if (!what.equals(Intent.ACTION_SCREEN_ON)) plugged = what.equals(Intent.ACTION_POWER_CONNECTED);
+                Boot.pulse(Beacon.this);
+                on(new Runnable() { @Override public void run() { check(false); beat(); } });
+            }
+        };
+        IntentFilter which = new IntentFilter(Intent.ACTION_POWER_CONNECTED);
+        which.addAction(Intent.ACTION_POWER_DISCONNECTED);
+        which.addAction(Intent.ACTION_SCREEN_ON);
+        registerReceiver(events, which);
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        plugged = battery != null && battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
         self = this;
         motion.feels = stirSensor != null;
+        Store.woke(this, up());
         kept = Store.base(this);
         if (kept != null) motion.recall(kept, up());
         motion.stir(up());
@@ -147,6 +166,7 @@ public final class Beacon extends Service implements LocationListener {
         deaf = !Note.rings(this);
         Note.running(this);
         Boot.arm(this);
+        Boot.pulse(this);
         hand.postDelayed(minute, MINUTE);
         Call.resume(this);
         if (Call.active()) calling(true);
@@ -168,6 +188,9 @@ public final class Beacon extends Service implements LocationListener {
             try { places.removeUpdates(this); } catch (RuntimeException e) { /* was not listening */ }
             if (stirSensor != null) sensors.cancelTriggerSensor(stirred, stirSensor);
             if (weight != null) sensors.unregisterListener(scales);
+            unregisterReceiver(events);
+            plugged = false;
+            Boot.pulse(this);
             if (online != null) ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(online);
             Boot.arm(this);                                                      // if it was not us who ended this, it begins again
             final Ear[] all;
@@ -215,6 +238,9 @@ public final class Beacon extends Service implements LocationListener {
         return false;
     }
 
+    /** Nothing is reported to that group: the line is only there so that an SOS can ring. */
+    private static boolean silent(Link l) { return "paused".equals(l.how) && l.until == 0; }
+
     private void apply() {
         links = Store.links(this);
         if (links.isEmpty()) { Store.base(this, null); stopSelf(); return; }
@@ -225,7 +251,12 @@ public final class Beacon extends Service implements LocationListener {
                 Ear e = i.next();
                 if (!urls.contains(e.link)) { e.hangUp(); i.remove(); }
             }
-            for (String u : urls) if (!ears.containsKey(u)) { Ear e = new Ear(u); ears.put(u, e); wire.least(MINUTE); e.start(); }
+            for (Link l : links) {
+                Ear e = ears.get(l.url);
+                boolean off = silent(l);
+                if (e == null) { ears.put(l.url, e = new Ear(l.url, off)); wire.least(MINUTE); e.start(); }
+                else if (e.off != off) { e.off = off; e.poke(); }
+            }
         }
         told = null;                                                             // a group that was paused may not know yet
         reweigh();
@@ -650,10 +681,11 @@ public final class Beacon extends Service implements LocationListener {
 
     private final class Ear extends Thread implements Wire.Ear {
         final String link;
+        volatile boolean off;
         private volatile boolean stop, soon;
         volatile Wire.Line line = new Wire.Line();
 
-        Ear(String link) { super("ear"); this.link = link; setDaemon(true); }
+        Ear(String link, boolean off) { super("ear"); this.link = link; this.off = off; setDaemon(true); }
 
         @Override public void run() {
             long nap = 3000;
@@ -662,7 +694,7 @@ public final class Beacon extends Service implements LocationListener {
                 Wire.Line l = new Wire.Line();
                 line = l;
                 try {
-                    l.open(link, this);
+                    l.open(link, off, this);
                 } catch (Wire.Gone g) {
                     if (!stop) { Store.drop(Beacon.this, link); Widget.refresh(Beacon.this); sync(); }
                     return;
@@ -690,7 +722,7 @@ public final class Beacon extends Service implements LocationListener {
             if ("watch".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) watch(d.optLong("ms", 75000)); } });
             else if ("fix".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) fix(); } });
             else if ("calm".equals(type)) Call.over(Beacon.this);
-            else if ("mine".equals(type)) { if (deaf) line.ask(true); Call.news(Beacon.this, link, d); }
+            else if ("mine".equals(type)) { if (deaf) line.ask(true, off); Call.news(Beacon.this, link, d); }
             else {
                 boolean sos = "sos".equals(type);
                 if (sos && Note.known(Beacon.this, d, link)) return;
@@ -714,7 +746,7 @@ public final class Beacon extends Service implements LocationListener {
             final Wire.Line l = line;
             if (!l.isOpen()) { hurry(); return; }
             final int question = l.ask();
-            new Thread("ask") { @Override public void run() { l.ask(deaf); } }.start();   // on a dead line even this may take forever
+            new Thread("ask") { @Override public void run() { l.ask(deaf, off); } }.start();   // on a dead line even this may take forever
             hand.postDelayed(new Runnable() { @Override public void run() { l.giveUp(question); } }, 15000);
         }
         /** The server knew of no line from here when it was asked at that time. */
@@ -722,6 +754,29 @@ public final class Beacon extends Service implements LocationListener {
     }
 
     private void poke() { synchronized (ears) { for (Ear e : ears.values()) e.poke(); } }
+
+    /**
+     * "I'm here." The server answers this by itself: it writes nothing down and is
+     * not even woken up, so it costs next to nothing. Every minute while the phone
+     * is in use or on the charger; asleep it is heard every 12 minutes.
+     */
+    void beat() {
+        long now = up();
+        if (held || now - beatAt < 45000) return;
+        beatAt = now;
+        final List<Wire.Line> lines = new ArrayList<Wire.Line>();
+        synchronized (ears) { for (Ear e : ears.values()) if (!e.off && e.line.isOpen()) lines.add(e.line); }
+        if (lines.isEmpty()) return;
+        post.least(3000);
+        try { talk.execute(new Runnable() { @Override public void run() { for (Wire.Line l : lines) l.say("ping"); } }); } catch (RuntimeException x) { /* shutting down */ }
+    }
+
+    /** From the alarm that goes off every minute on the charger. */
+    void pulse() { post.least(3000); on(new Runnable() { @Override public void run() { check(false); beat(); } }); }
+
+    private boolean inUse() {
+        try { return ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive(); } catch (RuntimeException e) { return false; }
+    }
 
     /** Is at least one line to the server open, so that alerts can come in? */
     boolean hears() { synchronized (ears) { for (Ear e : ears.values()) if (e.line.isOpen()) return true; } return false; }
@@ -741,6 +796,7 @@ public final class Beacon extends Service implements LocationListener {
             listen();
             check();
             check(false);
+            if (plugged || wifi != null || inUse()) beat();                      // on mobile data only while somebody uses the phone: every word there keeps its radio on for a while
             boolean was = deaf;
             deaf = !Note.rings(Beacon.this);                                     // whoever sends an SOS sees whom it can't reach
             if (deaf != was) poke();
@@ -752,9 +808,9 @@ public final class Beacon extends Service implements LocationListener {
     void tick() {
         if (hand == null) return;
         wire.least(45000);
+        Store.alive(this);
         on(new Runnable() {
             @Override public void run() {
-                long now = System.currentTimeMillis();
                 motion.rest(up());
                 reweigh();
                 tuned = "";                                                      // asked for anew: what Android has quietly dropped would never come back
@@ -763,7 +819,7 @@ public final class Beacon extends Service implements LocationListener {
                 // Nothing has moved it since the last position, so that still stands.
                 if (!held && motion.has && motion.sure && !motion.moving && stirSensor != null) feel(new Runnable() {
                     @Override public void run() {
-                        if (motion.touched && !rough && motion.firm()) glance(); else if (motion.silence(up()) > 10 * MINUTE) report(System.currentTimeMillis());
+                        if (motion.touched && !rough && motion.firm()) glance(); else if (motion.silence(up()) > 2 * MINUTE) report(System.currentTimeMillis());
                     }
                 });
                 flush();

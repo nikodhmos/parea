@@ -129,18 +129,23 @@ test('6. in the Android app: a new group can ring at once, but gets no position 
   await p.locator('[data-form=join] .btn.main').click();
   assert.ok(await until(async () => (await told())[other]), 'an SOS from there can ring on this phone');
   assert.deepEqual(await told(), { [mine]: 'precise', [other]: 'paused' }, 'the phone reports to the new group with the screen locked, and nobody asked');
+  assert.ok(await has(p, 'dialog', /Να σε βλέπει η παρέα/), await p.text('dialog'));
+  await p.locator('dialog [data-do=setupNot]').click();
+  assert.equal((await told())[other], 'paused', '"not now" means no');
   await p.locator('#sosBtn, [data-do=sos]').first().click();
   await p.locator('#hold').dispatchEvent('keydown', { key: 'Enter' });
   assert.ok(await until(async () => (await p.evaluate(() => __said.filter((s) => s[0] === 'sos').at(-1)))?.[2] === true), 'an SOS shows the real spot there too, with the app closed as well');
   await p.locator('[data-do=sosEnd]').click();
   assert.ok(await until(async () => (await p.evaluate(() => __said.filter((s) => s[0] === 'sos').at(-1)))[2] === false));
   assert.equal((await told())[other], 'paused', 'and nothing any more after "I\'m OK"');
-  await p.locator('[data-do=background]').first().click();
+  await p.locator('.away .btn').click();
+  await p.locator('dialog [data-do=setupYes]').click();
+  assert.ok(await until(async () => (await told())[other] === 'precise'), 'after a yes it does');
+  await p.locator('[data-do=settings]').click();
+  await p.locator('dialog [data-do=background]').click();
   assert.ok(await has(p, 'dialog', /μόνο για την παρέα/), await p.text('dialog'));
   await p.locator('dialog [data-do=bgSwitch]').click();
-  assert.ok(await until(async () => (await told())[other] === 'precise'), 'with one tap it does');
-  await p.locator('dialog [data-do=bgSwitch]').click();
-  assert.ok(await until(async () => (await told())[other] === 'paused'), 'and with one more it doesn\'t');
+  assert.ok(await until(async () => (await told())[other] === 'paused'), 'and with one tap it doesn\'t any more');
   assert.equal((await told())[mine], 'precise', 'the first group keeps its own switch');
 });
 

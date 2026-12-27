@@ -104,3 +104,62 @@ test('every answer to an Android phone says whether the server has a line to it'
   assert.equal((await nikos.report(place())).headers.get('X-Line'), '0');
   assert.deepEqual((await nikos.report(place())).body, [], 'for everybody else the answer stays what it was');
 });
+
+// ───────────── when the phone answered last, as something else than when its position was measured ─────────────
+
+const wrote = (cloud) => [...cloud.objects.values()].reduce((n, o) => n + o.ctx.rows.written, 0);
+
+test('a phone that gives a sign of life every minute: friends read so, and it neither wakes the server nor writes a row', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.close(); await nikos.listen(4);
+  await nikos.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 9, tst: clock() / 1000 });
+  const measured = anna.sees(nikos).loc.ts;
+  await cloud.pass(MIN);
+  const n = wrote(cloud), group = cloud.objects.get(`Group:${anna.seat.gid}`);
+  for (let i = 0; i < 60; i++) { await nikos.line.send('ping'); await cloud.pass(MIN); }
+  assert.equal(wrote(cloud), n, 'rows written by signs of life');
+  assert.equal(cloud.objects.get(`Group:${anna.seat.gid}`), group, 'it slept through all of them');
+  await anna.say('look');
+  const at = new Map(anna.last('alive').list).get(nikos.id);
+  assert.ok(clock() - at <= MIN + 1000, `answered ${Math.round((clock() - at) / 1000)} s ago`);
+  assert.equal(anna.sees(nikos).loc.ts, measured, 'and the position keeps the time it was measured at');
+  await anna.close(); await anna.open();
+  assert.ok(clock() - anna.state.members.find((m) => m.id === nikos.id).heard <= MIN + 1000, 'also for whoever has just opened the app');
+});
+
+test('its line has died: after a while friends see that it no longer answers', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.close(); await nikos.listen(4);
+  await nikos.line.send('ping');
+  const last = clock();
+  nikos.line.wire.dead = true;
+  await cloud.pass(40 * MIN);
+  await anna.say('look');
+  assert.equal(new Map(anna.last('alive').list).get(nikos.id), last);
+});
+
+test('a phone that is on the line only so that an SOS can ring there: friends in that group don\'t learn that it is on', async () => {
+  for (const v of [4, 3]) {
+    const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+    await nikos.link(); await nikos.close();
+    const r = await cloud.fetch(nikos.url, { headers: { Upgrade: 'websocket', 'X-Parea': String(v), 'X-Off': '1' } });
+    await r.ws.send(v === 4 ? '{"_type":"alive","off":true}' : '{"_type":"alive"}');
+    await r.ws.send('ping');
+    await anna.say('look');
+    assert.equal(new Map(anna.last('alive').list).get(nikos.id), undefined, `version ${v}`);
+    await anna.close(); await anna.open();
+    assert.deepEqual([anna.sees(nikos).bg, anna.sees(nikos).heard], [false, 0]);
+    if (v === 4) await r.ws.send('{"_type":"alive"}'); else await nikos.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 9, tst: clock() / 1000 });
+    await anna.close(); await anna.open();
+    assert.equal(anna.sees(nikos).bg, true, 'and now it is switched on there too');
+  }
+});
+
+test('whoever is paused, or shows a spot by hand, gives nothing away: not even that their phone is on', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.listen(4); await nikos.line.send('ping');
+  await nikos.say('mode', { mode: 'paused' });
+  await anna.say('look');
+  assert.equal(new Map(anna.last('alive').list).get(nikos.id), undefined);
+  assert.ok(!anna.sees(nikos).heard);
+});

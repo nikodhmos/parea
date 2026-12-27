@@ -788,7 +788,7 @@ test('lying on the table for three hours while wifi names wrong streets all the 
   const on = await p.live(3 * HOUR, {
     step: 5,
     wifi: (t) => { if (t >= until) { story = d.next() < 0.5 ? [0, 0] : d.one(GHOSTS); until = t + d.between(5, 1500); } return air(d, ...story); },
-    each: (t) => { const { loc } = anna.sees(nikos); if (dist(loc, spot(0, 0)) > 25) far += 5; if (t > 60 && clock() - loc.ts > 24 * MIN) old += 5; },
+    each: (t) => { const { loc } = anna.sees(nikos); if (dist(loc, spot(0, 0)) > 25) far += 5; if (t > 900 && clock() - loc.ts > 15 * MIN) old += 5; },
   });
   assert.deepEqual([far, old], [0, 0]);
   assert.ok(on <= 60, `GPS was on for ${on} s, although nothing had moved the phone`);
@@ -815,4 +815,99 @@ for (const router of [true, false]) test(`picked up and put down all evening, in
   });
   assert.ok(far <= (router ? 0 : 0.03) * 3 * 3600, `away from home for ${far} s`);   // the first time it can't know that this is a lie
   assert.deepEqual(anna.log.slice(n).filter((m) => m.t === 'event').map((m) => m.e.type), []);
+});
+
+// ───────────── how often it says that it is there, and that this costs nothing ─────────────
+
+const gaps = (net, from, to = clock()) => { const l = [from, ...net.signs.filter((t) => t >= from && t <= to), to]; return l.slice(1).map((t, i) => t - l[i]); };
+const written = (cloud) => [...cloud.objects.values()].reduce((n, o) => n + o.ctx.rows.written, 0);
+
+test('on the charger all night with the screen off: a sign of life every minute, no GPS, and hardly a row written', need, async () => {
+  const { cloud, anna, nikos, net, p } = await pocket(), d = dice(3);
+  await p.live(8 * MIN, { gps: () => sat(d), wifi: () => air(d) });
+  await p.do('charger on');
+  await p.do('doze on');
+  await p.pass(3 * MIN);
+  const from = clock(), n = written(cloud);
+  await p.pass(4 * HOUR);
+  assert.ok(Math.max(...gaps(net, from)) <= 75e3, `up to ${Math.round(Math.max(...gaps(net, from)) / 1000)} s apart`);
+  assert.doesNotMatch(await asked(p), /gps/);
+  assert.ok(written(cloud) - n <= 4 * 5 * 2 + 4, `${written(cloud) - n} rows in four hours`);
+  await anna.say('look');
+  assert.ok(clock() - new Map(anna.last('alive').list).get(nikos.id) < 75e3);
+  await p.do('charger off');
+  await p.pass(5 * MIN);
+  const off = clock(), m = net.signs.length;
+  await p.pass(HOUR);
+  assert.ok(net.signs.length - m <= 6, `${net.signs.length - m} in an hour without the charger: every 12 minutes, or it would cost battery`);
+  assert.ok(Math.max(...gaps(net, off)) < 14 * MIN);
+  assert.equal(await p.ask('awake', /^AWAKE/), 'AWAKE false');
+});
+
+test('in somebody\'s hand: a sign of life every minute', need, async () => {
+  const { net, p } = await pocket(), d = dice(3);
+  await p.live(8 * MIN, { gps: () => sat(d), wifi: () => air(d) });
+  await p.do('display on');
+  const from = clock();
+  await p.pass(30 * MIN);
+  assert.ok(Math.max(...gaps(net, from)) <= 75e3, `up to ${Math.round(Math.max(...gaps(net, from)) / 1000)} s apart`);
+});
+
+test('a night on the table, without the charger, and wifi that names wrong streets half of the time: never older than a quarter of an hour, and no GPS', need, async () => {
+  const { anna, nikos, p } = await pocket(), d = dice(12);
+  let story = [0, 0], until = 0, old = 0, far = 0;
+  await p.live(8 * MIN, { gps: () => sat(d), wifi: () => air(d) });
+  await p.do('doze on');
+  const on = await p.live(8 * HOUR, {
+    step: 20,
+    wifi: (t) => { if (t >= until) { story = d.next() < 0.5 ? [0, 0] : d.one([[310, 120], [-240, 260], [1400, -300]]); until = t + d.between(60, 2400); } return air(d, ...story); },
+    each: (t) => { const { loc, ts = loc.ts } = anna.sees(nikos); if (t > 900 && clock() - ts > 15 * MIN) old += 20; if (dist(loc, spot(0, 0)) > 25) far += 20; },
+  });
+  assert.deepEqual([old, far, on], [0, 0, 0]);
+});
+
+test('an update of the app: it goes on by itself, and knows where it was', need, async () => {
+  const { anna, nikos, p } = await pocket(), d = dice(2);
+  await p.live(8 * MIN, { gps: () => sat(d), wifi: () => air(d) });
+  await p.off(); await p.cloud.pass(40e3); p.asked = undefined; await p.on();
+  await p.do('updated');
+  await p.hears();
+  await p.pass(1000);
+  await wifi(p, [spot(18, -12).lat, spot(18, -12).lon], 24);
+  await p.pass(4000);
+  assert.ok(dist(anna.sees(nikos).loc, spot(0, 0)) < 8 && clock() - anna.sees(nikos).loc.ts < 10e3, 'one word from wifi is enough: it is where satellites had measured it');
+});
+
+test('Android had stopped it for hours: whoever carries the phone can read from when to when. Not after a restart, and not when they had switched it off', need, async () => {
+  const { nikos, p } = await pocket(), gap = async () => +(await p.ask('gap', /^GAP/)).split(' ')[1] / MIN;
+  await p.pass(30 * MIN);
+  await p.off(); await p.cloud.pass(3 * HOUR); await p.on();
+  await p.do('boot'); await p.hears(); await p.pass(1000);
+  assert.equal(await gap(), 0, 'the phone itself was off');
+  await p.pass(30 * MIN);
+  await p.off(); await p.cloud.pass(MIN); await p.on();
+  await p.do(`pass ${4 * HOUR}`); await p.cloud.pass(4 * HOUR);            // the phone is on, but Android lets nothing of the app run
+  await p.do('tick'); await p.hears(); await p.pass(1000);
+  assert.ok(Math.abs(await gap() - 4 * 60) < 15, `${await gap()} min`);
+  await p.do('end');
+  await p.pass(3 * HOUR);
+  const was = await gap();
+  await p.share({ url: nikos.url });
+  await p.pass(1000);
+  assert.equal(await gap(), was, 'they had switched it off themselves');
+});
+
+for (const [how, v] of [['on foot', 1.2], ['by car', 12]]) test(`${how} with nobody looking: never silent for more than 30 seconds, and with a friend looking a position every one to three`, need, async () => {
+  const { anna, net, p } = await pocket(), d = dice(5), longest = (from) => { const l = positions(net, from).map((s) => s.at); return Math.max(...l.slice(1).map((t, i) => t - l[i])) / 1000; };
+  await p.live(5 * MIN, { gps: () => sat(d) });
+  await p.do('stir');
+  await p.live(2 * MIN, { gps: (t) => sat(d, t * v, 0, v) });
+  const n = net.sent.length;
+  await p.live(6 * MIN, { gps: (t) => sat(d, (120 + t) * v, 0, v) });
+  assert.ok(longest(n) <= 30, `up to ${longest(n)} s`);
+  await anna.say('look');
+  await p.live(20e3, { gps: (t) => sat(d, (480 + t) * v, 0, v) });
+  const m = net.sent.length;
+  await p.live(MIN, { gps: (t) => sat(d, (500 + t) * v, 0, v), each: async (t) => { if (t === 20) await anna.say('look'); } });
+  assert.ok(longest(m) <= 3, `up to ${longest(m)} s with somebody looking`);
 });

@@ -32,7 +32,10 @@ final class Store {
         return all;
     }
 
-    static void links(Context c, String lines) { box(c).edit().putString("links", lines).putLong("hold", -1).apply(); }
+    static void links(Context c, String lines) {
+        SharedPreferences.Editor e = box(c).edit().putString("links", lines).putLong("hold", -1);
+        (lines.length() == 0 ? e.putLong("alive", 0) : e).apply();               // switched off by its owner: that is no gap
+    }
 
     static synchronized void drop(Context c, String url) {
         StringBuilder s = new StringBuilder();
@@ -43,6 +46,16 @@ final class Store {
     /** Where the phone stood last, and what wifi says there: so that it knows its way after a restart. It never leaves the phone. */
     static String base(Context c) { String s = box(c).getString("base", ""); return s.length() == 0 ? null : s; }
     static void base(Context c, String kept) { box(c).edit().putString("base", kept == null ? "" : kept).apply(); }
+
+    /** It is running. Written down now and then, to notice afterwards when it was not. */
+    static void alive(Context c) { box(c).edit().putLong("alive", System.currentTimeMillis()).apply(); }
+
+    /** It has just started. If Android had stopped it for a while, although the phone was on, its owner should know from when to when. */
+    static void woke(Context c, long up) {
+        long now = System.currentTimeMillis(), last = box(c).getLong("alive", 0), gap = now - last;
+        if (last > 0 && gap > 25 * 60000L && up > gap) box(c).edit().putLong("gapFrom", last).putLong("gapTo", now).apply();
+        alive(c);
+    }
 
     /** Has the server heard what was chosen there without a signal? */
     static boolean told(Context c, Link l) { return l.wish == null || box(c).getLong("told " + l.url, 0) >= l.wishAt; }

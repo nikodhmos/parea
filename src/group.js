@@ -325,7 +325,7 @@ export class Group extends DurableObject {
     this.ctx.acceptWebSocket(server, ['bg', 'bg:' + m.id]);
     // Older versions of the Android app would show control messages as empty alerts.
     const now = Date.now(), v = +req.headers.get('X-Parea') || 1;
-    server.serializeAttachment({ mid: m.id, bg: true, since: now, v, ot: m.ot });
+    server.serializeAttachment({ mid: m.id, bg: true, since: now, v, ot: m.ot, ...(req.headers.get('X-Off') && { off: true }) });
     this.sql.exec('DELETE FROM waiting WHERE ts < ?', now - KEEP_WAITING);
     this.hand(m, server);
     this.catchUp(m, true);
@@ -362,10 +362,10 @@ export class Group extends DurableObject {
   }
 
   /** Something came in on that line, so everything we had sent on it has arrived. */
-  arrived(m, ws, deaf) {
+  arrived(m, ws, deaf, off) {
     const { sent = [], ...a } = ws.deserializeAttachment();
     for (const id of sent) this.sql.exec('DELETE FROM waiting WHERE id = ?', id);
-    ws.serializeAttachment({ ...a, deaf, heard: Date.now() });
+    ws.serializeAttachment({ ...a, deaf, off, heard: Date.now() });
     this.hand(m, ws);
   }
 
@@ -380,7 +380,7 @@ export class Group extends DurableObject {
       if (!m || !m.ot || (at.ot && at.ot !== m.ot)) return shut(ws, 4001, 'gone');   // the link was replaced or switched off
       const d = typeof raw === 'string' && raw.length < 2000 && this.allow('bg:' + m.id) && parse(raw);
       if (!d) return;
-      if (d._type === 'alive') this.arrived(m, ws, !!d.deaf);             // deaf: Android shows none of our notices there
+      if (d._type === 'alive') this.arrived(m, ws, !!d.deaf, !!d.off);    // deaf: Android shows none of our notices there
       await this.report(m, d, { live: true });
       return;
     }
@@ -427,8 +427,30 @@ export class Group extends DurableObject {
       return { ...this.card(m), loc: { lat: m.fake.lat, lon: m.fake.lon, acc: 10, ts: Date.now(), spd: null, hdg: null, bat: m.fake.bat ?? null, chg: null }, place: null, since: m.fake.at, fake: true };
     }
     return {
-      ...this.card(m), loc: hidden ? null : m.loc, place: hidden ? null : m.place, fake: false, lost: (!hidden && m.lost?.why) || null, ...this.stay(m),
+      ...this.card(m), loc: hidden ? null : m.loc, place: hidden ? null : m.place, fake: false, lost: (!hidden && m.lost?.why) || null, heard: this.alive(m), ...this.stay(m),
     };
+  }
+
+  /**
+   * Does their phone report by itself, also with Parea closed? One that is on the
+   * line only so that an SOS can ring there says so (`off`). Versions before 2.3
+   * didn't, so there it counts whether a position has come from it lately.
+   */
+  reports(m) {
+    if (!m.ot || !m.line) return !!m.ot && !!m.pinged;
+    const ws = this.ctx.getWebSockets('bg:' + m.id).map((x) => x.deserializeAttachment()).find((a) => a?.v >= 4);
+    return ws ? !ws.off : (m.track?.app || 0) > Date.now() - 2 * DAY;
+  }
+
+  /**
+   * When did the phone of somebody who shares in the background last answer? That
+   * is not when its position was measured: one that lies still has nothing new to
+   * say, but it answers. Most of these answers don't even wake this object up.
+   */
+  alive(m) {
+    if (m.mode === 'paused' || m.fake || !this.reports(m)) return 0;
+    const lines = this.ctx.getWebSockets('bg:' + m.id).map((ws) => { const a = ws.deserializeAttachment(); return Math.max(a.since || 0, a.heard || 0, +this.ctx.getWebSocketAutoResponseTimestamp(ws) || 0); });
+    return Math.max(m.pinged || 0, ...lines);
   }
 
   /** Since when they are where they are, and when they left the spot before that. */
@@ -438,7 +460,7 @@ export class Group extends DurableObject {
   }
 
   card(m) {
-    return { id: m.id, name: m.name, color: m.color, photo: m.photo, admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: !!m.ot && !!m.pinged, days: this.days(m), ...(m.ot && !m.line && (m.prefs.move === 1 ? { move: 1 } : { slow: 1 })) };   // OwnTracks: every three minutes, or in a mode that says nothing for hours
+    return { id: m.id, name: m.name, color: m.color, photo: m.photo, admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: this.reports(m), days: this.days(m), ...(m.ot && !m.line && (m.prefs.move === 1 ? { move: 1 } : { slow: 1 })) };   // OwnTracks: every three minutes, or in a mode that says nothing for hours
   }
 
   /** For how many days somebody's route is kept. 0: not at all. */
@@ -530,7 +552,7 @@ export class Group extends DurableObject {
     const { loc } = m, same = prev && prev.lat === loc.lat && prev.lon === loc.lon && prev.mv === loc.mv && before === m.place;
     if (!same || now - (m.shown || 0) >= 4000) {                        // otherwise there is nothing new to see
       m.shown = now;
-      this.cast({ t: 'loc', id: m.id, loc, place: m.place, bg: !!m.ot && !!m.pinged, lost: m.lost?.why || null, ...this.stay(m) });
+      this.cast({ t: 'loc', id: m.id, loc, place: m.place, bg: this.reports(m), lost: m.lost?.why || null, ...this.stay(m) });
     }
     if (loc.bat !== null && loc.bat <= 15 && !loc.chg && prev && (prev.bat === null || prev.bat > 15)) this.happen('battery', m, { bat: loc.bat }, fix.ts);
   }
@@ -1173,7 +1195,7 @@ const ACTIONS = {
 
   seen(g, m, d, ws, at) {
     ws.serializeAttachment({ ...at, visible: !!d.on });
-    if (d.on) ACTIONS.look(g, m);
+    if (d.on) ACTIONS.look(g, m, d, ws);
   },
 
   me(g, m, d) {
@@ -1305,7 +1327,10 @@ const ACTIONS = {
   },
 
   // ───────── live ─────────
-  look(g, m) { g.liven({ type: 'watch', ms: 75000 }, { not: m.id }); },
+  look(g, m, d, ws) {
+    g.liven({ type: 'watch', ms: 75000 }, { not: m.id });
+    if (ws) say(ws, { t: 'alive', list: [...g.members.values()].map((x) => [x.id, g.alive(x)]).filter(([, at]) => at) });
+  },
 
   /** The refresh button: everybody's phone answers with a fresh position. */
   fix(g, m, d, ws, at) {

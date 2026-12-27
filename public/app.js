@@ -96,9 +96,11 @@ class Room {
         ui.latest = Math.max(d.apk || 0, LATEST);
         Object.assign(this, { group: d.group, me: d.me, places: d.places, events: d.events, vapid: d.vapid });
         this.members = new Map(d.members.map((m) => [m.id, m]));
+        this.asked = 0;
         if (this.seat.name !== d.group.name) { this.seat.name = d.group.name; keep(); }
         confirmed(this);
         if (!this.seat.demo) this.arrived();
+        setTimeout(offer, 900);
         for (const m of this.out) this.utter(m);
         if (this === room()) retrace(this, true);
         for (const m of d.members) if (m.sos && m.id !== this.seat.mid) this.ring(m.id);
@@ -111,6 +113,7 @@ class Room {
         Object.assign(m, { loc: d.loc, place: d.place, since: d.since, off: d.off, bg: d.bg, fake: false, lost: d.lost || null, heard: this.now });
         if (ui.sel === d.id && this === room()) retrace(this, went);
       },
+      alive: () => { for (const [id, at] of d.list) { const m = this.members.get(id); if (m) m.heard = Math.max(m.heard || 0, at); } this.asked ||= Date.now(); },
       member: () => {
         const calling = this.members.get(d.m.id)?.sos;
         this.members.set(d.m.id, d.m);
@@ -659,6 +662,11 @@ function near(r, m) {
 
 /** Nobody should mistake an old position for a live one. `lost`: their phone says it can't tell where it is. */
 const stale = (r, m) => !!m.loc && !m.fake && (!!m.lost || r.now - m.loc.ts > STALE);
+/**
+ * Their phone reports by itself, has been asked just now, and says nothing. The
+ * first seconds don't count: a phone that is asleep needs a moment.
+ */
+const silent = (r, m) => !!m.bg && !m.slow && !m.fake && m.mode !== 'paused' && r.asked > 0 && Date.now() - r.asked > 20e3 && r.now - Math.max(m.heard || 0, m.loc?.ts || 0) > (m.move ? 12 : 4) * MIN;
 /** How they are moving right now: walk, run, bike, car or ship. */
 function moving(r, m) {
   const l = m.loc;
@@ -679,6 +687,7 @@ function status(r, m, brief) {
   if (m.mode === 'approx') return old ? { text: t('lastRough', { t: since(l.ts, now) }), ic: 'clock' } : { text: t('roughHere'), ic: 'rough' };
   if (dim(m)) return old ? { text: t('lastRough', { t: since(l.ts, now) }), ic: 'clock' } : { text: t('aboutHere', { d: far(l.acc) }), ic: 'rough' };
   const s = near(r, m);
+  if (old && brief && silent(r, m)) return { text: p || s ? t('silentAt', { p: p?.name || s }) : t('silent'), ic: 'offline' };
   if (old) return { text: brief && (p || s) ? t('lastPlace', { p: p?.name || s }) : p || s ? t('lastAt', { p: p?.name || s, t: since(l.ts, now) }) : t('lastSignal', { t: since(l.ts, now) }), ic: 'clock' };
   const mv = moving(r, m);
   if (mv && !p) return { text: t(MOVES[mv], { s: fast(l.spd || 0) }), ic: mv, go: true };
@@ -730,8 +739,8 @@ function nextStep(r) {
   if (wants && IOS && r.mine?.move && r.me?.pinged && r.now - r.me.pinged > 20 * MIN && !(saved.later.shut > Date.now() - DAY / 4)) return card('background', t('shutCard'), t('shutWhy', { t: since(r.me.pinged, r.now) }), btn(t('later'), 'later', '', 'shut'));
   if (r.members.size < 2) return card('invite', t('alone'), t('aloneWhy'), btn(t('inviteBtn'), 'invite', 'main'));
   if (NATIVE && (phone().app || APP) < ui.latest && !(saved.later.app > Date.now() - DAY)) return card('download', t('newApp'), t('newAppWhy'), [html`<a class="btn main" href="${apk()}">${t('newAppBtn')}</a>`, btn(t('later'), 'later', '', 'app')]);
-  if (wants && !bgOn(r) && !(saved.later.bg > Date.now() - (NATIVE ? DAY : 90 * DAY)) && PHONE) {
-    return card('background', t('bgCard'), t(ANDROID && !NATIVE ? 'appWhy' : runs() ? 'bgCardMore' : 'bgCardWhy'), [btn(ANDROID && !NATIVE ? t('appGet') : t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'bg')]);
+  if (wants && !NATIVE && !bgOn(r) && !(saved.later.bg > Date.now() - 90 * DAY) && PHONE) {
+    return card('background', t('bgCard'), t(ANDROID ? 'appWhy' : 'bgCardWhy'), [btn(ANDROID ? t('appGet') : t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'bg')]);
   }
   // Nobody can call them for help: that is worth asking about again, every few days.
   const mute = deaf(), wait = saved.later.push;
@@ -750,6 +759,46 @@ function deaf() {
 const apk = () => (APP === 1 ? `${location.protocol}//update@${location.host}/parea.apk` : '/parea.apk');
 const bgOn = (r) => (NATIVE ? !!r.seat.bg && !!phone().on : !!(r.me?.ot && (r.me.pinged || r.me.line)));
 
+/**
+ * Do friends see this phone with the app closed too? If not, what is missing,
+ * and the button that puts it right. Looked up anew every time, because Android
+ * takes permissions back by itself. null: it is not about that just now.
+ */
+function away(r) {
+  if (!PHONE || r.seat.demo || !r.me || r.me.fake || r.seat.share === false || sharing(r) === 'paused' || calling(r)) return null;
+  const no = (why, act, label, v = '') => ({ why, act, label, v });
+  if (NATIVE) {
+    const s = phone();
+    if (s.loc === 'none') return no(t('lackLoc'), 'nativeAsk', t('nbAllow'), 'location');
+    if (!r.seat.bg) return no(t('awayNo'), 'setup', t('setUp'));
+    if (!s.on) return no(t('lackOn'), 'bgAgain', t('bgAgain'));
+    if (s.exact === false) return no(t('lackExact'), 'nativeAsk', t('nbAllow'), 'location');
+    if (s.loc !== 'always') return no(t('lackAlways'), 'nativeAsk', t('nbAllow'), 'always');
+    if (!s.battery) return no(t('lackBattery'), 'nativeAsk', t('nbAllow'), 'battery');
+    if (!s.alerts) return no(t('lackAlerts'), 'nativeAsk', t('nbAllow'), 'alerts');
+    if (s.gapTo > Date.now() - DAY && s.gapTo > (saved.later.gap || 0)) return no(t('gapNote', { a: when(s.gapFrom, Date.now()), b: when(s.gapTo, Date.now()) }), 'gap', t('gapFix'));
+    return { yes: t('awayYes') };
+  }
+  if (!r.me.ot || !r.me.pinged) return no(t('awayNo'), 'background', ANDROID ? t('appGet') : t('setUp'));
+  if (r.me.line) return null;                                       // their Android app reports, and this is only a browser
+  if (r.mine?.slow) return no(t('lackMove'), 'background', t('awayHow'));
+  if (r.now - r.me.pinged > 20 * MIN) return no(t('lackOt', { t: since(r.me.pinged, r.now) }), 'background', t('awayHow'));
+  return { yes: t('awayYes') };
+}
+function awayLine(r) {
+  const a = away(r);
+  return a && html`<div class="away${a.yes ? '' : ' lack'}" data-k="away">${icon(a.yes ? 'check' : 'info')}<span>${a.yes || a.why}</span>${!a.yes && btn(a.label, a.act, '', a.v)}</div>`;
+}
+
+/** Whoever has come into a group is asked once whether it may see them with the app closed too. After that the line above is enough. */
+function offer() {
+  const r = room();
+  if (!NATIVE || APP < 2 || !r?.me || r.seat.demo || r.seat.bg || r.seat.asked || r.me.fake || (r.me.ot && !r.me.line) || ui.step || ui.draft || stack.length || document.hidden || calling(r) || sharing(r) === 'paused') return;
+  r.seat.asked = Date.now();
+  keep();
+  ACT.setup();
+}
+
 function peopleTab(r) {
   const mode = shows(r), waits = hanging(r, 'mode'), off = r.seat.share === false && !r.seat.demo && !bgOn(r), hand = r.me?.fake;
   const line = off ? t('viewOnly') : calling(r) ? t(vague() ? 'sosVague' : 'sharingSos') : hand ? t('byHand') : waits ? t(mode === 'paused' ? 'pausePending' : 'modePending')
@@ -759,6 +808,7 @@ function peopleTab(r) {
     <div class="rows">
       ${r.mine && html`<div class="person self" data-k="self"><button class="hit" data-do="person" data-id="${r.seat.mid}">${face(r.mine, mode === 'paused' ? 'off' : '')}<span class="txt"><b>${t('you')}</b><span class="sub">${line}</span></span></button>
         <button class="chip m-${mode}" data-do="${off ? 'shareHere' : 'mode'}">${icon(off ? 'play' : hand ? 'hand' : mode === 'paused' ? 'pause' : mode === 'approx' ? 'rough' : 'exact')}${off ? t('shareHere') : t(mode === 'paused' ? 'paused' : mode === 'approx' ? 'rough' : 'exact')}</button></div>`}
+      ${r.mine && awayLine(r)}
       ${others(r).map((m) => {
         const s = status(r, m, true), old = !m.loc || stale(r, m);
         return html`<button class="person${old && !m.sos ? ' old' : ''}" data-k="${m.id}" data-do="person" data-id="${m.id}">${face(m)}<span class="txt"><b>${m.name}</b><span class="sub${s.hot ? ' hot' : ''}">${icon(s.ic, s.go ? `mv ${s.ic}` : '')}<span>${s.text}</span></span></span>
@@ -794,9 +844,9 @@ function personPane(r, m) {
   const in_ = m.since && (m.place || (!moving(r, m) && r.now - m.since > 5 * MIN)) && fact(t('arrivedAt'), when(m.since, r.now));
   return html`<div class="who"><button class="round flat" data-do="back" aria-label="${t('back')}">${icon('back')}</button>
       ${mine ? html`<button class="mine" data-do="myPhoto" aria-label="${t('photoMine')}">${face(m, 'mid')}<i>${icon('camera')}</i></button>` : face(m, 'mid')}
-      <div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}</p></div>
+      <div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}${!mine && !old && !s.go && m.bg && m.heard && l && !m.sos && !m.fake ? ` · ${t('activeAgo', { t: since(Math.max(m.heard, l.ts), r.now) })}` : ''}</p></div>
       ${!mine && m.mode === 'precise' && !m.fake && html`<button class="round flat${ui.fixing ? ' spin' : ''}" data-do="refresh" data-id="${m.id}" aria-label="${t('refreshOne')}">${icon('refresh')}</button>`}</div>
-    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver', mock: 'lostMock' }[m.lost] || (m.lost ? 'lostSignal' : m.slow ? 'staleSlow' : m.move ? 'staleMove' : 'staleWhy'))}</span></p>`}
+    ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver', mock: 'lostMock' }[m.lost] || (m.lost ? 'lostSignal' : m.slow ? 'staleSlow' : m.move ? 'staleMove' : silent(r, m) ? 'staleSilent' : !m.bg ? 'staleNoBg' : 'staleWhy'), { t: when(Math.max(m.heard || 0, l.ts), r.now) })}</span></p>`}
     ${l && !m.fake && html`<dl class="facts">
       ${s.ic !== 'pin' && !old && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m))}
       ${!mine && me && fact(t('distance'), far(dist(me, l)))}
@@ -1158,6 +1208,25 @@ const DIALOG = {
   other: () => html`${head(t('otherDevice'))}${ui.ticket ? qr(ui.ticket) : html`<p class="empty">…</p>`}<p>${t('otherWhy')}</p><button class="btn wide" data-do="copyTicket">${icon('copy')}${t('copyLink')}</button>`,
   installIos: () => html`${head(t('install'))}<p>${t('installIos')}</p>`,
 
+  /** What Android has to allow, one thing at a time, and at the end the question itself. Whoever has allowed it all for another group only gets that. */
+  setup(r) {
+    const s = phone(), maker = brand(s.maker), skip = ui.skip || {};
+    const steps = [
+      { k: 'location', ic: 'locate', ok: s.loc !== 'none' && s.exact !== false, a: t('nbLoc'), b: t('nbLocWhy') },
+      { k: 'always', ic: 'pin', ok: s.loc === 'always', a: t('nbAlways'), b: t('nbAlwaysWhy') },
+      { k: 'alerts', ic: 'bell', ok: s.alerts, a: t('nbAlerts'), b: t('nbAlertsWhy') },
+      { k: 'battery', ic: 'battery', ok: s.battery, a: t('nbBattery'), b: t('nbBatteryWhy') },
+      ...(maker && !runs() ? [{ k: 'maker', ic: 'gear', ok: saved.later.maker > 0, a: t('setupMaker', { m: maker }), b: t('oemWhy') }] : []),
+    ];
+    ui.steps ||= steps.some((x) => !x.ok) ? steps.length + 1 : 1;       // how many there were at the beginning
+    const now = steps.findIndex((x) => !x.ok && !skip[x.k]), x = steps[now], n = now < 0 ? ui.steps : now + 1;
+    const top = html`${head(t('setupTitle'))}${ui.steps > 1 && html`<p class="hint">${t('setupStep', { n, m: ui.steps })}</p>`}`;
+    if (!x) return html`${top}<h3>${t('setupLast', { g: r.group.name })}</h3><p>${t('setupLastWhy')}</p><div class="row two"><button class="btn" data-do="setupNot">${t('setupNot')}</button><button class="btn main" data-do="setupYes" ${s.loc === 'none' ? 'disabled' : ''}>${t('setupYes')}</button></div>`;
+    return html`${top}<div class="step">${icon(x.ic)}<div><h3>${x.a}</h3><p>${x.b}</p></div></div>${x.k === 'maker' && html`<ol class="steps small">${t(`oem${maker}`).split(' | ').map((l) => html`<li>${l}</li>`)}</ol>`}
+      <div class="row two"><button class="btn" data-do="setupSkip" data-v="${x.k}">${t(x.k === 'maker' ? 'setupDid' : 'setupSkip')}</button><button class="btn main" data-do="nativeAsk" data-v="${x.k === 'maker' ? 'app' : x.k}">${t(x.k === 'maker' ? 'setupOpen' : 'nbAllow')}</button></div>
+      <button class="btn wide quiet" data-do="setupNot">${t('setupNot')}</button>`;
+  },
+
   background(r) {
     if (NATIVE) {
       const s = phone(), need = (ok, ic, a, b, what) => html`<div class="item">${icon(ok ? 'check' : ic, ok ? 'ok' : '')}<span class="txt"><b>${a}</b>${!ok && html`<span class="sub">${b}</span>`}</span>${!ok && btn(t('nbAllow'), 'nativeAsk', '', what)}</div>`;
@@ -1187,11 +1256,12 @@ function reachLine(r) {
 const whyNot = (r, x) => (x.why === 'none' ? t('whyNone') : x.why === 'off' ? t('whyOff') : x.at ? t('whyAway', { t: when(x.at, r.now) }) : t('whyAwayLong'));
 
 /** Some phone makers close apps on their own; each hides the switch somewhere else. */
-function oem(maker = '') {
-  const mine = /xiaomi|redmi|poco/i.test(maker) ? 'Xiaomi' : /samsung/i.test(maker) ? 'Samsung' : /huawei|honor/i.test(maker) ? 'Huawei' : '';
+const brand = (maker = '') => (/xiaomi|redmi|poco/i.test(maker) ? 'Xiaomi' : /samsung/i.test(maker) ? 'Samsung' : /huawei|honor/i.test(maker) ? 'Huawei' : /oppo|realme|oneplus/i.test(maker) ? 'Oppo' : '');
+function oem(maker) {
+  const mine = brand(maker);
   const steps = (b) => html`<ol class="steps small">${t(`oem${b}`).split(' | ').map((x) => html`<li>${x}</li>`)}</ol>`;
   return html`${mine && html`<h3>${t('oemTitle')}</h3><p>${t('oemWhy')}</p>${steps(mine)}${APP >= 2 && html`<button class="btn wide" data-do="nativeAsk" data-v="app">${icon('gear')}${t('oemOpen')}</button>`}`}
-    <details><summary>${t(mine ? 'oemOther' : 'oemTitle')}</summary>${['Xiaomi', 'Samsung', 'Huawei'].filter((b) => b !== mine).map((b) => html`<h3>${b}</h3>${steps(b)}`)}</details>`;
+    <details><summary>${t(mine ? 'oemOther' : 'oemTitle')}</summary>${['Xiaomi', 'Samsung', 'Huawei', 'Oppo'].filter((b) => b !== mine).map((b) => html`<h3>${b === 'Oppo' ? 'Oppo, Realme, OnePlus' : b}</h3>${steps(b)}`)}</details>`;
 }
 const bgLine = (r) => (NATIVE ? t(bgOn(r) ? 'nbIsOn' : 'nbRow') : r.me?.ot ? (r.me.pinged ? t('bgRowOn', { t: since(r.me.pinged, r.now) }) : t('bgRowWait')) : t('bgRowOff'));
 const open = (name, opts) => { const r = room(); return dialog(() => (rooms.has(r?.seat.gid) || !r ? DIALOG[name](r) : ''), { cls: name, ...opts }); };
@@ -1393,6 +1463,13 @@ const ACT = {
   },
 
   background: () => { ui.link = ui.ticket = null; if (ANDROID && !NATIVE) room().send({ t: 'ticket' }); open('background'); },
+  setup: () => { Object.assign(ui, { skip: {}, steps: 0 }); open('setup'); },
+  setupSkip: (d) => { ui.skip = { ...ui.skip, [d.v]: 1 }; if (d.v === 'maker') { saved.later.maker = Date.now(); keep(); } later(); },
+  setupNot: (d, el) => { room().seat.asked = Date.now(); keep(); el.closest('dialog').close(); },
+  /** They have read who will see them, and when, and said yes. */
+  setupYes: (d, el) => { const r = room(); r.seat.asked = Date.now(); background(r, true); el.closest('dialog').close(); toast(t('setupDone'), { ic: 'check', ms: 5000 }); setTimeout(later, 900); },
+  bgAgain: () => { background(room(), true); setTimeout(later, 900); },
+  gap: () => { saved.later.gap = Date.now(); keep(); open('background'); },
   bgSwitch: () => { const r = room(); background(r, !bgOn(r)); setTimeout(later, 900); },
   nativeAsk: (d) => NATIVE.ask(d.v),
   copyOt: async () => {

@@ -240,9 +240,10 @@ public final class Main extends Activity {
             Context c = Main.this;
             try {
                 Beacon b = Beacon.self;
-                return new JSONObject().put("v", 4).put("app", code()).put("mock", Beacon.faked()).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
+                return new JSONObject().put("v", 5).put("app", code()).put("mock", Beacon.faked()).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
                         .put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none").put("exact", Store.exact(c))
                         .put("battery", Store.unlimited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null)
+                        .put("gapFrom", Store.box(c).getLong("gapFrom", 0)).put("gapTo", Store.box(c).getLong("gapTo", 0))
                         .put("sosOff", Store.box(c).getLong("sosOff", 0)).toString();
             } catch (JSONException e) { return "{}"; }
         }

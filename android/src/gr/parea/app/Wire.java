@@ -81,7 +81,8 @@ final class Wire {
         private volatile boolean closed;
         volatile long openAt;
 
-        void open(String link, Ear ear) throws IOException {
+        /** `off`: nothing is reported there, the line is only for an SOS. */
+        void open(String link, boolean off, Ear ear) throws IOException {
             URL u = new URL(link);
             boolean secure = "https".equals(u.getProtocol());
             int port = u.getPort() > 0 ? u.getPort() : secure ? 443 : 80;
@@ -114,7 +115,7 @@ final class Wire {
             in = new BufferedInputStream(s.getInputStream());
             OutputStream o = s.getOutputStream();
             o.write(("GET " + u.getPath() + " HTTP/1.1\r\nHost: " + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "")
-                    + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Parea: 4\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
+                    + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Parea: 4\r\n" + (off ? "X-Off: 1\r\n" : "") + "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
                     + base64(key) + "\r\n\r\n").getBytes("US-ASCII"));
             o.flush();
             String status = headerLine();
@@ -159,7 +160,7 @@ final class Wire {
 
         /** "Still there?" The server also takes it as the moment to hand over what we missed. Until it has said something, the line is not {@link #fine}. */
         int ask() { return ++asked; }
-        void ask(boolean deaf) { say(deaf ? "{\"_type\":\"alive\",\"deaf\":true}" : "{\"_type\":\"alive\"}"); }
+        void ask(boolean deaf, boolean off) { say("{\"_type\":\"alive\"" + (deaf ? ",\"deaf\":true" : "") + (off ? ",\"off\":true" : "") + "}"); }
 
         /** Nothing has come in since that question: hang up. The connection has died without a word. */
         void giveUp(int question) { if (answered < question) close(); }

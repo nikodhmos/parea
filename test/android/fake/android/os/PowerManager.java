@@ -8,6 +8,7 @@ public final class PowerManager {
     public static boolean held() { synchronized (all) { return !all.isEmpty(); } }
 
     public boolean isIgnoringBatteryOptimizations(String p) { return Rig.unlimited; }
+    public boolean isInteractive() { return Rig.screen; }
     public boolean isPowerSaveMode() { return Rig.saver >= 0; }
     public int getLocationPowerSaveMode() { return Math.max(0, Rig.saver); }
     public WakeLock newWakeLock(int f, String tag) { return new WakeLock(); }

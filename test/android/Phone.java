@@ -71,7 +71,15 @@ public class Phone {
             case "net": if (Rig.net != null) Rig.net.onAvailable(null); break;
             case "tick": new Boot().onReceive(c, new Intent(Boot.TICK)); break;
             case "boot": new Boot().onReceive(c, new Intent("android.intent.action.BOOT_COMPLETED")); break;
+            case "updated": new Boot().onReceive(c, new Intent("android.intent.action.MY_PACKAGE_REPLACED")); break;
             case "stir": if (Rig.motion != null) Rig.motion.onTrigger(null); else Rig.say("NOSENSOR"); break;
+            case "charger": case "display": {
+                boolean on = x.equals("on");
+                if (what.equals("charger")) Rig.plugged = on; else Rig.screen = on;
+                final BroadcastReceiver r = Rig.events; final Intent i = new Intent(what.equals("display") ? Intent.ACTION_SCREEN_ON : on ? Intent.ACTION_POWER_CONNECTED : Intent.ACTION_POWER_DISCONNECTED);
+                if (r != null && (on || what.equals("charger"))) new Handler().post(() -> r.onReceive(c, i));
+                break;
+            }
             case "pose": { if (x.equals("none")) { Rig.pose = null; break; } String[] p = x.split(" "); Rig.pose = new float[] { Float.parseFloat(p[0]), Float.parseFloat(p[1]), Float.parseFloat(p[2]) }; break; }
             case "wifi": {                                                        // in the reach of a router it knows, or out of it
                 android.net.Network old = Rig.wifi; Rig.wifi = x.equals("on") ? new android.net.Network(true) : null;
@@ -82,6 +90,7 @@ public class Phone {
             case "alerts": Rig.notify = Boolean.parseBoolean(x); break;
             case "deny": Rig.granted.remove(x); break;
             case "state": Rig.say("STATE call=" + Call.state + " got=" + Call.got + " wait=" + Call.waiting + " service=" + (Beacon.self != null) + " hears=" + (Beacon.self != null && Beacon.self.hears()) + " links=" + Store.links(c).size() + " sos=" + Store.sos(c)); break;
+            case "gap": Rig.say("GAP " + (Store.box(c).getLong("gapTo", 0) - Store.box(c).getLong("gapFrom", 0))); break;
             case "unsent": { File f = new File(c.getFilesDir(), "unsent.txt"); Rig.say("UNSENT " + (f.exists() ? Files.readAllLines(f.toPath()).size() : 0)); break; }
             case "coarse": { String[] p = x.split(" "); double[] r = Motion.coarse(Double.parseDouble(p[0]), Double.parseDouble(p[1])); Rig.say("COARSE " + r[0] + " " + r[1]); break; }
             default: Rig.say("?? " + what);

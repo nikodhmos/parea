@@ -29,7 +29,7 @@ const EN = {
   pushCard: 'Know when friends arrive', pushCardWhy: 'Get an alert for arrivals, check-ins and SOS.', allow: 'Turn on alerts',
   offline: 'Offline. Showing the last known positions.', connecting: 'Connecting…',
   // person
-  near: 'Near {s}', updated: 'Updated {t}', distance: 'From you', speed: 'Speed', battery: 'Battery', charging: 'charging', seen: 'Updated',
+  near: 'Near {s}', updated: 'Updated {t}', distance: 'From you', speed: 'Speed', battery: 'Battery', charging: 'charging', seen: 'Position',
   directions: 'Directions', askWhere: 'Ask where they are', asked: 'Asked {n}', askedSilent: '{n} hasn’t turned on alerts and will see it next time.', askSoon: 'You just asked. Give it a minute.',
   nudged: '{n} asked where you are', history: 'History', routeOff: '{n} doesn’t keep a route.', histNone: 'Nothing for this day.', histShort: 'They keep 24 hours of history.', histMine: 'You keep 24 hours. You can change it under “What friends see”.', byWalk: 'On foot, {d}', byRun: 'Running, {d}', byBike: 'By bike, {d}', byCar: 'By car, {d}', routeHidden: 'Hidden while {n} isn’t sharing exactly.',
   stop: 'Stopped here', stopNow: 'Here now', trip: '{d} trip', top: 'up to {s}', gap: 'No signal', removePerson: 'Remove from group', removeSure: 'Remove {n}? They lose access straight away, the places they added are deleted, and the invite changes so they can’t use the old one.', remove: 'Remove', bgOn: 'Shares in the background',
@@ -98,12 +98,22 @@ const EN = {
   oemTitle: 'If it stops by itself', oemWhy: 'Some phones close apps to save battery. On yours:', oemOther: 'Steps for other phones', oemOpen: 'Open the app’s settings',
   oemXiaomi: 'Settings → Apps → Manage apps → Parea: turn on Autostart. | On the same page, Battery saver → No restrictions. | In recent apps, hold Parea and tap the lock.',
   oemSamsung: 'Settings → Battery → Background usage limits → Never auto sleeping apps → + → Parea. | Settings → Apps → Parea → Battery → Unrestricted.',
+  oemOppo: 'Settings → Apps → App management → Parea → Battery usage: allow background activity and auto launch. | In recent apps, open the menu next to Parea and tap Lock.',
   oemHuawei: 'Settings → Battery → App launch → Parea: turn off automatic management. | In the window that opens, turn on all three: auto-launch, secondary launch, run in background.',
   newApp: 'There is a new version of the app', newAppWhy: 'It has fixes, also for the SOS. Download it and open the file. You stay signed in.', newAppBtn: 'Download',
   // for screen readers
   alertsName: 'Alerts', mapLabel: 'Map', mapInfo: 'About the map', qrLabel: 'QR code with the invite', placeIcon: 'Icon', opens: 'Opens',
   c_blue: 'Blue', c_sky: 'Light blue', c_teal: 'Teal', c_green: 'Green', c_lime: 'Lime', c_amber: 'Yellow', c_orange: 'Orange', c_rose: 'Pink', c_magenta: 'Magenta', c_violet: 'Violet', c_brown: 'Brown', c_slate: 'Grey',
   i_home: 'Home', i_school: 'School', i_work: 'Work', i_gym: 'Gym', i_coffee: 'Café', i_bar: 'Bar', i_food: 'Food', i_shop: 'Shop', i_heart: 'Heart', i_star: 'Star',
+  // with the app closed
+  awayYes: 'Friends see you with the app closed too', awayNo: 'Friends see you only while Parea is open', awayHow: 'How',
+  lackLoc: 'Location isn’t allowed: nobody sees you', lackExact: '“Precise location” is off: friends see you only roughly', lackOn: 'Sharing in the background has stopped', bgAgain: 'Start it',
+  lackAlways: 'Location “all the time” is missing: it won’t start by itself', lackBattery: 'Battery limits are on: Android may stop it', lackAlerts: 'Alerts are off: an SOS can’t ring here',
+  lackMove: 'OwnTracks isn’t on “Move”: friends see you hours late', lackOt: 'OwnTracks has stopped. Last signal {t}', gapNote: 'Android had stopped Parea from {a} to {b}', gapFix: 'What helps',
+  setupTitle: 'With the app closed too', setupStep: 'Step {n} of {m}', setupSkip: 'Skip', setupNot: 'Not now', setupMaker: 'One more thing on {m} phones', setupDid: 'Done that', setupOpen: 'Settings',
+  setupLast: 'May “{g}” see you with the app closed too?', setupLastWhy: 'They’ll see where you are with the screen locked as well. Android keeps a notice up while it’s on. You can pause it or turn it off whenever you like.', setupYes: 'Yes, I agree', setupDone: 'Done. Friends see you with the app closed too.',
+  activeAgo: 'active {t}', silent: 'Not answering', silentAt: 'Not answering · {p}',
+  staleSilent: 'That phone hasn’t answered since {t}. It may be off or without internet. This is the last known position.', staleNoBg: 'They haven’t set up the background, so they’re seen only while they have Parea open.',
 };
 
 const EL = {
@@ -131,7 +141,7 @@ const EL = {
   deafCard: 'Εδώ δεν σου χτυπάει SOS', deafWhy: 'Αν ένας φίλος σου στείλει SOS με κλειστό το Parea, δεν θα το μάθεις. Άνοιξε τις ειδοποιήσεις.', deafApp: 'Οι ειδοποιήσεις του Parea είναι κλειστές στο Android. Αν ένας φίλος σου στείλει SOS, δεν θα το μάθεις.', deafIos: 'Αν ένας φίλος σου στείλει SOS, δεν θα το μάθεις. Βάλε το Parea στην οθόνη Αφετηρίας και άνοιξέ το από εκεί: μόνο έτσι δουλεύουν οι ειδοποιήσεις στο iPhone.', deafBlocked: 'Αν ένας φίλος σου στείλει SOS, δεν θα το μάθεις. Πάτα το εικονίδιο αριστερά από τη διεύθυνση, μετά Άδειες, και επίτρεψε τις Ειδοποιήσεις.', deafBlockedIos: 'Αν ένας φίλος σου στείλει SOS, δεν θα το μάθεις. Ρυθμίσεις, Ειδοποιήσεις, Parea, και επίτρεψέ τες.',
   pushCard: 'Μάθε πότε φτάνουν οι φίλοι σου', pushCardWhy: 'Ειδοποίηση για αφίξεις, check-in και SOS.', allow: 'Άνοιξε ειδοποιήσεις',
   offline: 'Εκτός σύνδεσης. Βλέπεις τις τελευταίες θέσεις.', connecting: 'Σύνδεση…',
-  near: 'Κοντά: {s}', updated: 'Ενημέρωση {t}', distance: 'Από σένα', speed: 'Ταχύτητα', battery: 'Μπαταρία', charging: 'φορτίζει', seen: 'Ενημέρωση',
+  near: 'Κοντά: {s}', updated: 'Ενημέρωση {t}', distance: 'Από σένα', speed: 'Ταχύτητα', battery: 'Μπαταρία', charging: 'φορτίζει', seen: 'Θέση',
   directions: 'Οδηγίες', askWhere: 'Ρώτα πού είναι', asked: 'Στάλθηκε: {n}', askedSilent: '{n}: δεν έχει ειδοποιήσεις, θα το δει όταν ανοίξει το Parea.', askSoon: 'Μόλις ρώτησες. Περίμενε ένα λεπτό.',
   nudged: '{n} ρωτάει πού είσαι', history: 'Ιστορικό', routeOff: '{n}: δεν κρατάει διαδρομή.', histNone: 'Δεν υπάρχει κάτι για αυτή τη μέρα.', histShort: 'Κρατάει ιστορικό 24 ωρών.', histMine: 'Κρατάς ιστορικό 24 ωρών. Το αλλάζεις στο «Τι βλέπουν οι φίλοι σου».', byWalk: 'Με τα πόδια, {d}', byRun: 'Τρέξιμο, {d}', byBike: 'Με ποδήλατο, {d}', byCar: 'Με αμάξι, {d}', routeHidden: 'Κρυφή όσο {n} δεν μοιράζεται ακριβή θέση.',
   stop: 'Στάση', stopNow: 'Εδώ τώρα', trip: 'Διαδρομή {d}', top: 'έως {s}', gap: 'Χωρίς σήμα', removePerson: 'Αφαίρεση από την παρέα', removeSure: 'Να αφαιρεθεί: {n}; Χάνει αμέσως την πρόσβαση, σβήνονται τα μέρη που έβαλε και αλλάζει η πρόσκληση, για να μην ξαναμπεί με την παλιά.', remove: 'Αφαίρεση', bgOn: 'Μοιράζεται στο παρασκήνιο',
@@ -183,11 +193,21 @@ const EL = {
   oemTitle: 'Αν σταματάει μόνο του', oemWhy: 'Κάποια κινητά κλείνουν εφαρμογές για την μπαταρία. Στο δικό σου:', oemOther: 'Βήματα για άλλα κινητά', oemOpen: 'Άνοιξε τις ρυθμίσεις της εφαρμογής',
   oemXiaomi: 'Ρυθμίσεις → Εφαρμογές → Διαχείριση εφαρμογών → Parea: άνοιξε την «Αυτόματη εκκίνηση». | Στην ίδια σελίδα, Εξοικονόμηση μπαταρίας → «Χωρίς περιορισμούς». | Στις πρόσφατες εφαρμογές κράτα πατημένο το Parea και πάτα το λουκέτο.',
   oemSamsung: 'Ρυθμίσεις → Μπαταρία → Όρια χρήσης στο παρασκήνιο → «Εφαρμογές που δεν κοιμούνται αυτόματα» → + → Parea. | Ρυθμίσεις → Εφαρμογές → Parea → Μπαταρία → «Χωρίς περιορισμούς».',
+  oemOppo: 'Ρυθμίσεις → Εφαρμογές → Διαχείριση εφαρμογών → Parea → Χρήση μπαταρίας: επίτρεψε τη δραστηριότητα στο παρασκήνιο και την αυτόματη εκκίνηση. | Στις πρόσφατες εφαρμογές άνοιξε το μενού δίπλα στο Parea και πάτα «Κλείδωμα».',
   oemHuawei: 'Ρυθμίσεις → Μπαταρία → Εκκίνηση εφαρμογών → Parea: κλείσε την αυτόματη διαχείριση. | Στο παράθυρο που βγαίνει άνοιξε και τα τρία: αυτόματη εκκίνηση, δευτερεύουσα εκκίνηση, εκτέλεση στο παρασκήνιο.',
   newApp: 'Βγήκε νέα έκδοση της εφαρμογής', newAppWhy: 'Έχει διορθώσεις, και στο SOS. Κατέβασέ τη και άνοιξε το αρχείο. Μένεις συνδεδεμένος.', newAppBtn: 'Λήψη',
   alertsName: 'Ειδοποιήσεις', mapLabel: 'Χάρτης', mapInfo: 'Πληροφορίες χάρτη', qrLabel: 'Κωδικός QR με την πρόσκληση', placeIcon: 'Εικονίδιο', opens: 'Ανοίγει',
   c_blue: 'Μπλε', c_sky: 'Γαλάζιο', c_teal: 'Τιρκουάζ', c_green: 'Πράσινο', c_lime: 'Λαχανί', c_amber: 'Κίτρινο', c_orange: 'Πορτοκαλί', c_rose: 'Ροζ', c_magenta: 'Φούξια', c_violet: 'Μωβ', c_brown: 'Καφέ', c_slate: 'Γκρι',
   i_home: 'Σπίτι', i_school: 'Σχολή', i_work: 'Δουλειά', i_gym: 'Γυμναστήριο', i_coffee: 'Καφές', i_bar: 'Μπαρ', i_food: 'Φαγητό', i_shop: 'Μαγαζί', i_heart: 'Καρδιά', i_star: 'Αστέρι',
+  // with the app closed
+  awayYes: 'Σε βλέπουν και με κλειστή εφαρμογή', awayNo: 'Σε βλέπουν μόνο όσο είναι ανοιχτό το Parea', awayHow: 'Πώς',
+  lackLoc: 'Δεν επιτρέπεται η τοποθεσία: δεν σε βλέπει κανείς', lackExact: 'Λείπει η «Ακριβής τοποθεσία»: σε βλέπουν μόνο περίπου', lackOn: 'Το παρασκήνιο σταμάτησε', bgAgain: 'Ξεκίνα',
+  lackAlways: 'Λείπει η τοποθεσία «Πάντα»: δεν ξεκινάει μόνο του', lackBattery: 'Λείπει η εξαίρεση μπαταρίας: το Android μπορεί να το κλείσει', lackAlerts: 'Είναι κλειστές οι ειδοποιήσεις: δεν χτυπάει SOS εδώ',
+  lackMove: 'Το OwnTracks δεν είναι στο «Move»: σε βλέπουν ώρες πίσω', lackOt: 'Το OwnTracks σταμάτησε. Τελευταίο σήμα {t}', gapNote: 'Το Android είχε σταματήσει το Parea από τις {a} έως τις {b}', gapFix: 'Τι βοηθάει',
+  setupTitle: 'Και με κλειστή εφαρμογή', setupStep: 'Βήμα {n} από {m}', setupSkip: 'Παράλειψη', setupNot: 'Όχι τώρα', setupMaker: 'Κάτι ακόμα για κινητά {m}', setupDid: 'Το έκανα', setupOpen: 'Ρυθμίσεις',
+  setupLast: 'Να σε βλέπει η παρέα «{g}» και με κλειστή εφαρμογή;', setupLastWhy: 'Θα βλέπουν πού είσαι και με κλειδωμένη οθόνη. Όσο είναι ανοιχτό, το Android δείχνει μια μόνιμη ειδοποίηση. Το βάζεις σε παύση ή το κλείνεις όποτε θέλεις.', setupYes: 'Ναι, συμφωνώ', setupDone: 'Έτοιμο. Σε βλέπουν και με κλειστή εφαρμογή.',
+  activeAgo: 'ενεργό {t}', silent: 'Δεν απαντάει', silentAt: 'Δεν απαντάει · {p}',
+  staleSilent: 'Το κινητό δεν απαντάει από τις {t}. Μπορεί να είναι κλειστό ή χωρίς ίντερνετ. Αυτή είναι η τελευταία γνωστή θέση.', staleNoBg: 'Δεν έχει ρυθμίσει το παρασκήνιο, οπότε φαίνεται μόνο όσο έχει ανοιχτό το Parea.',
 };
 
 const ALL = { en: EN, el: EL };

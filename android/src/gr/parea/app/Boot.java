@@ -10,7 +10,7 @@ import android.os.SystemClock;
 
 /** After a reboot or an update, every few minutes while sharing, and when a button in one of our notices is pressed. */
 public final class Boot extends BroadcastReceiver {
-    static final String TICK = "gr.parea.app.TICK", SOS = "gr.parea.app.SOS", STOP = "gr.parea.app.STOP", SAW = "gr.parea.app.SAW";
+    static final String TICK = "gr.parea.app.TICK", PULSE = "gr.parea.app.PULSE", SOS = "gr.parea.app.SOS", STOP = "gr.parea.app.STOP", SAW = "gr.parea.app.SAW";
     private static final long EVERY = 12 * 60000L;
     private static PowerManager.WakeLock start;            // kept here, because Android complains about one that is forgotten while it is on
     private static volatile long next;                     // when the alarm is due; 0 in a process that has not set one yet
@@ -23,6 +23,12 @@ public final class Boot extends BroadcastReceiver {
             return;
         }
         if (what.equals(SAW)) { Note.saw(c, i); return; }
+        if (what.equals(PULSE)) {
+            pulse(c);
+            Beacon b = Beacon.self;
+            if (b != null) b.pulse();
+            return;
+        }
         look(c);
     }
 
@@ -43,6 +49,18 @@ public final class Boot extends BroadcastReceiver {
 
     /** Android's own list of jobs has come by as well. If the alarm got lost, this is the way back. */
     static void second(Context c) { if (Beacon.self == null || SystemClock.elapsedRealtime() > next + 3 * 60000L) look(c); }
+
+    /** On the charger battery doesn't matter, and Android lets the phone wake up for a moment every minute. */
+    static void pulse(Context c) {
+        AlarmManager m = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        PendingIntent next = PendingIntent.getBroadcast(c, 5, new Intent(c, Boot.class).setAction(PULSE), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (!Beacon.plugged || Beacon.self == null && Store.links(c).isEmpty()) { m.cancel(next); return; }
+        try {
+            m.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 60000, next);
+        } catch (SecurityException e) {                                          // exact alarms are switched off: then only while the phone is awake
+            m.cancel(next);
+        }
+    }
 
     /** Every 12 minutes, even in deep sleep, for as long as something is shared. */
     static void arm(Context c) { arm(c, EVERY); }

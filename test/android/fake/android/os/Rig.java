@@ -81,6 +81,9 @@ public final class Rig {
     public static final Set<String> granted = Collections.synchronizedSet(new HashSet<String>());
     /** Notices allowed; no battery limit; the location switch; the lock screen, and whether it has a PIN. */
     public static volatile boolean notify = true, unlimited = true, location = true, locked, secure = true;
+    /** On the charger, and with the screen on; and whoever in the app wants to hear about it. */
+    public static volatile boolean plugged, screen;
+    public static volatile android.content.BroadcastReceiver events;
     /** What the battery saver does to positions while the screen is off, as in PowerManager; -1 when it is not on. */
     public static volatile int saver = -1;
     /** Android doesn't let the app start by itself; its list of jobs knows about us. */

@@ -96,7 +96,11 @@ public final class Rig {
     public static volatile android.location.LocationListener ear;
     public static volatile Handler earHand;
     public static volatile android.hardware.TriggerEventListener motion;
+    /** How the phone lies, as its accelerometer feels it. null: there is none that works. */
+    public static volatile float[] pose = { 0.1f, 0.2f, 9.8f };
+    public static volatile android.hardware.SensorEventListener scales;
     public static volatile android.net.ConnectivityManager.NetworkCallback net;
+    public static volatile android.net.Network wifi;
 
     public static synchronized void say(String s) { System.out.println(s); System.out.flush(); }
     public static String text(int id) { String n = names.get(id); return n == null ? "?" + id : strings.getOrDefault(n, "?" + n); }

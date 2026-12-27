@@ -40,6 +40,10 @@ final class Store {
         box(c).edit().putString("links", s.toString()).apply();
     }
 
+    /** Where the phone stood last, and what wifi says there: so that it knows its way after a restart. It never leaves the phone. */
+    static String base(Context c) { String s = box(c).getString("base", ""); return s.length() == 0 ? null : s; }
+    static void base(Context c, String kept) { box(c).edit().putString("base", kept == null ? "" : kept).apply(); }
+
     /** Has the server heard what was chosen there without a signal? */
     static boolean told(Context c, Link l) { return l.wish == null || box(c).getLong("told " + l.url, 0) >= l.wishAt; }
     static void tell(Context c, Link l) { box(c).edit().putLong("told " + l.url, l.wishAt).commit(); }

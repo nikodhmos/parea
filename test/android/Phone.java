@@ -72,6 +72,12 @@ public class Phone {
             case "tick": new Boot().onReceive(c, new Intent(Boot.TICK)); break;
             case "boot": new Boot().onReceive(c, new Intent("android.intent.action.BOOT_COMPLETED")); break;
             case "stir": if (Rig.motion != null) Rig.motion.onTrigger(null); else Rig.say("NOSENSOR"); break;
+            case "pose": { if (x.equals("none")) { Rig.pose = null; break; } String[] p = x.split(" "); Rig.pose = new float[] { Float.parseFloat(p[0]), Float.parseFloat(p[1]), Float.parseFloat(p[2]) }; break; }
+            case "wifi": {                                                        // in the reach of a router it knows, or out of it
+                android.net.Network old = Rig.wifi; Rig.wifi = x.equals("on") ? new android.net.Network(true) : null;
+                if (Rig.net != null) { if (old != null) Rig.net.onLost(old); Rig.net.onAvailable(Rig.wifi != null ? Rig.wifi : new android.net.Network(false)); }
+                break;
+            }
             case "quiet": Store.box(c).edit().putBoolean("quiet", Boolean.parseBoolean(x)).commit(); break;
             case "alerts": Rig.notify = Boolean.parseBoolean(x); break;
             case "deny": Rig.granted.remove(x); break;

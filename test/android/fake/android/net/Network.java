@@ -1,4 +1,3 @@
 package android.net;
-import java.util.*;
 
-public class Network { }
+public class Network { public final boolean wifi; public Network(boolean w) { wifi = w; } }

@@ -487,13 +487,15 @@ export class Group extends DurableObject {
     if (!num(raw.lat, -90, 90) || !num(raw.lon, -180, 180)) return;
     if (!num(raw.ts, now - DAY, now + 5 * MIN)) return;
     if (from === 'page' && this.covered(m)) {
-      if (!raw.own || !num(raw.spd, 0, 140) || !(raw.acc <= 50)) return;   // another device, or only wifi: that phone knows better
-      from = 'app';                                                     // the page inside the app itself, and satellites have seen it
+      if (!raw.own || !(raw.acc <= 50)) return;                         // another device: that phone knows better
+      if (!num(raw.spd, 0, 140) && !(m.track?.at && dist(m.track.at, raw) > 150)) return;   // only wifi: that says nothing new, unless it names another part of town
+      from = 'app';                                                     // the page inside the app itself
     }
     const prev = m.loc, before = m.place, { due } = m, exact = m.mode === 'precise';
     const fix = {
       lat: +raw.lat.toFixed(6), lon: +raw.lon.toFixed(6), ts: Math.min(raw.ts, now),
       acc: num(raw.acc, 0, 1e5) ? Math.round(raw.acc) : 100, spd: num(raw.spd, 0, 140) ? +raw.spd.toFixed(1) : null,
+      ...(background && raw.held > 0 && { held: raw.held }),
     };
     const own = {
       bat: num(raw.bat, 0, 100) ? Math.round(raw.bat) : prev?.bat ?? null, chg: typeof raw.chg === 'boolean' ? raw.chg : prev?.chg ?? null,
@@ -514,7 +516,11 @@ export class Group extends DurableObject {
       if (!m.spot || dist(m.spot, m.loc) > 400) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: fix.ts, off: null };
     } else {
       const s = (m.track ??= prev && prev.acc <= 60 ? { at: { lat: prev.lat, lon: prev.lon, acc: prev.acc, since: m.spot?.ts || prev.ts, ts: prev.ts, w: 0.01, sure: true, votes: 1 }, heard: prev.ts } : {});
-      if (background && m.line) s.app = now;
+      if (background && m.line) {
+        const [ws] = this.ctx.getWebSockets('bg:' + m.id), v = ws?.deserializeAttachment()?.v;
+        s.app = now;
+        if (v) s.wise = v >= 3 ? 1 : 0;                                 // since version 2.1 the app checks for itself what wifi says
+      }
       s.hurry = !!m.sos;
       turned = this.settle(m, s, fix, from, own, !prev);
     }
@@ -536,7 +542,7 @@ export class Group extends DurableObject {
    * to be somewhere else.
    */
   settle(m, s, fix, from, own, first) {
-    const { out, was, left, came, same } = this.trace(m, s, fix, from);
+    const { out, was, left, came, never, same } = this.trace(m, s, fix, from);
     m.loc = { lat: +out.lat.toFixed(6), lon: +out.lon.toFixed(6), ts: out.ts, acc: out.acc, spd: out.spd, mv: out.mv, ...own, ...(!out.go && { hdg: null }) };
     const turned = left || came || !!m.spot?.go !== out.go;
     if (left && was.ts - was.since >= 5 * MIN) {
@@ -545,7 +551,7 @@ export class Group extends DurableObject {
     }
     if (out.go) m.spot = { ...m.spot, go: 1 };
     else if (turned) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: s.at.since, off: m.spot?.off || null, ...(m.place && m.spot?.in && { in: m.spot.in, wide: m.spot.wide }) };
-    this.fence(m, { quiet: first || (same && s.at.since === s.first), calm: !out.go && from !== 'rare' });
+    this.fence(m, { quiet: first || (same && s.at.since === s.first), calm: !out.go && from !== 'rare', hunch: !!s.hunch, never });
     return turned;
   }
 
@@ -558,7 +564,8 @@ export class Group extends DurableObject {
    */
   trace(m, s, fix, from) {
     const was = s.at && { ...s.at }, went = !!s.go, before = s.heard || 0, out = steady(s, fix, from);
-    if (s.undo) this.unremember(m, s.undo, before);                     // they had not left after all
+    const never = !!s.undo;                                             // they had not left after all
+    if (never) this.unremember(m, s.undo, before);
     s.undo = 0;
     const same = !!was && s.at.since === was.since;                     // still the same stay, even if it turned out to be a street away
     const came = !out.go && (!same || went || dist(was, s.at) > 25), left = !!was && !went && (out.go || (!same && s.at.since >= was.ts));
@@ -574,7 +581,7 @@ export class Group extends DurableObject {
       if (went) this.unremember(m, s.at.since, fix.ts);                 // it took a moment to see that they had stopped
       this.remember(m, { ...out, ts: s.at.since }, true);
     }
-    return { out, was, left, came, same: same && !went && !out.go };
+    return { out, was, left, came, never, same: same && !went && !out.go };
   }
 
   /** Keep a point of the route: one per 25 m while moving, and with `sure` the beginning and the end of every stop. */
@@ -647,11 +654,12 @@ export class Group extends DurableObject {
    * passed. Whoever only drives past, or is back before that, has neither
    * arrived nor left. The time that is told is always when it really happened.
    * `quiet`: they have not moved since we know them, it has only become clearer where they are.
-   * `calm`: they are standing still, and that is certain.
+   * `calm`: they are standing still, and that is certain. `hunch`: only wifi says that they are not where satellites had them.
+   * `never`: it has just turned out that they had not left, so what was waiting to be told is not true.
    */
-  fence(m, { quiet, calm, anew }) {
+  fence(m, { quiet, calm, anew, hunch, never }) {
     const { loc } = m, since = m.spot.go ? loc.ts : Math.min(loc.ts, m.spot.ts), at = Math.max(since, loc.ts - MIN);   // they have been here since then, even if it only turns out now
-    if (age(m.due, loc.ts) >= this.dwell(m)) this.announce(m);           // nothing in between has said otherwise
+    if (!never && age(m.due, loc.ts) >= this.dwell(m)) this.announce(m); // nothing in between has said otherwise
     let here = (m.place && this.places.get(m.place)) || null;
     for (let next, n = 0; n < 6 && (next = this.placeOf(loc, here, anew && here?.id === anew)) !== here; n++) {
       const old = m.due, drop = () => { m.due = old.then ? { ...old.then, set: 0 } : null; };
@@ -672,7 +680,7 @@ export class Group extends DurableObject {
           drop();
         } else {
           const p = old && this.places.get(old.id);
-          if (old && (!p || dist(loc, p) > p.r + 250)) this.announce(m);
+          if (old && !hunch && (!p || dist(loc, p) > p.r + 250)) this.announce(m);
           m.spot.in = Math.max(since, m.spot.off?.ts || 0);
           if (!quiet) m.due = { type: 'arrive', id: here.id, name: here.name, icon: here.icon, ts: m.spot.in, at, then: m.due };   // next door: they have left the one once they have arrived at the other
         }
@@ -680,7 +688,7 @@ export class Group extends DurableObject {
     }
     m.place = here?.id || null;
     const { due } = m, p = due && this.places.get(due.id), waited = age(due, loc.ts);
-    if (due && (waited >= this.dwell(m) || (due.type === 'arrive' ? calm && waited >= 75e3 : p && dist(loc, p) > p.r + 250))) this.announce(m);   // longer than a red light
+    if (due && (waited >= this.dwell(m) || (!hunch && (due.type === 'arrive' ? calm && waited >= 75e3 : p && dist(loc, p) > p.r + 250)))) this.announce(m);   // longer than a red light
     else if (due && !due.set && !m.late) { due.set = 1; this.ctx.waitUntil(this.plan()); }
   }
 
@@ -696,8 +704,8 @@ export class Group extends DurableObject {
     return m.pinged > mute ? m.pinged + 15 * MIN : hush >= mute ? Infinity : Math.max(mute + 10 * MIN, hush + 6 * HOUR);
   }
 
-  /** A phone that says something every three minutes has to have said it twice. */
-  dwell(m) { return m.prefs.move === 1 && m.ot && !m.line ? 2 * DWELL : DWELL; }
+  /** A phone that says something every three minutes has to have said it twice. And if only wifi says that they have gone, it may well change its mind. */
+  dwell(m) { return m.track?.hunch ? 5 * MIN : m.prefs.move === 1 && m.ot && !m.line ? 2 * DWELL : DWELL; }
 
   /** What was due is certain now, and so is what it was waiting for (`then`). */
   announce(m, due = m.due) {
@@ -1111,7 +1119,7 @@ export class Group extends DurableObject {
     this.locate(m, {
       lat: body.lat, lon: body.lon, acc: body.acc, hdg: body.cog, bat: body.batt,
       ts: live ? Date.now() - (num(body.age, 0, 600) ? body.age * 1000 : 0) : (stillThere(body) || body.tst) * 1000 + off,
-      spd: num(body.vel, 0, 500) ? body.vel / 3.6 : undefined,
+      spd: num(body.vel, 0, 500) ? body.vel / 3.6 : undefined, held: num(body.held, 1, 1e6) ? body.held : 0,
       chg: body.bs === 2 || body.bs === 3 ? true : body.bs === 1 ? false : undefined,
     }, true);
     if (first || changed) {

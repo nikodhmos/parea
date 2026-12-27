@@ -3,6 +3,8 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Cloud, crew, at, clock, MIN, HOUR } from './cloud.mjs';
 import { build, network, Phone } from './android/phone.mjs';
+import { spot, dice } from './walks.mjs';
+import { dist } from '../public/geo.js';
 
 const HOME = [39.36, 22.94];
 const classes = build();
@@ -351,7 +353,7 @@ const wifi = (p, [la, lo], acc = 40) => p.do(`at ${la.toFixed(6)} ${lo.toFixed(6
 const drift = (s) => step(9 * Math.sin(s / 7), 9 * Math.cos(s / 5));
 const asked = async (p) => (await p.ask('asked', /^ASKED/));
 
-test('at rest: wifi that names another street makes the phone look, but nobody is told that it went there', need, async () => {
+test('at rest: wifi that names another street makes the phone look if somebody has touched it, but nobody is told that it went there', need, async () => {
   const { net, p } = await pocket();
   await p.walk(5 * MIN, drift);
   await p.pass(3 * MIN);
@@ -359,7 +361,12 @@ test('at rest: wifi that names another street makes the phone look, but nobody i
   const n = net.sent.length, ghost = step(310, 120);
   await wifi(p, ghost);
   await p.pass(1000);
-  assert.match(await asked(p), /gps/, 'it does look whether that is true');
+  assert.doesNotMatch(await asked(p), /gps/, 'it lies there as before, so wifi must be wrong');
+  await p.do('pose 0 6 7');
+  await p.pass(4000);
+  await wifi(p, ghost);
+  await p.pass(1000);
+  assert.match(await asked(p), /gps/, 'somebody has touched it: it does look whether that is true');
   await p.walk(70e3, drift, { every: 5e3 });
   assert.doesNotMatch(await asked(p), /gps/, 'satellites say it is not, and that is that');
   for (let i = 0; i < 3; i++) { await p.pass(10 * MIN); await p.do('tick'); await wifi(p, step(312, 118)); await p.pass(2000); assert.doesNotMatch(await asked(p), /gps/, 'the same mistake again is no reason to look again'); }
@@ -422,8 +429,9 @@ test('no satellites for minutes, and wifi says elsewhere: then wifi is believed 
   await p.do('stir');
   for (let i = 0; i < 11; i++) { await wifi(p, step(900 + i, 400 - i)); await p.pass(30e3); }    // underground, and out again somewhere else
   const far = positions(net, n).filter((s) => metres([s.body].flat().at(-1), step(905, 395)) < 30);
-  assert.ok(far.length, 'the group hears about it, and the server decides what to make of it');
-  assert.ok(far[0].at - start >= 4 * MIN, 'but not before satellites have had their chance');
+  assert.ok(far.length, 'the group hears about it');
+  assert.ok(far[0].at - start >= 75e3, 'but not before satellites have had their chance');
+  assert.ok(far[0].at - start <= 2.5 * MIN, `after ${Math.round((far[0].at - start) / 1000)} s`);
 });
 
 test('21. the phone\'s clock is set back two hours: it goes on reporting', need, async () => {
@@ -696,4 +704,115 @@ test('27. an app that makes the position up is running: friends hear so, and see
   await p.walk(MIN, () => [39.37, 22.94, 0]);                               // the other app is closed
   assert.equal(anna.sees(nikos).lost, null);
   assert.ok(Math.abs(anna.sees(nikos).loc.lat - 39.37) < 1e-3);
+});
+
+// ───────────── the phone and the server together: nobody stays behind on the map ─────────────
+
+const sat = (d, x = 0, y = 0, spd = 0) => ({ ...spot(x + d.bell(3), y + d.bell(3)), acc: 8, spd }), air = (d, x = 0, y = 0, acc = 20) => ({ ...spot(x + d.bell(5), y + d.bell(5)), acc });
+/** Lets Anna look at the map all the time, or not at all, and tells when she sees Nikos at that spot. */
+function watch(anna, nikos, looks, where, near = 60) {
+  const start = clock(), r = { at: null, lies: 0, oldest: 0 };
+  let last = 0;
+  r.each = async (t) => {
+    if (looks && t % 30 === 0) await anna.say('look');
+    const { loc } = anna.sees(nikos);
+    if (loc.ts !== last && loc.ts > start + 90e3 && dist(loc, where) > near) r.lies++;   // the old spot, with a new time
+    last = loc.ts;
+    if (r.at === null && dist(loc, where) <= near) { r.at = (clock() - start) / MIN; return false; }
+    return true;
+  };
+  return r;
+}
+
+for (const looks of [true, false]) for (const every of [10, 20, 30, 60]) for (const [how, v] of [['on foot', 1.3], ['by car', 12]]) {
+  test(`satellites every ${every} seconds, ${how}, ${looks ? 'a friend looks' : 'nobody looks'}: they are seen to go along`, need, async () => {
+    const { anna, nikos, p } = await pocket(), d = dice(every);
+    await p.live(5 * MIN, { gps: () => sat(d) });
+    await p.do('stir');
+    let far = 0, n = 0, last = -99;
+    await p.live(12 * MIN, {
+      gps: (t) => (t - last >= every ? sat(d, (last = t) * v, 0, v) : null),
+      each: async (t) => {
+        if (looks && t % 30 === 0) await anna.say('look');
+        if (t % 120 === 0) await p.do('stir');
+        if (t < 3 * Math.max(every, 20) + 30) return;                      // until it is certain that they have left
+        n++;
+        if (dist(anna.sees(nikos).loc, spot(t * v, 0)) > 60 + v * (every + 30)) far++;
+      },
+    });
+    assert.ok(far <= n * 0.02, `left behind for ${far} of ${n} seconds`);
+  });
+}
+
+for (const looks of [true, false]) {
+  test(`taken 1.5 km away without the motion sensor noticing, and only wifi there; ${looks ? 'a friend looks: seen within three minutes' : 'nobody looks: within a quarter of an hour'}`, need, async () => {
+    const { anna, nikos, p } = await pocket(), d = dice(5), there = spot(1500, 0);
+    await p.live(10 * MIN, { gps: () => sat(d), wifi: () => air(d) });
+    await p.do('pose 6 7 2');                                              // it lies differently now
+    const seen = watch(anna, nikos, looks, there);
+    await p.live((looks ? 6 : 40) * MIN, { wifi: () => air(d, 1500), each: seen.each });
+    assert.ok(seen.at !== null && seen.at <= (looks ? 3 : 15), seen.at === null ? 'never seen there' : `after ${seen.at.toFixed(1)} min`);
+    assert.equal(seen.lies, 0, 'told that it is still at the old spot, with a new time');
+  });
+
+  test(`Android had stopped the app, and it comes back 1.5 km away with only wifi; ${looks ? 'a friend looks' : 'nobody looks'}: seen within three minutes`, need, async () => {
+    const { anna, nikos, p } = await pocket(), d = dice(6), there = spot(1500, 0);
+    await p.live(10 * MIN, { gps: () => sat(d), wifi: () => air(d) });
+    await p.again(20 * MIN);
+    await p.do('pose 6 7 2');
+    await p.hears();
+    const seen = watch(anna, nikos, looks, there);
+    await p.live(10 * MIN, { wifi: () => air(d, 1500), each: seen.each });
+    assert.ok(seen.at !== null && seen.at <= 3, seen.at === null ? 'never seen there' : `after ${seen.at.toFixed(1)} min`);
+    assert.equal(seen.lies, 0);
+  });
+}
+
+for (const m of [60, 85, 115]) for (const looks of [true, false]) {
+  test(`carried ${m} m further without the motion sensor noticing, ${looks ? 'a friend looks' : 'nobody looks'}: satellites get to say where it is`, need, async () => {
+    const { anna, nikos, p } = await pocket(), d = dice(m), there = spot(m, 0);
+    await p.live(10 * MIN, { gps: () => sat(d), wifi: () => air(d) });
+    await p.do('pose 0 9.7 1');
+    const seen = watch(anna, nikos, looks, there, 25);
+    await p.live((looks ? 5 : 40) * MIN, { gps: () => sat(d, m), wifi: () => air(d, m), each: seen.each });
+    assert.ok(seen.at !== null && seen.at <= (looks ? 3 : 15), seen.at === null ? 'never seen there' : `after ${seen.at.toFixed(1)} min`);
+    assert.equal(seen.lies, 0);
+  });
+}
+
+test('lying on the table for three hours while wifi names wrong streets all the time: GPS stays off, and friends see it at home, now', need, async () => {
+  const { anna, nikos, p } = await pocket(), d = dice(8), GHOSTS = [[310, 120], [-240, 260], [1400, -300]];
+  let story = [0, 0], until = 0;
+  await p.live(8 * MIN, { gps: () => sat(d), wifi: () => air(d) });
+  let far = 0, old = 0;
+  const on = await p.live(3 * HOUR, {
+    step: 5,
+    wifi: (t) => { if (t >= until) { story = d.next() < 0.5 ? [0, 0] : d.one(GHOSTS); until = t + d.between(5, 1500); } return air(d, ...story); },
+    each: (t) => { const { loc } = anna.sees(nikos); if (dist(loc, spot(0, 0)) > 25) far += 5; if (t > 60 && clock() - loc.ts > 24 * MIN) old += 5; },
+  });
+  assert.deepEqual([far, old], [0, 0]);
+  assert.ok(on <= 60, `GPS was on for ${on} s, although nothing had moved the phone`);
+});
+
+for (const router of [true, false]) test(`picked up and put down all evening, indoors, and wifi lies now and then, ${router ? 'connected to a router at home' : 'on mobile data'}: at home, and no news`, need, async () => {
+  const { anna, nikos, p } = await pocket(), d = dice(9), GHOSTS = [[310, 120], [-240, 260], [900, -300]];
+  if (router) await p.do('wifi on');
+  await anna.say('place', { name: 'Σπίτι', icon: 'home', lat: spot(0, 0).lat, lon: spot(0, 0).lon, r: 60 });
+  let story = [0, 0], until = 0;
+  await p.live(8 * MIN, { gps: () => sat(d), wifi: () => air(d) });
+  await p.live(HOUR, { wifi: () => air(d) });
+  const n = anna.log.length;
+  let far = 0;
+  await p.live(3 * HOUR, {
+    step: 5,
+    wifi: (t) => { if (t >= until) { story = d.next() < 0.75 ? [0, 0] : d.one(GHOSTS); until = t + d.between(20, 170); } return air(d, ...story, 25); },
+    each: async (t) => {
+      if (t % 1200 === 600) await p.do(`pose ${d.between(-9, 9).toFixed(1)} ${d.between(-9, 9).toFixed(1)} 3`);
+      if (t % 2400 === 1200) await p.do('stir');
+      if (t % 60 === 0 && t % 7200 < 3600) await anna.say('look');
+      if (dist(anna.sees(nikos).loc, spot(0, 0)) > 60) far += 5;
+    },
+  });
+  assert.ok(far <= (router ? 0 : 0.03) * 3 * 3600, `away from home for ${far} s`);   // the first time it can't know that this is a lie
+  assert.deepEqual(anna.log.slice(n).filter((m) => m.t === 'event').map((m) => m.e.type), []);
 });

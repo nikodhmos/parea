@@ -221,6 +221,26 @@ for (const [what, more] of [['a computer', { acc: 35 }], ['a tablet that sees sa
   assert.equal(bad, 0, `wrong for ${bad} seconds`);
 });
 
+test('the background app is stuck at the old spot, and the page in it knows better, if only from wifi: friends see it within two minutes', async () => {
+  const { cloud, nikos, app, wrong } = await both();
+  for (let i = 0; i < 4; i++) { await app(39.36, 22.94, 9, 0); await cloud.pass(6 * MIN); }
+  const far = [39.3736, 22.94];                                            // 1.5 km up the road
+  for (let t = 0; t < 120; t += 3) { await nikos.say('loc', at(far[0] + (t % 9) * 1e-5, far[1] - (t % 6) * 1e-5, { acc: 22, own: 1 })); await cloud.pass(3000); }
+  assert.ok(wrong(...far) < 60, `${Math.round(wrong(...far))} m off`);
+  await nikos.say('loc', at(39.3737, 22.9401, { acc: 22, own: 1 }));
+});
+
+test('a page in the app that only has wifi does not pull anybody off the spot that satellites have measured', async () => {
+  const { cloud, nikos, app, wrong } = await both();
+  for (let i = 0; i < 4; i++) { await app(39.36, 22.94, 9, 0); await cloud.pass(3 * MIN); }
+  for (let t = 0; t < 1800; t += 3) {
+    if (t % 540 === 0) await app(39.36, 22.94, 9, 0);
+    await nikos.say('loc', at(39.3604, 22.9402, { acc: 20, own: 1 }));
+    await cloud.pass(3000);
+  }
+  assert.ok(wrong(39.36, 22.94) < 8, `${Math.round(wrong(39.36, 22.94))} m off`);
+});
+
 test('both see the same walk: one way, not two', async () => {
   const { cloud, anna, nikos, app, wrong } = await both();
   for (let t = 0; t < 1800; t++) {

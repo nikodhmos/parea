@@ -69,6 +69,37 @@ export class Phone {
     }
     await this.do('pass 0');
   }
+  /**
+   * Time passes second by second, and satellites and wifi answer as often as the
+   * app has asked them to: `gps(t)` and `wifi(t)` say {lat, lon, acc, spd}, or
+   * null for nothing. `each(t)` may do something in between. Returns how many
+   * seconds GPS was on. For whole evenings: `step` more than one second at a time.
+   */
+  async live(ms, { gps = () => null, wifi = () => null, each, step = 1 } = {}) {
+    this.asked ??= { mark: 0, who: new Map(), t: 0 };
+    const a = this.asked, start = a.t;
+    let on = 0;
+    for (; a.t < start + ms / 1000; a.t += step) {
+      for (; a.mark < this.log.length; a.mark++) {
+        const m = this.log[a.mark].match(/^ASK (\w+) ?(\d*)/);
+        if (m?.[1] === 'none') a.who.clear(); else if (m) a.who.set(m[1], { ms: +m[2], at: a.t });
+      }
+      if (a.who.has('gps')) on += step;
+      if ((await each?.(a.t - start)) === false) break;
+      for (const [who, q] of a.who) {
+        if (who === 'passive' || a.t === q.at || (a.t - q.at) % Math.max(1, q.ms / 1000) >= step) continue;
+        const f = who === 'gps' ? gps(a.t - start) : wifi(a.t - start);
+        if (f) await this.do(`at ${f.lat.toFixed(6)} ${f.lon.toFixed(6)} ${f.acc} ${f.spd ?? -1} ${who}`);
+      }
+      await this.do(`pass ${step * 1000}`);
+      await this.cloud.pass(step * 1000);
+      if (step > 1 || a.t % 3 === 0) await real(1);
+    }
+    return on;
+  }
+  /** Switched off by Android or by its owner, and on again later. */
+  async again(away) { await this.off(); await this.cloud.pass(away); this.asked = undefined; const from = this.log.length; await this.on(); this.asked = { mark: from, who: new Map(), t: 0 }; await this.do('boot'); }
+
   /** The satellites are in view: a position every few seconds, wherever `path(seconds)` says. */
   async walk(ms, path, { every = 10e3, acc = 8 } = {}) {
     for (let t = 0; t < ms; t += every) { const [lat, lon, spd = 0] = path(t / 1000); await this.do(`at ${lat.toFixed(6)} ${lon.toFixed(6)} ${acc} ${spd}`); await this.pass(every, every); }

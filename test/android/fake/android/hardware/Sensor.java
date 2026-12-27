@@ -1,4 +1,7 @@
 package android.hardware;
-import java.util.*;
 
-public final class Sensor { public static final int TYPE_SIGNIFICANT_MOTION = 17; }
+public final class Sensor {
+    public static final int TYPE_ACCELEROMETER = 1, TYPE_SIGNIFICANT_MOTION = 17;
+    public final int type;
+    Sensor(int t) { type = t; }
+}

@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.hardware.TriggerEvent;
 import android.hardware.TriggerEventListener;
@@ -49,7 +51,7 @@ import org.json.JSONObject;
 public final class Beacon extends Service implements LocationListener {
     static volatile Beacon self;
 
-    private static final long MINUTE = 60000L;
+    private static final long MINUTE = 60000L, HOUR = 60 * MINUTE;
 
     private HandlerThread thread;
     private Handler hand;                                  // everything below happens on this one thread
@@ -57,8 +59,8 @@ public final class Beacon extends Service implements LocationListener {
     private Unsent unsent;                                 // used on the net thread only
     private LocationManager places;
     private SensorManager sensors;
-    private Sensor stirSensor;
-    private Awake look, post, wire, news;                  // what the phone has to stay awake for
+    private Sensor stirSensor, weight;                     // one that wakes the phone up when it is carried along, and one that knows which way is down
+    private Awake look, post, wire, news, touch;           // what the phone has to stay awake for
     private int posts;                                     // jobs that wait or run on the net thread
     private ConnectivityManager.NetworkCallback online;
     private final Motion motion = new Motion();
@@ -66,7 +68,12 @@ public final class Beacon extends Service implements LocationListener {
     private volatile List<Link> links = new ArrayList<Link>();
     private boolean held, rough, asked;
     private volatile boolean deaf;                         // Android shows none of our notices, so no SOS can ring here
-    private String tuned = "", shown = "";
+    private String tuned = "", shown = "", kept;
+    private float[] pose, lies;                            // how the phone lay when it last knew where it was, and how it lies now
+    private Network wifi, port;                            // the wifi it is connected to, and the one it was connected to then
+    private boolean feeling;
+    private final List<Runnable> onFelt = new ArrayList<Runnable>();
+    private long feltAt = -MINUTE, glanceAt = -HOUR, glanceUntil;
     private volatile String told;                          // the trouble with the position that friends already know about
     static volatile String trouble;                        // "off", "signal", "saver", "mock", or null: why this phone can't say where it is
     private long liveUntil, gpsAt, saidAt;
@@ -109,11 +116,13 @@ public final class Beacon extends Service implements LocationListener {
         places = (LocationManager) getSystemService(LOCATION_SERVICE);
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         stirSensor = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
+        weight = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         look = new Awake(power, "look");
         post = new Awake(power, "send");
         wire = new Awake(power, "line");
         news = new Awake(power, "news");
+        touch = new Awake(power, "touch");
         unsent = new Unsent(new File(getFilesDir(), "unsent.txt"));
         net = Executors.newSingleThreadExecutor();
         // Live positions are worth nothing a moment later: if the line is slow, the oldest are dropped.
@@ -122,7 +131,8 @@ public final class Beacon extends Service implements LocationListener {
         thread.start();
         hand = new Handler(thread.getLooper());
         online = new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network n) { on(new Runnable() { @Override public void run() { poke(); flush(); Call.end(Beacon.this); } }); }
+            @Override public void onAvailable(final Network n) { on(new Runnable() { @Override public void run() { if (isWifi(n)) wifi = n; poke(); flush(); Call.end(Beacon.this); } }); }
+            @Override public void onLost(final Network n) { on(new Runnable() { @Override public void run() { if (n != null && n.equals(wifi)) wifi = null; moored(); check(true); } }); }   // out of the reach of this wifi: gone, perhaps
         };
         try {
             ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerNetworkCallback(
@@ -130,6 +140,8 @@ public final class Beacon extends Service implements LocationListener {
         } catch (RuntimeException e) { online = null; }
         self = this;
         motion.feels = stirSensor != null;
+        kept = Store.base(this);
+        if (kept != null) motion.recall(kept, up());
         motion.stir(up());
         motion.doubt(up());
         deaf = !Note.rings(this);
@@ -155,6 +167,7 @@ public final class Beacon extends Service implements LocationListener {
             hand.removeCallbacksAndMessages(null);
             try { places.removeUpdates(this); } catch (RuntimeException e) { /* was not listening */ }
             if (stirSensor != null) sensors.cancelTriggerSensor(stirred, stirSensor);
+            if (weight != null) sensors.unregisterListener(scales);
             if (online != null) ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(online);
             Boot.arm(this);                                                      // if it was not us who ended this, it begins again
             final Ear[] all;
@@ -163,7 +176,7 @@ public final class Beacon extends Service implements LocationListener {
             net.shutdown();
             talk.shutdownNow();
             thread.quit();
-            for (Awake a : new Awake[] { look, post, wire, news }) a.done();
+            for (Awake a : new Awake[] { look, post, wire, news, touch }) a.done();
         }
         super.onDestroy();
     }
@@ -204,7 +217,7 @@ public final class Beacon extends Service implements LocationListener {
 
     private void apply() {
         links = Store.links(this);
-        if (links.isEmpty()) { stopSelf(); return; }
+        if (links.isEmpty()) { Store.base(this, null); stopSelf(); return; }
         Set<String> urls = new HashSet<String>();
         for (Link l : links) urls.add(l.url);
         synchronized (ears) {
@@ -274,7 +287,86 @@ public final class Beacon extends Service implements LocationListener {
     // ───────── where am I ─────────
 
     private final TriggerEventListener stirred = new TriggerEventListener() {
-        @Override public void onTrigger(TriggerEvent e) { on(new Runnable() { @Override public void run() { motion.doubt(up()); wake(); } }); }
+        @Override public void onTrigger(TriggerEvent e) { on(new Runnable() { @Override public void run() { motion.touched = true; motion.doubt(up()); wake(); } }); }
+    };
+
+    /**
+     * On some phones the motion sensor is slow, or misses things. So now and then,
+     * whenever the phone is awake anyway, Parea looks which way is down: a phone
+     * that nobody has touched lies exactly as before. That costs next to nothing.
+     */
+    private void feel(Runnable then) {
+        if (weight == null) { motion.touched = true; if (then != null) then.run(); return; }
+        if (then != null) onFelt.add(then);
+        if (feeling) return;
+        feeling = true;
+        touch.least(3000);
+        hand.postDelayed(numb, 2000);
+        sensors.registerListener(scales, weight, SensorManager.SENSOR_DELAY_NORMAL, hand);
+    }
+
+    private final SensorEventListener scales = new SensorEventListener() {
+        @Override public void onSensorChanged(SensorEvent e) { if (feeling) felt(new float[] { e.values[0], e.values[1], e.values[2] }); }
+        @Override public void onAccuracyChanged(Sensor s, int accuracy) { }
+    };
+    private final Runnable numb = new Runnable() { @Override public void run() { if (feeling) felt(null); } };   // it doesn't answer: then nobody knows
+
+    private void felt(float[] how) {
+        feeling = false;
+        hand.removeCallbacks(numb);
+        sensors.unregisterListener(scales);
+        feltAt = up();
+        lies = how;
+        if (how == null || pose == null || Math.abs(how[0] - pose[0]) + Math.abs(how[1] - pose[1]) + Math.abs(how[2] - pose[2]) > 0.9f) motion.touched = true;
+        List<Runnable> all = new ArrayList<Runnable>(onFelt);
+        onFelt.clear();
+        for (Runnable r : all) r.run();
+    }
+
+    /** It is where Parea thinks it is, and lies like this. */
+    private final Runnable known = new Runnable() {
+        @Override public void run() {
+            if (!motion.holds()) return;
+            port = wifi;
+            moored();
+            if (lies == null) return;
+            pose = lies;
+            motion.touched = false;
+        }
+    };
+
+    /** Still on the same wifi, without a break: then it can't have gone far. */
+    private void moored() { motion.anchored = port != null && port.equals(wifi); }
+
+    private boolean isWifi(Network n) {
+        try {
+            NetworkCapabilities c = n == null ? null : ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).getNetworkCapabilities(n);
+            return c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        } catch (RuntimeException e) { return false; }
+    }
+
+    /** Has somebody taken it along without the motion sensor noticing? `now`: there is a reason to ask, otherwise every few minutes will do. */
+    private void check(boolean now) {
+        if (held || rough || !motion.firm() || (!now && up() - feltAt < 5 * MINUTE)) return;
+        feel(new Runnable() { @Override public void run() { if (motion.touched) glance(); } });
+    }
+
+    /**
+     * Somebody has touched it. Most of the time it is still in the same room, and
+     * wifi can say so for next to nothing. If it says something else, or nothing,
+     * satellites are asked.
+     */
+    private void glance() {
+        long now = up();
+        if (held || rough || !motion.firm() || now < glanceUntil || now - glanceAt < 4 * MINUTE) return;
+        glanceAt = now;
+        glanceUntil = now + 50000;
+        listen();
+        hand.postDelayed(nothing, 50000);
+    }
+
+    private final Runnable nothing = new Runnable() {
+        @Override public void run() { if (glanceUntil == 0) return; glanceUntil = 0; if (motion.firm()) { motion.doubt(up()); wake(); } }
     };
 
     private void wake() {
@@ -289,9 +381,9 @@ public final class Beacon extends Service implements LocationListener {
 
     /** Ask Android for positions: every second while somebody watches, often while moving, rarely at rest, never while paused. */
     private void listen() {
-        boolean live = live() && !rough, firm = stirSensor != null && motion.firm();   // firm: nothing to ask, the motion sensor will say when it moves
-        String want = held || !Store.location(this) ? "off" : (motion.moving ? "go" : firm ? "firm" : "rest") + (rough ? " rough" : live && !firm ? " live" : "");
-        look.set(want.equals("off") ? 0 : motion.moving ? 10 * MINUTE : live ? liveUntil - up() + 1000 : 0);
+        boolean live = live() && !rough, glance = up() < glanceUntil && !motion.moving, firm = stirSensor != null && motion.firm() && !glance && !(live && motion.touched);   // firm: nothing to ask, the motion sensor will say when it moves
+        String want = held || !Store.location(this) ? "off" : (motion.moving ? "go" : firm ? "firm" : "rest") + (rough ? " rough" : (live && !firm) || glance ? " live" : "");
+        look.set(want.equals("off") ? 0 : motion.moving ? 10 * MINUTE : live ? liveUntil - up() + 1000 : glance ? glanceUntil - up() + 1000 : 0);
         if (want.equals(tuned)) return;
         tuned = want;
         try { places.removeUpdates(this); } catch (RuntimeException e) { /* was not listening */ }
@@ -304,7 +396,7 @@ public final class Beacon extends Service implements LocationListener {
             ask(have, "gps", live ? 1000 : 10000);
             ask(have, soft, live ? 3000 : 20000);
         } else {
-            ask(have, soft, firm ? 10 * MINUTE : live ? 15000 : stirSensor == null ? 3 * MINUTE : 10 * MINUTE);
+            ask(have, soft, firm ? 10 * MINUTE : live || glance ? 15000 : stirSensor == null ? 3 * MINUTE : 10 * MINUTE);
             ask(have, "passive", 20000);
         }
         if (!motion.moving && stirSensor != null) sensors.requestTriggerSensor(stirred, stirSensor);
@@ -317,9 +409,13 @@ public final class Beacon extends Service implements LocationListener {
 
     private static long age(Location l) { return SystemClock.elapsedRealtime() - l.getElapsedRealtimeNanos() / 1000000L; }
 
-    @Override public void onLocationChanged(Location l) {
+    @Override public void onLocationChanged(final Location l) {
         long now = up();
         if (l == null || held || age(l) > 2 * MINUTE) return;
+        if (motion.firm() && !rough && !"gps".equals(l.getProvider()) && now - feltAt > 3000) {   // has it been touched? Then what wifi says weighs more
+            feel(new Runnable() { @Override public void run() { onLocationChanged(l); } });
+            return;
+        }
         if (l.isFromMockProvider()) {                                            // that is not where it is. Friends hear so, and see the last real one with its time
             boolean news = !faked();
             fakeAt = now;
@@ -334,11 +430,21 @@ public final class Beacon extends Service implements LocationListener {
         boolean worth = motion.feed(l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : 100, sky, now);
         speed = l.hasSpeed() ? l.getSpeed() : -1;
         course = l.hasBearing() ? l.getBearing() : -1;
-        if (was != motion.moving) listen();
+        boolean agrees = !motion.moving && motion.fresh && motion.holds();
+        if (agrees && glanceUntil > 0) { glanceUntil = 0; hand.removeCallbacks(nothing); tuned = ""; listen(); }
+        if (agrees && (was || motion.touched)) { feel(known); keep(); }
+        if (was != motion.moving) { listen(); keep(); }
         if (!motion.sure || !motion.fresh) return;
         long then = System.currentTimeMillis() - Math.max(0, age(l));                                   // when it was measured, not when we heard of it
         if (worth || asked || told != null) { asked = false; report(then); check(); }
         else if (live()) whisper(then);
+    }
+
+    /** What it knows about this place, for after a restart. */
+    private void keep() {
+        String s = motion.moving ? kept : motion.keep();
+        if (s == null ? kept == null : s.equals(kept)) return;
+        Store.base(this, kept = s);
     }
 
     @Override public void onProviderEnabled(String p) { on(new Runnable() { @Override public void run() { tuned = ""; wake(); check(); } }); }
@@ -395,8 +501,8 @@ public final class Beacon extends Service implements LocationListener {
     private final Runnable still = new Runnable() {
         @Override public void run() {
             if (!live() || held || rough) return;
-            if (motion.feels && motion.holds()) whisper(System.currentTimeMillis());
             hand.postDelayed(this, 15000);
+            if (motion.feels && motion.holds()) feel(new Runnable() { @Override public void run() { if (!motion.holds()) return; if (motion.touched) listen(); else whisper(System.currentTimeMillis()); } });
         }
     };
 
@@ -416,7 +522,9 @@ public final class Beacon extends Service implements LocationListener {
 
     /** Whoever pressed refresh is waiting. Indoors there may be no position to be had; but if nothing has moved the phone, it is still there. */
     private final Runnable here = new Runnable() {
-        @Override public void run() { if (asked && !held && !rough && motion.feels && motion.holds()) { asked = false; report(System.currentTimeMillis()); } }
+        @Override public void run() {
+            if (asked) feel(new Runnable() { @Override public void run() { if (asked && !held && !rough && motion.feels && motion.holds() && !motion.touched) { asked = false; report(System.currentTimeMillis()); } } });
+        }
     };
 
     /** The last position Android knows of. */
@@ -441,6 +549,8 @@ public final class Beacon extends Service implements LocationListener {
             double[] at = rough ? Motion.coarse(motion.lat, motion.lon) : new double[] { motion.lat, motion.lon };
             o.put("_type", "location").put("tid", "pa").put("tst", then / 1000.0).put("age", Math.max(0, System.currentTimeMillis() - then) / 1000.0);
             o.put("lat", at[0]).put("lon", at[1]).put("acc", rough ? 1000 : Math.round(motion.acc));
+            long made = rough ? 0 : motion.held(up());
+            if (made > 0) o.put("held", made);                                   // for so long wifi has been saying this, and no satellite otherwise
             if (!rough && motion.moving && speed >= 0) o.put("vel", Math.round(speed * 36) / 10.0);
             if (!rough && motion.moving && course >= 0) o.put("cog", Math.round(course) % 360);
             Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -630,6 +740,7 @@ public final class Beacon extends Service implements LocationListener {
             if (Main.front) watch(75000);                                        // satellites are being asked for the map anyway
             listen();
             check();
+            check(false);
             boolean was = deaf;
             deaf = !Note.rings(Beacon.this);                                     // whoever sends an SOS sees whom it can't reach
             if (deaf != was) poke();
@@ -649,9 +760,14 @@ public final class Beacon extends Service implements LocationListener {
                 tuned = "";                                                      // asked for anew: what Android has quietly dropped would never come back
                 listen();
                 check();
-                // The motion sensor has felt nothing since the last position, so it still stands.
-                if (!held && motion.has && motion.sure && !motion.moving && stirSensor != null && motion.silence(up()) > 10 * MINUTE) report(now);
-                else flush();
+                // Nothing has moved it since the last position, so that still stands.
+                if (!held && motion.has && motion.sure && !motion.moving && stirSensor != null) feel(new Runnable() {
+                    @Override public void run() {
+                        if (motion.touched && !rough && motion.firm()) glance(); else if (motion.silence(up()) > 10 * MINUTE) report(System.currentTimeMillis());
+                    }
+                });
+                flush();
+                keep();
                 poke();
                 Call.end(Beacon.this);
             }

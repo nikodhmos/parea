@@ -7,7 +7,7 @@ import { live, worst, told } from './live.mjs';
 import { steady } from '../public/steady.js';
 import { segments, visits } from '../public/geo.js';
 
-const HOUSE = ['Σπίτι', HOME, 100], CASES = [['app', true], ['app', false], ['page', true], ['mute', true], ['tracks', true]];
+const HOUSE = ['Σπίτι', HOME, 100], CASES = [['app', true], ['app', false], ['page', true], ['mute', true], ['tracks', true], ['minute', true]];
 const share = (saw, f) => saw.filter(f).length / Math.max(1, saw.length);
 /** While they were on the way, without the first seconds: nobody can know at once. */
 const during = (r, leg, late = 40) => r.saw.filter((s) => s.t >= leg.from + late && s.t < leg.to);
@@ -18,7 +18,7 @@ for (const [kind, watched] of CASES) {
     for (const seed of [1, 2, 3, 4]) {
       const r = await live(new Day(seed).stay(2 * 3600), kind, { seed, watched, places: [HOUSE] }), say = `${kind} ${seed} ${JSON.stringify(told(r))}`;
       const calm = r.saw.filter((s) => s.t > (watched ? 300 : 2500));       // the first minutes indoors may be a guess; an old app at rest is asked every ten
-      assert.ok(worst(calm, 0.99) <= (kind === 'tracks' ? 80 : 50), `away from where they are: ${say}`);
+      assert.ok(worst(calm, 0.99) <= (kind === 'tracks' ? 80 : kind === 'minute' ? 65 : 50), `away from where they are: ${say}`);
       assert.ok(share(calm, (s) => s.m.loc?.mv) <= (kind === 'mute' ? 0.02 : 0.004), `moves while sitting: ${say}`);
       assert.deepEqual(r.news.filter((n) => n.t > 300), [], `news about nothing: ${say}`);
       assert.deepEqual([r.story.length, r.story[0]?.kind], [1, 'stop'], `history: ${say}`);
@@ -41,6 +41,18 @@ for (const [how, m, kmh] of TRIPS) {
     }
   });
 }
+
+test('an iPhone set up by Parea, a report every minute or 40 metres: it goes along closely, and has stopped within two or three minutes', async () => {
+  for (const [how, m, kmh] of [['walk', 900, 5], ['bike', 3000, 17], ['car', 6000, 48]]) for (const seed of [1, 2, 3, 4]) {
+    const day = new Day(seed).stay(1200).go(how, m, kmh, { lights: how === 'car' }).stay(1500), r = await live(day, 'minute', { seed, places: [HOUSE] }), leg = day.legs[1];
+    const way = during(r, leg, 100), say = `${how} ${seed} ${JSON.stringify(told(r))}`, still = r.saw.find((s) => s.t > leg.to && !s.m.loc.mv && s.wrong < 60);
+    assert.ok(share(way, (s) => s.m.loc.mv) >= (how === 'walk' ? 0.75 : 0.95), `${Math.round(100 * share(way, (s) => s.m.loc.mv))} % on the way: ${say}`);
+    assert.ok(worst(way, 0.9) <= 70 + 2 * kmh / 3.6, `behind by ${worst(way, 0.9)} m: ${say}`);
+    assert.ok(still && still.t - leg.to <= 200, `stopped after ${still?.t - leg.to} s: ${say}`);
+    assert.deepEqual(r.news.map((n) => n.type), ['leave'], say);
+    assert.deepEqual([r.story[0].kind, r.story.at(-1).kind, r.story.filter((s) => s.kind === 'stop').length], ['stop', 'stop', 2], `history: ${say}`);
+  }
+});
 
 test('a browser that never tells a speed: they are still seen to move, and how', async () => {
   for (const [how, m, kmh] of TRIPS) for (const seed of [1, 2, 3]) {

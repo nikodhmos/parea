@@ -98,7 +98,7 @@ test('what an iPhone may not do: its owner reads that the location is only allow
   const { cloud, anna, nikos, say } = await pair(), me = () => nikos.me.phone, asks = (r) => JSON.stringify(r.body) === '[{"_type":"cmd","action":"status"}]';
   const status = (may) => nikos.report({ _type: 'status', iOS: { version: '27.1.3', locationManagerAuthorizationStatus: `kCLAuthorizationStatus${may}` } });
   assert.ok(asks(await say()), 'with the first report it is asked what it is allowed to do');
-  assert.deepEqual(me(), { always: null, exact: true });
+  assert.deepEqual(me(), { always: null, exact: true, tuned: false });
   await cloud.pass(MIN);
   assert.ok(!asks(await say()), 'once, not every minute');
   await status('AuthorizedWhenInUse');
@@ -119,4 +119,18 @@ test('what an iPhone may not do: its owner reads that the location is only allow
   await anna.link(); await anna.listen(4);
   assert.deepEqual((await anna.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 9, tst: sec(clock()) })).body, []);
   assert.equal(anna.me.phone, undefined);
+});
+
+test('a battery that runs low is news once, also when the report about it was not worth writing down', async () => {
+  const { cloud, anna, say } = await pair(), news = () => cloud.sql(anna.seat.gid, "SELECT COUNT(*) AS n FROM events WHERE type = 'battery'")[0].n;
+  await say({ batt: 40 }); await cloud.pass(10 * MIN); await anna.close();
+  for (const batt of [17, 16, 15, 15, 15, 15, 14, 14, 14, 13]) { await say({ batt, created_at: sec(clock()) }); await cloud.pass(MIN); }
+  assert.equal(news(), 1);
+});
+
+test('a link that OwnTracks has not used yet says nothing about how it reports', async () => {
+  const { anna, nikos, say } = await pair(1);
+  assert.deepEqual([anna.sees(nikos).slow, anna.sees(nikos).move, nikos.me.phone.always], [undefined, undefined, null]);
+  await say();
+  assert.equal(anna.sees(nikos).slow, 1);
 });

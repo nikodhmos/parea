@@ -30,7 +30,8 @@ const ROUGH = 200;                                                         // me
  * turns out that they never left, `s.undo` says since when the rest was a mistake.
  * During an SOS, `s.hurry`, a new place is believed sooner; and also from a
  * phone that checks by itself what wifi says, `s.wise`. `f.held` comes from one
- * that has done so: for how many seconds it has found itself there.
+ * that has done so: for how many seconds it has found itself there. `s.keen`: a
+ * 'rare' one that Parea has set up to report every minute, or every 40 metres.
  */
 export function steady(s, f, from = 'page') {
   if (f.spd !== null) Object.assign(s, { told: 1, trail: 0, steps: [] });
@@ -39,7 +40,10 @@ export function steady(s, f, from = 'page') {
   if (s.heard && gap > 4 * MIN) s.woke = f.ts;                             // nobody knows where they went in the meantime
   s.heard = f.ts;
   if (!s.at) { s.first = f.ts; return settle(s, f, f.ts, good || from === 'rare'); }
-  if (from === 'sos') return good || !s.at.sure || f.ts - s.at.ts > 5 * MIN ? settle(s, f, f.ts, good) : show(s);
+  if (from === 'sos') {
+    if (s.go && f.ts - s.at.ts < MIN) return good ? move(s, f) : hold(s);  // on the way, and it goes on
+    return good || !s.at.sure || f.ts - s.at.ts > 5 * MIN ? settle(s, f, f.ts, good) : show(s);
+  }
   if (mute) s.steps = [...(s.steps || []).filter((p) => f.ts - p.ts <= 45 * S), { lat: f.lat, lon: f.lon, acc: f.acc, ts: f.ts }].slice(-15);
   s.run = [...(s.run || []).filter((p, i, l) => f.ts - p.ts < 3 * MIN || (i >= l.length - 2 && f.ts - p.ts < 12 * MIN)), ...(good ? [f] : [])].slice(-40);
   return s.go ? moving(s, f, good, gap, from) : still(s, f, good, gap, from);
@@ -53,12 +57,12 @@ export function steady(s, f, from = 'page') {
 function settle(s, p, since, sure, votes = 1) {
   s.hunch = !sure && (s.hunch || (s.at?.sure && !s.go)) ? 1 : 0;           // satellites had them elsewhere, and only wifi says that they have gone
   if (!s.go) { if (s.at?.sure) Object.assign(s, { was: { ...s.at }, left: since }); } else if (s.heard - s.go > 4 * MIN) s.was = null; else s.left = s.go;
-  Object.assign(s, { at: { lat: p.lat, lon: p.lon, acc: p.acc, since, ts: s.heard, w: 1 / Math.max(6, p.acc) ** 2, sure: !!sure, votes }, go: 0, odd: [], says: null, fine: null, k: null });
+  Object.assign(s, { at: { lat: p.lat, lon: p.lon, acc: p.acc, since, ts: s.heard, w: 1 / Math.max(6, p.acc) ** 2, sure: !!sure, votes }, go: 0, odd: [], says: null, fine: null, k: null, raw: null });
   return show(s);
 }
 /** They are still where they were before; everything since then was a mistake. */
 function never(s, f, since) {
-  Object.assign(s, { at: { ...s.was, ts: f.ts }, was: null, go: 0, odd: [], says: null, fine: null, back: 0, hunch: 0, undo: since });
+  Object.assign(s, { at: { ...s.was, ts: f.ts }, was: null, go: 0, odd: [], says: null, fine: null, back: 0, hunch: 0, undo: since, k: null, raw: null });
   return show(s);
 }
 const show = (s) => ({ lat: s.at.lat, lon: s.at.lon, acc: Math.round(s.at.sure ? s.at.acc : Math.max(100, s.at.acc)), ts: s.at.ts, spd: 0, go: false, mv: null });
@@ -104,7 +108,13 @@ function still(s, f, good, gap, from) {
   }
   if (good && s.hunch && s.was && f.ts - at.since < 30 * MIN && dist(s.was, f) < Math.max(35, 20 + 1.3 * f.acc)) return never(s, f, s.left);   // wifi was wrong: they have been here all the time
   if (!good && f.held >= (d >= 600 ? 75 : 170)) return settle(s, f, f.ts - f.held * S, false, 4);   // the phone itself has made sure of it
-  if (from === 'rare' && f.acc <= ROUGH) return going(s, f, from) ? leave(s, f) : settle(s, f, f.ts, true);   // it only speaks up when something has changed
+  if (from === 'rare' && f.acc <= ROUGH) {                                 // it only speaks up when something has changed
+    if (going(s, f, from)) return leave(s, f);
+    if (!s.keen) return settle(s, f, f.ts, true);
+    // But one that reports every minute, and whenever its position jumps, has to say it twice: indoors that is in the next street and back within seconds.
+    s.odd = [...(s.odd || []), f].slice(-12);
+    return f.ts - s.odd[0].ts < 28 * S ? show(s) : settle(s, f, s.odd[0].ts, true);
+  }
   if (town) return settle(s, f, f.ts - s.first < 10 * MIN ? at.since : f.ts, false);   // at the beginning it only becomes clearer
   if (from === 'rare' && d > 2 * f.acc + 500) return settle(s, f, f.ts, false);
   if (!good && astray(s, f)) return f.acc > ROUGH ? gone(s, f) : grope(s, f, true);
@@ -195,7 +205,8 @@ function going(s, f, from) {
  * The same for a phone that sees satellites only now and then, deep in a bag or
  * to save power: two or three in a row, each with a speed, and the way between
  * them fits it. Where they were (`s.at`) is behind them, and further behind
- * every time. A phone that reports only when something has changed is believed anyway.
+ * every time. A phone that reports only when something has changed is believed
+ * anyway, but one that does so every minute must not have come from here, or be back.
  */
 function stride(s, f, from) {
   for (const n of [2, 3]) {
@@ -208,7 +219,7 @@ function stride(s, f, from) {
       if (dist(p, q) > 2.5 * Math.max(p.spd, q.spd) * t + p.acc + q.acc) fits = false;
     }
     if (!fits || d < 0.4 * way) continue;
-    if (from === 'rare' ? d >= wide : a.ts > s.at.ts && dist(s.at, a) >= wide && dist(s.at, f) - dist(s.at, a) >= 0.3 * d) return true;
+    if (from === 'rare' ? d >= wide && (!s.keen || (dist(s.at, a) >= 40 && dist(s.at, f) >= 40)) : a.ts > s.at.ts && dist(s.at, a) >= wide && dist(s.at, f) - dist(s.at, a) >= 0.3 * d) return true;
   }
   return false;
 }
@@ -246,6 +257,7 @@ function move(s, f) {
   s.k = s.hurry ? null : smooth(s.k, f, f.spd ?? v, s.run);                // an SOS shows what was measured, and nothing else
   const { lat, lon, v: way } = s.k || f, hdg = way && (way.x || way.y) ? (Math.round(Math.atan2(way.x, way.y) * 180 / Math.PI) + 360) % 360 : null;
   Object.assign(s.at, { lat, lon, acc: f.acc, ts: f.ts });
+  s.raw = { lat: f.lat, lon: f.lon };
   pace(s, f, v);
   s.v = v;
   return { lat, lon, acc: Math.round(f.acc), ts: f.ts, spd: +v.toFixed(1), go: true, mv: s.mv, hdg };
@@ -359,6 +371,8 @@ function moving(s, f, good, gap, from) {
   }
   // A phone that reports every 200 metres or every three minutes: this time the minutes were over first.
   if (from === 'rare' && gap >= 100 * S && !(f.spd >= 0.7) && d <= 200 + f.acc) return settle(s, f, at.ts, true);
+  const prev = s.run.at(-2);
+  if (from === 'rare' && s.keen && good && prev && f.ts - prev.ts >= 28 * S && !(f.spd >= 0.7) && !(prev.spd >= 0.7) && dist(prev, f) <= 25 + f.acc) return settle(s, mean([prev, f]), prev.ts, true, 2);   // or every minute: twice the same
   if (gap > 3 * MIN && !(good && stride(s, f, from))) {                          // nothing for minutes: they arrived somewhere
     if (d <= 60 + f.acc) return settle(s, good ? f : at, s.at.ts, true);
     if (good || from !== 'app') return settle(s, f, f.ts, good);
@@ -376,6 +390,12 @@ function moving(s, f, good, gap, from) {
     const c = mean(l), r = Math.max(18, 8 + 0.9 * c.acc), out = l.filter((p) => dist(c, p) > r).length;
     const slow = s.told ? (middle(l.map((p) => p.spd).filter((x) => x !== null)) ?? 0) < 0.6 : dist(l[0], f) < r * 0.8;
     if (out <= l.length * 0.12 && slow) return settle(s, c, l[0].ts, true, l.length);
+  }
+  // An iPhone knows by wifi quite well where it is. If it says so twice, they have gone in there; and if not, they go on, and are where it says.
+  if (!good && from === 'rare' && s.keen && f.acc <= ROUGH) {
+    s.odd = [...(s.odd || []).filter((p) => dist(p, f) <= 25 + f.acc), f].slice(-12);
+    if (f.ts - s.odd[0].ts >= 28 * S) return settle(s, mean(s.odd), s.odd[0].ts, true, 2);
+    return f.ts - at.ts < 2 * MIN ? hold(s) : settle(s, f, f.ts, true);
   }
   // Only wifi: it has nothing to say while satellites do. When they have been silent for
   // a while, the last thing they saw was the door through which somebody went in.

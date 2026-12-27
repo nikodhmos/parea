@@ -11,7 +11,7 @@ import { demoRoom } from './demo.js';
 import { morse, hush, burst } from './fx.js';
 import { crop } from './photo.js';
 import { LATEST } from './version.js';
-import { WEB } from './web.js';
+import { WEB, TUNED } from './web.js';
 import qrcode from './vendor/qrcode.js';
 
 const $ = (s) => document.querySelector(s);
@@ -146,7 +146,7 @@ class Room {
       reach: () => { this.reach = d.list; },
       drill: () => { if (d.soon) toast(t('drillSoon'), { ic: 'clock' }); else ui.drill = { ...(ui.drill?.ts === d.ts && ui.drill), ...d, gid: this.seat.gid }; },
       ticket: () => gotTicket(this, d),
-      oops: () => {},
+      oops: () => toast(t(d.why === 'places' ? 'placesFull' : 'notYours'), { ic: 'info', ms: 6000 }),
       out: () => { leaveLocally(this); toast(t('removed', { g: this.group.name }), { ms: 6000 }); },
     }[d.t];
     if (!on) return;
@@ -748,7 +748,7 @@ function nextStep(r) {
   if (wants && !NATIVE && !bgOn(r) && !(saved.later.bg > Date.now() - 90 * DAY) && PHONE) {
     return card('background', t('bgCard'), t(ANDROID ? 'appWhy' : 'bgCardWhy'), [btn(ANDROID ? t('appGet') : t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'bg')]);
   }
-  if (wants && IOS && r.me?.phone && r.me.pinged && !r.seat.tuned && !(saved.later.tune > Date.now() - 90 * DAY)) return card('background', t('tuneCard'), t('tuneWhy'), [btn(t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'tune')]);
+  if (wants && IOS && r.me?.phone && r.me.pinged && !r.me.phone.tuned && !(saved.later.tune > Date.now() - 90 * DAY)) return card('background', t('tuneCard'), t('tuneWhy'), [btn(t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'tune')]);
   // Nobody can call them for help: that is worth asking about again, every few days.
   const mute = deaf(), wait = saved.later.push;
   // Whoever joined while it was 24 hours is asked before it becomes five days. Once.
@@ -1256,13 +1256,13 @@ const DIALOG = {
     const copyBtn = html`<button class="btn" data-do="copyOt">${icon('copy')}${t(r.me?.ot && !ui.link ? 'bgNew' : 'bg2Btn')}</button>`;
     return html`${head(t('bgTitle'))}<p>${t('bgWhy')}</p>${on && html`<div class="list">${is(!late, t(late ? 'lackOt' : 'otSends', { t: since(r.me.pinged, r.now) }), t('otShut'))}${is(!r.mine?.slow, t(r.mine?.slow ? 'otMoveNo' : 'otMove'), t('otMoveWhy'))}${is(p?.always, t('nbAlways'), p?.always === false ? where : t('otAsk'))}${is(p?.exact !== false, t('otExact'), where)}</div>`}
       <ol class="steps">${step(1, t('ot1'), t('ot1Why'), html`<a class="btn" target="_blank" rel="noopener" href="https://apps.apple.com/app/id692424691">${icon('download')}App Store</a>`)}${step(2, t('ot2'), t('ot2Why'))}
-      ${step(3, t('ot3'), t('ot3Why'), r.me?.ot && r.seat.own ? html`<a class="btn main" data-do="tuned" href="${tune(r.seat.own)}">${icon('gear')}${t('ot3Btn')}</a>` : html`<button class="btn main" data-do="tune">${icon('gear')}${t('ot3Btn')}</button>`)}${step(4, t('bg4'), where)}</ol>
+      ${step(3, t('ot3'), t('ot3Why'), r.me?.ot && r.seat.own ? html`<a class="btn main" id="tune" href="${tune(r.seat.own)}">${icon('gear')}${t('ot3Btn')}</a>` : html`<button class="btn main" data-do="tune">${icon('gear')}${t('ot3Btn')}</button>`)}${step(4, t('bg4'), where)}</ol>
       <p class="hint">${t('otEnd')}</p><details><summary>${t('otHand')}</summary><p>${t('otHandWhy')}</p><p>${t('bg2Why')}</p>${copyBtn}</details>
       <p class="hint">${t('bgPause')}</p>${r.me?.ot && html`<button class="btn wide quiet" data-do="otOff">${t('bgStop')}</button>`}`;
   },
 };
 /** Everything OwnTracks has to know, in one link: where to report, "Move", a position every minute or every 40 metres, and that it may tell what it is allowed to do. */
-const tune = (url) => `owntracks:///config?inline=${encodeURIComponent(btoa(JSON.stringify({ _type: 'configuration', mode: 3, url, auth: false, monitoring: 2, locatorInterval: 60, locatorDisplacement: 40, downgrade: 0, adapt: 0, cmd: true })))}`;
+const tune = (url) => `owntracks:///config?inline=${encodeURIComponent(btoa(JSON.stringify({ _type: 'configuration', mode: 3, url, auth: false, monitoring: 2, locatorInterval: 60, locatorDisplacement: 40, downgrade: 0, adapt: 0, cmd: true, tid: TUNED })))}`;
 /** It was on "Move", which reports all the time, and says nothing any more. */
 const shut = (r) => !!r.me?.pinged && !!r.mine?.move && r.now - r.me.pinged > 20 * MIN;
 
@@ -1498,8 +1498,7 @@ const ACT = {
   nativeAsk: (d) => NATIVE.ask(d.v),
   copyOt: async () => { if (await ownLink()) copy(ui.link); },
   /** The first tap makes the link and goes on with it. If the browser doesn't let it, the button is a plain link from then on. */
-  tune: async () => { if (await ownLink()) { ACT.tuned(); location.href = tune(ui.link); } },
-  tuned: () => { room().seat.tuned = Date.now(); keep(); },
+  tune: async () => { if (await ownLink()) location.href = tune(ui.link); },
   otOff: () => { ui.link = null; room().send({ t: 'ot', on: false }); },
 };
 
@@ -1510,6 +1509,7 @@ async function ownLink() {
   if (r.me?.ot && !(await confirmBox({ text: t('bgNewSure'), yes: t('bgNew'), no: t('cancel'), danger: true }))) return null;
   r.send({ t: 'ot', on: true });
   for (let i = 0; i < 40 && !ui.link; i++) await new Promise((f) => setTimeout(f, 100));
+  if (!ui.link) toast(t('aloneLater'), { ic: 'offline', ms: 5000 });
   return ui.link;
 }
 

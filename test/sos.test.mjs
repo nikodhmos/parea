@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Cloud, crew, at, stroll, clock, MIN, HOUR, DAY } from './cloud.mjs';
+import { town } from './town.mjs';
 
 const HOME = [39.36, 22.94];
 const group = async (...names) => { const cloud = new Cloud(); return [cloud, ...(await crew(cloud, ...names))]; };
@@ -328,4 +329,21 @@ test('drill: not again and again, and never later on a phone that was off', asyn
   await cloud.pass(HOUR);
   await b.listen(3);
   assert.equal(b.heard.filter((m) => m.type === 'drill').length, 1, 'a test from an hour ago rings in the middle of the night');
+});
+
+test('on the way friends see a calmer line, but an SOS shows what was measured last, to the metre: with a position, without one, and with one that only wifi knows', async () => {
+  for (const loc of [null, 'wifi', 'gps']) {
+    const [cloud, a, b] = await group('Α', 'Β'), g = town(5, { sec: 220, sky: 9 }), t0 = clock() - g[0].fix.ts;
+    await b.link(); await b.listen(4);
+    const report = async (f) => { await b.report({ _type: 'location', tst: (f.ts + t0) / 1000, lat: f.lat, lon: f.lon, acc: f.acc, vel: f.spd * 3.6, ...(f.hdg !== undefined && { cog: f.hdg }) }); await cloud.pass(1000); };
+    let smooth = 0;
+    for (const { fix } of g.slice(0, 200)) { await report(fix); if (!near(a.sees(b).loc, fix.lat, fix.lon)) smooth++; }
+    assert.ok(smooth > 100, 'it has been smoothed until now');
+    const last = g[199].fix, now = g[200].fix;
+    await b.say('sos', { on: true, ...(loc === 'gps' && { loc: at(now.lat, now.lon, { acc: now.acc, spd: now.spd }) }), ...(loc === 'wifi' && { loc: at(last.lat + 0.0005, last.lon, { acc: 60 }) }) });
+    const want = loc === 'gps' ? now : last, seen = a.sees(b).loc;
+    assert.ok(near(seen, want.lat, want.lon), `${loc}: measured ${want.lat}, ${want.lon}, shown ${seen.lat}, ${seen.lon}`);
+    await cloud.pass(1000);
+    for (const { fix } of g.slice(201)) { await report(fix); assert.ok(near(a.sees(b).loc, fix.lat, fix.lon), `${loc}: and so on until "I'm OK"`); }
+  }
 });

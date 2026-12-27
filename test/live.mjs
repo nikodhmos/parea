@@ -3,7 +3,7 @@ import { Cloud, crew, clock, MIN } from './cloud.mjs';
 import { Radio, HOME, spot, off } from './walks.mjs';
 import { segments, visits } from '../public/geo.js';
 
-/** The three kinds of phones there are, as they report on their own. Each is asked once a second. */
+/** The kinds of phones there are, as they report on their own. Each is asked once a second. */
 export const PHONES = {
   // the Android app before 2.1: satellites while it thinks it moves, wifi at rest, and everything goes out
   app(day, radio, d) {
@@ -57,6 +57,22 @@ export const PHONES = {
       return f;
     };
   },
+  // the same, set up by the link from Parea: every minute, and whenever its own position is 40 metres from the last one it sent, also if that was only a jump
+  minute(day, radio, d) {
+    let last = null, guess = null, until = -1;
+    const tick = Math.floor(d.between(0, 60)), far = (a, b) => Math.hypot((a.lon - b.lon) * 86091, (a.lat - b.lat) * 110540);
+    return (t) => {
+      const p = day.at(t);
+      let f = radio.gps(t);
+      if (!f) {                                                          // wifi, which keeps to one story for a while
+        if (t > until || p.v > 0.3) { guess = [d.bell(18), d.bell(18), Math.round(d.between(20, 60))]; until = t + d.between(60, 400); }
+        f = { ...spot(p.x + guess[0], p.y + guess[1]), acc: guess[2], spd: null };
+      }
+      if (last && far(last, f) < 40 && t % 60 !== tick) return null;
+      last = f;
+      return { ...f, tid: 'p1' };
+    };
+  },
   // OwnTracks on an iPhone, left to itself: every few hundred metres, or a few times an hour. Indoors it goes by wifi, and that well
   tracks(day, radio, d) {
     let last = null, sent = -999;
@@ -83,7 +99,7 @@ export async function live(day, kind, { seed = 1, watched = true, places = [], e
     const f = next(t, watched);
     if (f) {
       if (kind === 'page' || kind === 'mute') await nikos.say('loc', { ...f, spd: f.spd ?? undefined, ts: clock() });
-      else await nikos.report({ _type: 'location', tst: clock() / 1000, lat: f.lat, lon: f.lon, acc: f.acc, ...(f.spd !== null && { vel: f.spd * 3.6 }), ...(f.hdg !== undefined && { cog: f.hdg }) });
+      else await nikos.report({ _type: 'location', tst: clock() / 1000, lat: f.lat, lon: f.lon, acc: f.acc, ...(f.spd !== null && { vel: f.spd * 3.6 }), ...(f.hdg !== undefined && { cog: f.hdg }), ...(f.tid && { tid: f.tid, m: 2 }) });
     }
     await cloud.pass(1000);
     if (native && t % 600 === 0) await nikos.line.send('{"_type":"alive"}');

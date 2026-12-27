@@ -652,13 +652,13 @@ test('an iPhone is set up with one link: where to report, "Move", a minute or 40
   assert.ok(await has(i, 'dialog', /Allow external configuration/), await dialog());
   assert.equal(await i.locator('dialog .item').count(), 0, 'nothing is known about it yet');
   await i.locator('dialog [data-do=tune]').click();
-  const link = i.locator('dialog a[data-do=tuned]');
+  const link = i.locator('dialog a#tune');
   assert.ok(await until(async () => (await link.count()) === 1), 'the link is there, for whoever has to tap again');
   const { url, ...cfg } = JSON.parse(Buffer.from(new URL(await link.getAttribute('href')).searchParams.get('inline'), 'base64').toString());
-  assert.deepEqual(cfg, { _type: 'configuration', mode: 3, auth: false, monitoring: 2, locatorInterval: 60, locatorDisplacement: 40, downgrade: 0, adapt: 0, cmd: true });
+  assert.deepEqual(cfg, { _type: 'configuration', mode: 3, auth: false, monitoring: 2, locatorInterval: 60, locatorDisplacement: 40, downgrade: 0, adapt: 0, cmd: true, tid: 'p1' });
   // OwnTracks reports there, and tells what it may do because it has been asked.
   b.url = new URL(url).pathname;
-  const fix = (more) => b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 2, ...more }), may = (x) => b.report({ _type: 'status', iOS: { locationManagerAuthorizationStatus: `kCLAuthorizationStatusAuthorized${x}` } });
+  const fix = (more) => b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 2, tid: cfg.tid, ...more }), may = (x) => b.report({ _type: 'status', iOS: { locationManagerAuthorizationStatus: `kCLAuthorizationStatusAuthorized${x}` } });
   assert.deepEqual((await fix()).body, [{ _type: 'cmd', action: 'status' }]);
   assert.ok(await until(() => ok('Στέλνει')), await dialog());
   assert.ok(await ok('Είναι στο «Move»') && await ok('Ακριβής τοποθεσία') && !(await ok('Τοποθεσία πάντα')), `not known yet: ${await dialog()}`);
@@ -670,7 +670,6 @@ test('an iPhone is set up with one link: where to report, "Move", a minute or 40
   assert.ok(await has(i, '.away', /Σε βλέπουν και με κλειστή εφαρμογή/), await i.text('#panel'));
   await fix({ acc: 4000 });
   assert.ok(await has(i, '.away', /Λείπει η «Ακριβής τοποθεσία»/), await i.text('#panel'));
-  assert.equal((await i.saved()).seats[0].tuned > 0, true);
   assert.doesNotMatch(await i.text('#panel'), /πιο συχνά/, 'and nobody asks for the same again');
   assert.ok(a.sees(b).loc);
   assert.deepEqual(i.errors, []);
@@ -683,12 +682,13 @@ test('an iPhone that was set up before reports every three minutes: its owner is
   const i = await open(net, { storage: seatOf(b, { seats: [seat] }), agent: IPHONE });
   assert.ok(await has(i, '.card', /πιο συχνά[\s\S]*ένα λεπτό/), await i.text('#panel'));
   await i.locator('.card [data-do=background]').click();
-  const link = i.locator('dialog a[data-do=tuned]');
+  const link = i.locator('dialog a#tune');
   assert.ok(await until(async () => (await link.count()) === 1), 'with the link it already has');
   assert.equal(JSON.parse(Buffer.from(new URL(await link.getAttribute('href')).searchParams.get('inline'), 'base64').toString()).url, url);
-  await link.click(); await i.locator('dialog [data-do=close], dialog .x').first().click().catch(() => {});
-  assert.ok(await until(async () => !/πιο συχνά/.test(await i.text('.card'))), await i.text('.card'));
-  assert.equal((await b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 2 })).status, 200, 'and nothing was cut off');
+  await link.click(); await i.locator('dialog [data-do=close]').first().click();
+  assert.match(await i.text('.card'), /πιο συχνά/, 'a tap alone has not set anything up');
+  assert.equal((await b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 2, tid: 'p1' })).status, 200, 'nothing was cut off');
+  assert.ok(await until(async () => !/πιο συχνά/.test(await i.text('.card'))), 'OwnTracks reports with the new settings');
 });
 
 test('a page that has been open for days, as on a home screen: it takes the new version by itself, once, and never in the middle of something', need, async () => {
@@ -725,4 +725,22 @@ test('a page that has been open for days, as on a home screen: it takes the new 
     assert.ok(await has(p, '#tabs', /Άτομα/), await tab());
     assert.deepEqual(p.errors, []);
   } finally { Group.state = real; }
+});
+
+test('the forty-first place, and a link for OwnTracks without a connection: they are told why nothing happens', need, async () => {
+  const { net, cloud } = await world(), [a] = await crew(cloud, 'Άννα');
+  for (let i = 0; i < 40; i++) { await a.say('place', { name: `Μέρος ${i}`, icon: 'home', lat: 39.3 + i / 100, lon: 22.9, r: 100 }); await cloud.pass(300); }
+  assert.equal(a.last('places').list.length, 40);
+  const p = await open(net, { storage: seatOf(a), agent: IPHONE });
+  assert.ok(await has(p, '#panel', /Εσύ/));
+  await p.locator('[data-do=tab][data-v=places]').click();
+  await p.locator('[data-do=addPlace]').click();
+  await p.locator('#placeName').fill('Ένα ακόμα'); await p.locator('[data-do=savePlace]').click();
+  assert.ok(await has(p, '.toast', /ήδη 40 μέρη/), await p.text('.toast'));
+  await p.locator('[data-do=tab][data-v=people]').click();
+  await p.locator('.away button').click();
+  net.cut();
+  await p.locator('dialog [data-do=tune]').click();
+  assert.ok(await has(p, '.toast', /Δεν υπάρχει σύνδεση/, 9000), await p.text('.toast'));
+  assert.deepEqual(p.errors, []);
 });

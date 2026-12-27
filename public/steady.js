@@ -36,7 +36,7 @@ export function steady(s, f, from = 'page') {
   if (!s.at) { s.first = f.ts; return settle(s, f, f.ts, good || from === 'rare'); }
   if (from === 'sos') return good || !s.at.sure || f.ts - s.at.ts > 5 * MIN ? settle(s, f, f.ts, good) : show(s);
   if (mute) s.steps = [...(s.steps || []).filter((p) => f.ts - p.ts <= 45 * S), { lat: f.lat, lon: f.lon, acc: f.acc, ts: f.ts }].slice(-15);
-  s.run = [...(s.run || []).filter((p) => f.ts - p.ts < 3 * MIN), ...(good ? [f] : [])].slice(-40);
+  s.run = [...(s.run || []).filter((p, i, l) => f.ts - p.ts < 3 * MIN || (i >= l.length - 2 && f.ts - p.ts < 12 * MIN)), ...(good ? [f] : [])].slice(-40);
   return s.go ? moving(s, f, good, gap, from) : still(s, f, good, gap, from);
 }
 
@@ -83,7 +83,7 @@ function still(s, f, good, gap, from) {
   const near = d <= (town ? Math.max(at.acc, f.acc) : Math.max(from === 'rare' ? 50 : 0, Math.min(160, Math.max(35, 20 + 1.3 * f.acc) + (at.acc > 40 ? 0.7 * at.acc : 0))));
   if (near) {
     s.off = [];
-    if (going(s, f)) return leave(s, f);
+    if (going(s, f, from)) return leave(s, f);
     // A better idea of the same spot, but calmly: nobody wants to see a face crawl.
     const w = 1 / Math.max(6, f.acc) ** 2, k = w / (Math.min(at.w, 0.12) + w);
     at.w = Math.min(at.w + w, 0.12);
@@ -96,7 +96,7 @@ function still(s, f, good, gap, from) {
     if (at.sure) s.odd = [];
     return show(s);
   }
-  if (from === 'rare' && f.acc <= ROUGH) return going(s, f) ? leave(s, f) : settle(s, f, f.ts, true);   // it only speaks up when something has changed
+  if (from === 'rare' && f.acc <= ROUGH) return going(s, f, from) ? leave(s, f) : settle(s, f, f.ts, true);   // it only speaks up when something has changed
   if (town) return settle(s, f, f.ts - s.first < 10 * MIN ? at.since : f.ts, false);   // at the beginning it only becomes clearer
   if (from === 'rare' && d > 2 * f.acc + 500) return settle(s, f, f.ts, false);
   if (!good && astray(s, f)) return f.acc > ROUGH ? gone(s, f) : grope(s, f, true);
@@ -117,7 +117,7 @@ function still(s, f, good, gap, from) {
     s.back = (s.back || 0) + 1;
     if (s.back >= 3) return never(s, f, s.left);
   } else s.back = 0;
-  if (going(s, f)) return leave(s, f);
+  if (going(s, f, from)) return leave(s, f);
   if (f.acc > ROUGH) return show(s);
   s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < 45 * MIN), f].slice(-30);
   // Positions that keep agreeing with each other and never with the old one.
@@ -127,6 +127,9 @@ function still(s, f, good, gap, from) {
   // One or two that something else contradicts at once were a memory of the phone, not a measurement.
   if (at.votes <= 2 && sats.length > at.votes + 1 && f.ts - sats[0].ts >= 1500) return settle(s, mean(sats), at.since, true, sats.length);
   if (sats.length >= 3 && f.ts - sats[0].ts >= (s.hurry ? 10 : 45) * S) return settle(s, mean(sats), at.sure ? l[0].ts : at.since, true);   // nobody saw them walk: it was wifi that was wrong
+  // Satellites have named one place after another, and never the old one: wherever they are going, they are not here any more.
+  const sky = s.odd.filter(solid);
+  if (good && sky.length >= 3 && f.ts - sky[0].ts >= (s.hurry ? 10 : 45) * S) return leave(s, f);
   // Wifi alone has to insist for longer, and a phone that repeats its last guess word for word has not measured again.
   if (long >= 25 * MIN && new Set(l.map((p) => `${p.lat},${p.lon}`)).size >= 3) return settle(s, mean(l), l[0].ts, false, l.length);
   return show(s);
@@ -144,10 +147,11 @@ function agree(list, f) {
  * agrees with it, and together they lead away. How far away depends on how
  * well this phone sees the sky: indoors a position wanders about by itself.
  */
-function going(s, f) {
+function going(s, f, from) {
   if (!s.told) return trail(s, f);
   const l = s.run.filter((p) => f.ts - p.ts <= 45 * S && p.acc <= 40);
   if (l.at(-1)?.ts !== f.ts) return false;
+  if (l.length < 3 && stride(s, f, from)) return true;
   let sum = 0, path = 0;
   for (let i = l.length - 1; i > 0; i--) {
     const a = l[i - 1], b = l[i], dt = (b.ts - a.ts) / S, step = dist(a, b), v = Math.max(a.spd ?? 0, b.spd ?? 0);
@@ -160,6 +164,28 @@ function going(s, f) {
       if (was && f.ts - was.ts < 40 * S) { if (f.ts - was.ts >= 2500 && away - was.away >= 0.4 * v * (f.ts - was.ts) / S && away - was.away >= 5) { s.maybe = null; return true; } } else s.maybe = { ts: f.ts, away };
       return false;
     }
+  }
+  return false;
+}
+
+/**
+ * The same for a phone that sees satellites only now and then, deep in a bag or
+ * to save power: two or three in a row, each with a speed, and the way between
+ * them fits it. Where they were (`s.at`) is behind them, and further behind
+ * every time. A phone that reports only when something has changed is believed anyway.
+ */
+function stride(s, f, from) {
+  for (const n of [2, 3]) {
+    const l = s.run.slice(-n), a = l[0], dt = (f.ts - a.ts) / S, d = dist(a, f), wide = Math.max(60, 3 * Math.max(a.acc, f.acc));
+    if (l.length < n || dt < 15 || !l.every((p) => p.acc <= 40 && p.spd >= 0.6)) return false;
+    let way = 0, fits = true;
+    for (let i = 1; i < n; i++) {
+      const [p, q] = [l[i - 1], l[i]], t = (q.ts - p.ts) / S;
+      way += (p.spd + q.spd) / 2 * t;
+      if (dist(p, q) > 2.5 * Math.max(p.spd, q.spd) * t + p.acc + q.acc) fits = false;
+    }
+    if (!fits || d < 0.4 * way) continue;
+    if (from === 'rare' ? d >= wide : a.ts > s.at.ts && dist(s.at, a) >= wide && dist(s.at, f) - dist(s.at, a) >= 0.3 * d) return true;
   }
   return false;
 }
@@ -257,7 +283,7 @@ function moving(s, f, good, gap, from) {
   }
   // A phone that reports every 200 metres or every three minutes: this time the minutes were over first.
   if (from === 'rare' && gap >= 100 * S && !(f.spd >= 0.7) && d <= 200 + f.acc) return settle(s, f, at.ts, true);
-  if (gap > 3 * MIN) {                                                     // nothing for minutes: they arrived somewhere
+  if (gap > 3 * MIN && !(good && stride(s, f, from))) {                          // nothing for minutes: they arrived somewhere
     if (d <= 60 + f.acc) return settle(s, good ? f : at, s.at.ts, true);
     if (good || from !== 'app') return settle(s, f, f.ts, good);
   }
@@ -281,10 +307,10 @@ function moving(s, f, good, gap, from) {
   // Nobody jumps, least of all on foot. A position that is out of reach has to be backed by others, for as
   // long as an echo between walls lasts; or by speeds that agree with it, if they have just got into a car.
   const foot = s.mv === 'walk' || s.mv === 'run', reach = foot ? Math.max(5, 2.5 * (s.v || 0) + 3) : Math.max(14, 3 * (s.v || 0) + 8);
-  if (d > 40 + 1.5 * f.acc && d / dt > reach && !going(s, f)) {
-    s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < MIN), f];
-    const a = agree(s.odd, f);
-    if (a.length < 3 || f.ts - a[0].ts < (s.hurry ? 6 : 25) * S) return hold(s);
+  if (d > 40 + 1.5 * f.acc && d / dt > reach && !going(s, f, from)) {
+    s.odd = [...(s.odd || []).filter((p) => f.ts - p.ts < 6 * MIN), f].slice(-30);
+    const a = agree(s.odd, f), since = (l) => (l.length < 3 ? 0 : f.ts - l[0].ts);
+    if (since(a) < (s.hurry ? 6 : 25) * S && since(s.odd) < (s.hurry ? 10 : 45) * S) return hold(s);
   }
   s.odd = [];
   return move(s, f);

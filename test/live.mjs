@@ -70,9 +70,12 @@ export const PHONES = {
   },
 };
 
+/** The Android app deep in a bag, or on a phone that saves power: satellites answer, but only every so many seconds. */
+for (const every of [10, 20, 30, 60]) PHONES[`every${every}`] = (day, radio) => (t) => (t % every === 7 ? radio.gps(t) : null);
+
 /** Somebody lives through this day while a friend has the map open. Returns what the friend saw, every few seconds. */
 export async function live(day, kind, { seed = 1, watched = true, places = [], every = 5, towers = false } = {}) {
-  const native = kind === 'app' || kind === 'blind', cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), radio = new Radio(day, seed, towers), start = clock();
+  const native = kind === 'app' || kind === 'blind' || kind.startsWith('every'), cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), radio = new Radio(day, seed, towers), start = clock();
   for (const [name, at, r] of places) await anna.say('place', { name, icon: 'home', ...at, r });
   if (kind !== 'page' && kind !== 'mute') { await nikos.link(native); if (native) await nikos.listen(2); await nikos.close(); }
   const next = PHONES[kind](day, radio, radio.d), saw = [], from = anna.log.length;

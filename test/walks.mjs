@@ -49,6 +49,7 @@ export class Radio {
   constructor(day, seed = 1, towers = false) {
     const d = this.d = dice(seed * 7919 + 13);
     this.towers = towers;
+    this.h = dice(seed * 31 + 5);
     Object.assign(this, { day, ex: 0, ey: 0, t: -1, wild: 0, wx: 0, wy: 0, sky: true, change: 0, ghosts: [0, 1, 2].map(() => { const a = d.between(0, 6.28), r = d.between(180, 520); return [r * Math.cos(a), r * Math.sin(a), d.between(25, 110)]; }) });
   }
 
@@ -69,7 +70,13 @@ export class Radio {
     if (!this.sky) return null;
     const odd = this.wild > 0 && p.indoors, still = p.v < 0.1;
     const spd = odd ? d.between(0.8, 5) : still ? (d.next() < (p.indoors ? 0.5 : 0.8) ? 0 : Math.abs(d.bell(p.indoors ? 0.5 : 0.25))) : Math.max(0, p.v + d.bell(0.2 + p.v * 0.03));
-    return { ...spot(p.x + this.ex + (odd ? this.wx : 0), p.y + this.ey + (odd ? this.wy : 0)), acc: Math.round(odd ? d.between(15, 50) : p.indoors ? d.between(12, 45) : d.between(4, 9)), spd: +spd.toFixed(1) };
+    return { ...spot(p.x + this.ex + (odd ? this.wx : 0), p.y + this.ey + (odd ? this.wy : 0)), acc: Math.round(odd ? d.between(15, 50) : p.indoors ? d.between(12, 45) : d.between(4, 9)), spd: +spd.toFixed(1), ...(spd >= 0.5 && { hdg: this.heading(sec, odd) }) };
+  }
+
+  /** Which way they go, as the satellites see it. Whoever stands still points anywhere. */
+  heading(sec, odd) {
+    const a = this.day.at(sec - 1), b = this.day.at(sec), still = odd || Math.hypot(b.x - a.x, b.y - a.y) < 0.3;
+    return Math.round(((still ? this.h.between(0, 360) : Math.atan2(b.x - a.x, b.y - a.y) * 180 / Math.PI + this.h.bell(8)) + 720) % 360);
   }
 
   /** What wifi and cell towers say: right, a street away, or in the next village. Never a speed. It keeps to one story for a minute or so. */

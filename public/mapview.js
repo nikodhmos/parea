@@ -1,9 +1,10 @@
 // The map: people, places, routes, and what street somebody is on.
 import { mapStyle } from './map-style.js';
-import { dist, ring, toLine } from './geo.js';
+import { dist, ring } from './geo.js';
 import { html, icon, face, patch } from './ui.js';
 import { t } from './i18n.js';
 import { ride } from './rides.js';
+import { inLang } from './streets.js';
 
 const HUES = {
   sky: '#3db2ff', blue: '#2f5bea', violet: '#7a45e6', magenta: '#c22fa6', rose: '#ff7fa8', orange: '#ff8a1f',
@@ -124,7 +125,9 @@ export class MapView {
     if (!this.draft) for (const p of this.places) z.push(area(p, p.r, ink, 0.07));
     for (const p of this.people) {
       if (p.rough) z.push(area(p, Math.max(1000, Math.min(p.acc || 0, 3000)), HUES[p.color], 0.16));
-      else if ((p.id === this.sel || p.me) && p.acc > 25) z.push(area(p, Math.min(p.acc, 3000), HUES[p.color], 0.12));
+      // How far off it may be: always for the one they look at and for themselves, and for anybody else as soon as it could be another house.
+      else if (p.acc && (p.id === this.sel || p.me)) z.push(area(p, Math.min(p.acc, 3000), HUES[p.color], 0.12));
+      else if (p.acc >= 60 && !p.at) z.push(area(p, Math.min(p.acc, 3000), HUES[p.color], 0.08));
     }
     if (this.draft) z.push(area(this.draft, this.draft.r, ink, 0.14));
     m.getSource('zones').setData(shape(z));
@@ -275,21 +278,14 @@ export class MapView {
     return [0, 1, 2, 3, 4, 5, 6, 7].every((i) => wet(x + 13 * Math.cos(i * Math.PI / 4), y + 13 * Math.sin(i * Math.PI / 4)));
   }
 
-  /** The nearest named street, read from the map tiles already on the phone. */
-  street(p) {
-    if (this.plain || this.map.getZoom() < 13.5 || !this.map.getSource('map')) return null;
-    let best = null, near = 70;
-    for (const f of this.map.querySourceFeatures('map', { sourceLayer: 'transportation_name' })) {
-      const n = f.properties, name = this.lang === 'el' ? n['name:el'] || n.name : n['name:en'] || n.name_en || n['name:latin'] || n.name;
-      if (!name || !/LineString/.test(f.geometry.type)) continue;
-      const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates;
-      for (const line of lines) {
-        for (let i = 1; i < line.length; i++) {
-          const d = toLine(p, { lon: line[i - 1][0], lat: line[i - 1][1] }, { lon: line[i][0], lat: line[i][1] });
-          if (d < near) { near = d; best = name; }
-        }
-      }
+  /** The named streets on the map, out of the tiles already on the phone: [{name, lines}]. null while it is too far out to know the small ones. */
+  roads() {
+    if (this.plain || this.map.getZoom() < 14 || !this.map.getSource('map')) return null;
+    const out = [], point = ([lon, lat]) => ({ lat, lon });
+    for (const { properties, geometry: g } of this.map.querySourceFeatures('map', { sourceLayer: 'transportation_name' })) {
+      const name = inLang(properties, this.lang);
+      if (name && /LineString/.test(g.type)) out.push({ name, lines: (g.type === 'LineString' ? [g.coordinates] : g.coordinates).map((l) => l.map(point)) });
     }
-    return best;
+    return out;
   }
 }

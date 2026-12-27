@@ -1,6 +1,7 @@
 // The map itself, in a real Chrome: that everybody is on it, and that a circle stays where it was put.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { crew, at } from './cloud.mjs';
 import { start, stop, world, open, seatOf, until, wait } from './browser.mjs';
 
@@ -65,5 +66,24 @@ test('another place is tapped while one is being changed: its own name and size 
   assert.equal(await p.text('.form output'), '100 μ.');
   const [v, max] = [+(await p.locator('#placeSize').inputValue()), +(await p.locator('#placeSize').getAttribute('max'))];
   assert.ok(v > 5 && v < max / 2 + 1, `the slider stands at ${v} of ${max}`);
+  assert.deepEqual(p.errors, []);
+});
+
+test('the street somebody is on: its name, or "near" when it could as well be the next one; and how exact the position is', need, async () => {
+  const { cloud, net } = await world(), [a, b, c] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία'), tiles = { '14/9236/6240': readFileSync(new URL('./data/volos-14-9236-6240.pbf', import.meta.url)) };
+  for (let i = 0; i < 3; i++) { await b.say('loc', at(39.361, 22.9434, { spd: 0, acc: 8 })); await c.say('loc', at(39.3612, 22.9436, { spd: null, acc: 45 })); await cloud.pass(5000); }
+  const p = await open(net, { storage: seatOf(a), at: [39.3612, 22.9434], script: () => { window.__test = 1; }, tiles });
+  assert.ok(await until(() => p.evaluate(() => !!window.__map), 15e3), 'there is a map');
+  const row = (who) => p.text(`.person[data-id="${who.id}"]`);
+  assert.ok(await until(async () => /Ιάσονος/.test(await row(b)), 10e3), `${await row(b)}`);
+  assert.doesNotMatch(await row(b), /κοντά/i, 'he stands on it');
+  assert.match(await row(c), /Κοντά σε (Ιάσονος|Δημητριάδος)/, 'she is somewhere in the block between two streets, and only wifi knows');
+  // How far off it may be: always for the one they look at, and for anybody else as soon as it could be another house.
+  const circles = () => p.evaluate(() => __map.map.getSource('zones').serialize().data.features.map((f) => { const l = f.geometry.coordinates[0], lat = l.map((x) => x[1]); return Math.round((Math.max(...lat) - Math.min(...lat)) * 110540 / 2); }));
+  assert.ok(await until(async () => (await circles()).some((r) => Math.abs(r - 100) < 6)), `Maria, 100 metres: ${await circles()}`);
+  assert.ok(!(await circles()).some((r) => Math.abs(r - 8) < 1), 'Nikos is exact, and nobody looks at him');
+  await p.locator(`.person[data-id="${b.id}"]`).click();
+  assert.ok(await until(async () => (await circles()).some((r) => Math.abs(r - 8) < 1)), `${await circles()}`);
+  assert.match(await p.text('.facts'), /Ακρίβεια\s*±10 μ\./);
   assert.deepEqual(p.errors, []);
 });

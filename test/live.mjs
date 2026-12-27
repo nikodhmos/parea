@@ -83,7 +83,7 @@ export async function live(day, kind, { seed = 1, watched = true, places = [], e
     const f = next(t, watched);
     if (f) {
       if (kind === 'page' || kind === 'mute') await nikos.say('loc', { ...f, spd: f.spd ?? undefined, ts: clock() });
-      else await nikos.report({ _type: 'location', tst: clock() / 1000, lat: f.lat, lon: f.lon, acc: f.acc, ...(f.spd !== null && { vel: f.spd * 3.6 }) });
+      else await nikos.report({ _type: 'location', tst: clock() / 1000, lat: f.lat, lon: f.lon, acc: f.acc, ...(f.spd !== null && { vel: f.spd * 3.6 }), ...(f.hdg !== undefined && { cog: f.hdg }) });
     }
     await cloud.pass(1000);
     if (native && t % 600 === 0) await nikos.line.send('{"_type":"alive"}');

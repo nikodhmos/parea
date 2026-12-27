@@ -39,11 +39,15 @@ export const bridge = (state = {}) => `{
   for (const k of ['begin', 'modes', 'end', 'sos', 'quiet', 'pin', 'ask', 'share', 'copy', 'theme', 'awake', 'connect']) Native[k] = (...a) => say(k, ...a);
 }`;
 
-/** One phone with the web app open. `native` makes it the Android app, `storage` what it remembers from before. */
-export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9, script, motion = false } = {}) {
+/** One phone with the web app open. `native` makes it the Android app, `storage` what it remembers from before, `tiles` a map service: {'14/9236/6240': bytes}, or none answers. */
+export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9, script, motion = false, tiles } = {}) {
   const c = context || await chrome.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: lang, timezoneId: 'Europe/Athens', serviceWorkers: sw ? 'allow' : 'block', reducedMotion: motion ? 'no-preference' : 'reduce', ...(agent && { userAgent: agent }),
     ...(at && { geolocation: { latitude: at[0], longitude: at[1], accuracy: acc }, permissions }) });
-  await c.route(/openfreemap\.org|openstreetmap\.org/, (r) => r.abort());
+  await c.route(/openfreemap\.org|openstreetmap\.org/, (r) => {
+    const url = r.request().url(), body = tiles?.[url.match(/tiles\/(\d+\/\d+\/\d+)$/)?.[1]], open = { 'Access-Control-Allow-Origin': '*' };
+    if (tiles && /planet$/.test(url)) return r.fulfill({ json: { tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/tiles/{z}/{x}/{y}'], minzoom: 0, maxzoom: 14 }, headers: open });
+    return body ? r.fulfill({ body, contentType: 'application/x-protobuf', headers: open }) : tiles && /tiles\/\d/.test(url) ? r.fulfill({ status: 204, headers: open }) : r.abort();
+  });
   const page = await c.newPage();
   await page.clock.install({ time: clock() });
   if (script) await page.addInitScript(script);

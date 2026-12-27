@@ -5,7 +5,8 @@ import { call, Live } from './net.js';
 import { MapView } from './mapview.js';
 import { steady } from './steady.js';
 import { daysOf, story, bar, lines, dayName } from './history.js';
-import { street, known, learn } from './streets.js';
+import * as streets from './streets.js';
+import { around, choose } from './roads.js';
 import { demoRoom } from './demo.js';
 import { morse, hush, burst } from './fx.js';
 import { crop } from './photo.js';
@@ -53,7 +54,7 @@ class Room {
     this.seat = seat;
     this.members = new Map(); this.places = []; this.events = []; this.routes = {};
     this.me = null; this.group = { id: seat.gid, name: seat.name || 'Parea', code: '' };
-    this.skew = 0; this.moods = new Map(); this.ships = new Map();
+    this.skew = 0; this.moods = new Map(); this.ships = new Map(); this.on = new Map();
     this.recall();
     this.live = seat.demo ? demoRoom((d) => this.hear(d)) : new Live(seat, (d) => this.hear(d));
     this.live.start?.();
@@ -655,9 +656,12 @@ async function look(text) {
 
 // ───────────── words about people ─────────────
 
-function near(r, m) {
-  if (!m.loc) return '';
-  return known(m.loc, getLang()) || '';
+/** The street somebody is on, or "near" it if it could also be the next one. `alone`: that is all there is to read. */
+function near(r, m, alone) {
+  const on = m.loc && r.on.get(m.id);
+  if (!on?.name || on.lang !== getLang() || dist(on, m.loc) > 60) return '';
+  const gone = m.loc.mv ? (r.now - m.loc.ts) / 1000 * (m.loc.spd || 1) : 0;   // metres since then: by now they may have turned the corner
+  return on.close || gone > 40 ? t(alone ? 'near' : 'nearly', { s: on.name }) : on.name;
 }
 
 /** Nobody should mistake an old position for a live one. `lost`: their phone says it can't tell where it is. */
@@ -694,7 +698,7 @@ function status(r, m, brief) {
   const from = m.since && now - m.since > 5 * MIN ? when(m.since, now) : '';
   if (p) return { text: from ? `${p.name} · ${t('since', { t: from })}` : p.name, ic: p.icon };
   if (l.spd > 2.2 && now - l.ts < 2 * MIN) return { text: t('moving', { s: fast(l.spd) }), ic: 'go' };
-  if (s) return { text: t('near', { s }), ic: 'pin' };
+  if (s) return { text: near(r, m, true), ic: 'pin' };
   if (from) return { text: t('hereSince', { t: from }), ic: 'pin' };
   const me = here(r);
   return { text: me && m.id !== r.seat.mid ? t('away', { d: far(dist(me, l)) }) : t('updated', { t: ago(l.ts, now) }), ic: 'pin' };
@@ -848,9 +852,9 @@ function personPane(r, m) {
       ${!mine && m.mode === 'precise' && !m.fake && html`<button class="round flat${ui.fixing ? ' spin' : ''}" data-do="refresh" data-id="${m.id}" aria-label="${t('refreshOne')}">${icon('refresh')}</button>`}</div>
     ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver', mock: 'lostMock' }[m.lost] || (m.lost ? 'lostSignal' : m.slow ? 'staleSlow' : m.move ? 'staleMove' : silent(r, m) ? 'staleSilent' : !m.bg ? 'staleNoBg' : 'staleWhy'), { t: when(Math.max(m.heard || 0, l.ts), r.now) })}</span></p>`}
     ${l && !m.fake && html`<dl class="facts">
-      ${s.ic !== 'pin' && !old && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m))}
+      ${s.ic !== 'pin' && !old && near(r, m) && m.mode === 'precise' && fact(icon('pin'), near(r, m, true))}
       ${!mine && me && fact(t('distance'), far(dist(me, l)))}
-      ${fact(t('seen'), since(l.ts, r.now))}${m.mode === 'precise' && !m.sos && (in_ || off)}
+      ${fact(t('seen'), since(l.ts, r.now))}${m.mode === 'precise' && !dim(m) && fact(t('accuracy'), `±${far(l.acc, 5)}`)}${m.mode === 'precise' && !m.sos && (in_ || off)}
       ${l.spd > 2.2 && r.now - l.ts < 90e3 && fact(t('speed'), fast(l.spd))}
       ${l.bat != null && fact(t('battery'), html`${l.bat}%${l.chg && ` · ${t('charging')}`}`)}</dl>`}
     ${!mine && html`<div class="row two">${l ? html`<a class="btn main" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lon}">${icon('go')}${t('directions')}</a>` : ''}<button class="btn" data-do="nudge" data-id="${m.id}">${icon('ask')}${t('askWhere')}</button></div>`}
@@ -868,12 +872,12 @@ function opened(r) {
   if (!m) return null;
   const days = daysOf(m, r.now), day = days.find((d) => d.k === ui.hist.k) || days[0], key = `${m.id}/${day.from}`, got = r.routes[key];
   const list = got?.pts?.length ? story(got, day, r.places, m.fake || m.mode !== 'precise' ? null : m, r.now) : [];
-  for (const s of list) if (s.kind === 'stop') s.name = s.place ? s.place.name : streetName(s);
+  for (const s of list) if (s.kind === 'stop') Object.assign(s, { name: s.place ? s.place.name : streetName(s), near: !s.place && !!streets.loose?.(s, getLang()) });
   return { m, days, day, key, got, list };
 }
 function streetName(p) {
-  const name = known(p, getLang()), k = `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
-  if (name === undefined && !(asking.get(k) > Date.now() - MIN)) { asking.set(k, Date.now()); street(p, getLang()).then((s) => { if (s) later(); }).catch(() => {}); }
+  const name = streets.known(p, getLang()), k = `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
+  if (name === undefined && !(asking.get(k) > Date.now() - MIN)) { asking.set(k, Date.now()); streets.street(p, getLang()).then((s) => { if (s) later(); }).catch(() => {}); }
   return name || '';
 }
 const asking = new Map();
@@ -1054,17 +1058,22 @@ function pile(ids) {
   dialog(() => html`<h2>${t('together', { n: ids.length })}</h2><div class="rows">${ids.map((id) => r.members.get(id)).filter(Boolean).map((m) => html`<button class="person" data-do="person" data-id="${m.id}">${face(m)}<span class="txt"><b>${m.id === r.seat.mid ? t('you') : m.name}</b><span class="sub">${status(r, m).text}</span></span></button>`)}</div>`);
 }
 
-/** Once the map has settled, read the street names of whoever is in view. */
+/** Once the map has settled, see which street everybody in view is on. */
 function named() {
-  const r = room();
+  const r = room(), lang = getLang();
   if (!r || !view || ui.step) return;
-  let fresh = false;
   const b = view.map.getBounds();
+  let all, fresh = false;
   for (const m of r.members.values()) {
-    if (!m.loc || m.mode !== 'precise' || !b.contains([m.loc.lon, m.loc.lat])) continue;
-    if (known(m.loc, getLang())) continue;
-    const s = view.street(m.loc);
-    if (s) { learn(m.loc, getLang(), s); fresh = true; }
+    const l = m.loc;
+    if (!l || m.mode !== 'precise' || dim(m) || !b.contains([l.lon, l.lat])) continue;
+    const had = r.on.get(m.id), k = `${l.lat},${l.lon},${l.acc},${l.hdg},${lang}`;
+    if (had?.k === k) continue;
+    all ??= view.roads?.();
+    if (!all) return;
+    const now = choose(l, around(l, all), had?.lang === lang && dist(had, l) < 300 ? had : null);
+    r.on.set(m.id, { ...now, k: now && k, lang, lat: l.lat, lon: l.lon });
+    if (now?.name !== had?.name || now?.close !== had?.close) fresh = true;
   }
   if (fresh) later();
 }

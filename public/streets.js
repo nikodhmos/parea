@@ -1,15 +1,17 @@
-// The nearest named street, read from the same free map tiles that the map is
-// drawn from. No address service is asked, so nobody learns whom it is about.
-import { toLine } from './geo.js';
+// The names of streets, read from the same free map tiles that the map is drawn
+// from. No address service is asked, so nobody learns whom it is about.
+import { around, choose } from './roads.js';
 
-const SOURCE = 'https://tiles.openfreemap.org/planet', Z = 14, NEAR = 70;
+const SOURCE = 'https://tiles.openfreemap.org/planet', Z = 14;
 const names = new Map(), tiles = new Map(), text = new TextDecoder();
 let source = null;
 
 const key = (p, lang) => `${p.lat.toFixed(4)},${p.lon.toFixed(4)},${lang}`;
 /** What is known about this spot: a name, '' for none, undefined for not asked yet. */
-export const known = (p, lang) => names.get(key(p, lang));
-export const learn = (p, lang, name) => { names.set(key(p, lang), name); };
+export const known = (p, lang) => names.get(key(p, lang))?.name;
+/** Could it also be the next street? Then it is only "near" that one. */
+export const loose = (p, lang) => !!names.get(key(p, lang))?.close;
+export const learn = (p, lang, name, close = false) => { names.set(key(p, lang), { name, close }); };
 
 /** Protocol buffers, as far as map tiles need them. `on` gets a field's number and its value, or where its bytes begin and end. */
 function read(b, at, end, on) {
@@ -83,11 +85,7 @@ export async function street(p, lang) {
   }
   const list = await tiles.get(id).catch(() => { setTimeout(() => tiles.delete(id), 30e3); return null; });
   if (!list) return undefined;
-  let best = '', near = NEAR;
-  for (const s of list) {
-    const name = inLang(s.names, lang);
-    if (name) for (const l of s.lines) for (let i = 1; i < l.length; i++) { const d = toLine(p, l[i - 1], l[i]); if (d < near) { near = d; best = name; } }
-  }
-  learn(p, lang, best);
-  return best;
+  const best = choose(p, around(p, list.map((s) => ({ name: inLang(s.names, lang), lines: s.lines })).filter((s) => s.name)));
+  learn(p, lang, best?.name || '', best?.close);
+  return known(p, lang);
 }

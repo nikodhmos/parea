@@ -517,6 +517,7 @@ export class Group extends DurableObject {
     const fix = {
       lat: +raw.lat.toFixed(6), lon: +raw.lon.toFixed(6), ts: Math.min(raw.ts, now),
       acc: num(raw.acc, 0, 1e5) ? Math.round(raw.acc) : 100, spd: num(raw.spd, 0, 140) ? +raw.spd.toFixed(1) : null,
+      ...(num(raw.hdg, 0, 360) && { hdg: Math.round(raw.hdg) }),
       ...(background && raw.held > 0 && { held: raw.held }),
     };
     const own = {
@@ -565,7 +566,7 @@ export class Group extends DurableObject {
    */
   settle(m, s, fix, from, own, first) {
     const { out, was, left, came, never, same } = this.trace(m, s, fix, from);
-    m.loc = { lat: +out.lat.toFixed(6), lon: +out.lon.toFixed(6), ts: out.ts, acc: out.acc, spd: out.spd, mv: out.mv, ...own, ...(!out.go && { hdg: null }) };
+    m.loc = { lat: +out.lat.toFixed(6), lon: +out.lon.toFixed(6), ts: out.ts, acc: out.acc, spd: out.spd, mv: out.mv, ...own, hdg: out.go ? out.hdg ?? own.hdg ?? null : null };
     const turned = left || came || !!m.spot?.go !== out.go;
     if (left && was.ts - was.since >= 5 * MIN) {
       const name = m.place && this.places.get(m.place)?.name;

@@ -21,13 +21,13 @@ const solid = (f) => (f.spd !== null && f.acc <= 50) || f.acc <= 12;
 const ROUGH = 200;                                                         // metres: anything vaguer is a cell tower, which knows the town but not the street
 
 /**
- * One more position `f` {lat, lon, acc, ts, spd (m/s) or null}. `s` is what is
+ * One more position `f` {lat, lon, acc, ts, spd (m/s) or null, hdg}. `s` is what is
  * remembered from the ones before, plain data; {} at the start. `from`:
  * 'app' an Android app that also reports what wifi says, 'page' a browser,
  * 'rare' a phone that reports now and then and means it, 'sos' counts at once.
- * Returns what to show: {lat, lon, acc, ts, spd, go, mv}: `go` when moving, and
- * then `mv` says how: walk, run, bike or car. If it turns out that they never
- * left, `s.undo` says since when the rest was a mistake.
+ * Returns what to show: {lat, lon, acc, ts, spd, go, mv, hdg}: `go` when moving,
+ * and then `mv` says how: walk, run, bike or car, and `hdg` which way. If it
+ * turns out that they never left, `s.undo` says since when the rest was a mistake.
  * During an SOS, `s.hurry`, a new place is believed sooner; and also from a
  * phone that checks by itself what wifi says, `s.wise`. `f.held` comes from one
  * that has done so: for how many seconds it has found itself there.
@@ -53,7 +53,7 @@ export function steady(s, f, from = 'page') {
 function settle(s, p, since, sure, votes = 1) {
   s.hunch = !sure && (s.hunch || (s.at?.sure && !s.go)) ? 1 : 0;           // satellites had them elsewhere, and only wifi says that they have gone
   if (!s.go) { if (s.at?.sure) Object.assign(s, { was: { ...s.at }, left: since }); } else if (s.heard - s.go > 4 * MIN) s.was = null; else s.left = s.go;
-  Object.assign(s, { at: { lat: p.lat, lon: p.lon, acc: p.acc, since, ts: s.heard, w: 1 / Math.max(6, p.acc) ** 2, sure: !!sure, votes }, go: 0, odd: [], says: null, fine: null });
+  Object.assign(s, { at: { lat: p.lat, lon: p.lon, acc: p.acc, since, ts: s.heard, w: 1 / Math.max(6, p.acc) ** 2, sure: !!sure, votes }, go: 0, odd: [], says: null, fine: null, k: null });
   return show(s);
 }
 /** They are still where they were before; everything since then was a mistake. */
@@ -233,6 +233,7 @@ function trail(s, f) {
 }
 
 function leave(s, f) {
+  s.k = null;
   const l = s.run.slice(-3);
   if (l.length === 3 && f.ts - l[0].ts >= 8 * S) s.v = middle(l.map((p) => p.spd).filter((x) => x !== null)) ?? s.v;   // three readings that far apart already tell a car from a walk
   Object.assign(s, { was: { ...s.at }, go: f.ts, odd: [], fine: null, back: 0 });
@@ -242,10 +243,62 @@ function move(s, f) {
   // Phones that tell no speed: how far they came in the last seconds.
   const l = s.run.slice(-3).map((p) => p.spd).filter((x) => x !== null), from = l.length ? null : s.run.findLast((p) => f.ts - p.ts >= 8 * S) || s.run[0];
   const v = middle(l) ?? (from && f.ts > from.ts ? dist(from, f) / ((f.ts - from.ts) / S) : 0);
-  Object.assign(s.at, { lat: f.lat, lon: f.lon, acc: f.acc, ts: f.ts });
+  s.k = s.hurry ? null : smooth(s.k, f, f.spd ?? v, s.run);                // an SOS shows what was measured, and nothing else
+  const { lat, lon, v: way } = s.k || f, hdg = way && (way.x || way.y) ? (Math.round(Math.atan2(way.x, way.y) * 180 / Math.PI) + 360) % 360 : null;
+  Object.assign(s.at, { lat, lon, acc: f.acc, ts: f.ts });
   pace(s, f, v);
   s.v = v;
-  return { lat: f.lat, lon: f.lon, acc: Math.round(f.acc), ts: f.ts, spd: +v.toFixed(1), go: true, mv: s.mv };
+  return { lat, lon, acc: Math.round(f.acc), ts: f.ts, spd: +v.toFixed(1), go: true, mv: s.mv, hdg };
+}
+
+// ───────────── a calm line on the map ─────────────
+
+/** How many metres a degree is, east and north. */
+const scale = (lat) => [111320 * Math.cos(lat * Math.PI / 180), 110540];
+
+/**
+ * Which way are they going, and how fast, in metres a second east and north.
+ * `sure`: the phone says so itself; satellites measure that much better than
+ * where it is. Otherwise it is read off the last positions. null: no idea.
+ */
+function course(f, spd, run) {
+  if (spd < 0.5) return { x: 0, y: 0, sure: f.spd !== null };
+  if (Number.isFinite(f.hdg)) return { x: spd * Math.sin(f.hdg * Math.PI / 180), y: spd * Math.cos(f.hdg * Math.PI / 180), sure: true };
+  const from = run.findLast((p) => f.ts - p.ts >= 8 * S && f.ts - p.ts <= 40 * S), [kx, ky] = scale(f.lat);
+  if (!from) return null;
+  const x = (f.lon - from.lon) * kx, y = (f.lat - from.lat) * ky, d = Math.hypot(x, y);
+  return d < 4 ? null : { x: spd * x / d, y: spd * y / d };
+}
+
+/**
+ * Between houses satellites are ten or twenty metres off, and that error comes
+ * and goes within a minute. But they know well how fast somebody goes, and
+ * which way. So this goes along with that, round every corner as soon as it is
+ * turned, and lets itself be pulled only gently towards each new position: the
+ * less exact it is, and the sooner after the one before, the more gently. A
+ * jump to the next street is ignored until it has lasted, or if nothing was heard
+ * for a while before. If the positions pull to the same side for long, the way it
+ * reckons is wrong, and it gives in.
+ * `k` {lat, lon, p: how sure it is, in m², v, ts, out, x, y} is what it remembers.
+ */
+function smooth(k, f, spd, run) {
+  const v = course(f, spd, run), rough = Math.max(4, f.acc / 1.5) ** 2, [kx, ky] = scale(f.lat), dt = k ? (f.ts - k.ts) / S : 0;
+  if (!k || dt > 90 || dt <= 0) return { lat: f.lat, lon: f.lon, p: rough, v, ts: f.ts, out: 0, x: 0, y: 0 };
+  const a = k.v || v, b = v || k.v;
+  let { lat, lon } = k, unsure;
+  if (a && b) {
+    const turn = Math.hypot(b.x - a.x, b.y - a.y), way = Math.hypot(a.x + b.x, a.y + b.y) / 2 * dt;
+    lon += (a.x + b.x) / 2 * dt / kx; lat += (a.y + b.y) / 2 * dt / ky;
+    // Where in between did they turn, or stop? And over a longer way they may have been round two corners.
+    unsure = 0.15 * dt + (turn * dt) ** 2 / 12 + (dt > 2 ? (0.12 * way) ** 2 : 0) + 0.3 * (way * Math.min(1, way / 150)) ** 2 + (v?.sure ? 0 : (0.5 * spd * dt) ** 2);
+  } else unsure = (Math.max(spd, 1) * dt) ** 2;
+  const p = k.p + unsure, dx = (f.lon - lon) * kx, dy = (f.lat - lat) * ky, d = Math.hypot(dx, dy);
+  const far = d > Math.max(12, 1.6 * f.acc) + 1.5 * Math.sqrt(p), out = !far ? Math.max(0, k.out - dt) : dt > 12 ? 21 : k.out + dt;
+  const m = Math.exp(-dt / Math.max(60, 4 * dt)), x = k.x * m + dx * (1 - m), y = k.y * m + dy * (1 - m), lean = (x * x + y * y) / rough;
+  let g = Math.max(p / (p + rough * Math.max(1, 60 / dt)), 0.03 * dt * (1 + 4 * Math.max(0, lean - 2)));
+  if (far) g = out > 20 ? Math.max(g, 0.6) : g * 0.2;
+  g = Math.min(1, g);
+  return { lat: lat + g * dy / ky, lon: lon + g * dx / kx, p: Math.max(2, (1 - g) * p), v: v || k.v, ts: f.ts, out: far && out > 20 ? 0 : out, x: x - g * dx, y: y - g * dy };
 }
 const hold = (s) => ({ lat: s.at.lat, lon: s.at.lon, acc: Math.round(s.at.acc), ts: s.at.ts, spd: +(s.v || 0).toFixed(1), go: true, mv: s.mv || null });
 
@@ -329,8 +382,9 @@ function moving(s, f, good, gap, from) {
   if (!good) return astray(s, f) ? (f.acc > ROUGH ? gone(s, f) : grope(s, f, true)) : f.ts - at.ts < 2 * MIN ? hold(s) : settle(s, at, at.ts, true);
   // Nobody jumps, least of all on foot. A position that is out of reach has to be backed by others, for as
   // long as an echo between walls lasts; or by speeds that agree with it, if they have just got into a car.
+  // A phone that reports now and then has gone a long way in between, and means what it says.
   const foot = s.mv === 'walk' || s.mv === 'run', reach = foot ? Math.max(5, 2.5 * (s.v || 0) + 3) : Math.max(14, 3 * (s.v || 0) + 8);
-  if (d > 40 + 1.5 * f.acc && d / dt > reach && !going(s, f, from)) {
+  if (from !== 'rare' && d > 40 + 1.5 * f.acc && d / dt > reach && !going(s, f, from)) {
     s.odd = thin([...(s.odd || []).filter((p) => f.ts - p.ts < 6 * MIN), f], f.ts);
     const a = agree(s.odd, f), since = (l) => (l.length < 3 ? 0 : f.ts - l[0].ts);
     if (since(a) < (s.hurry ? 6 : 25) * S && since(s.odd) < (s.hurry ? 10 : 45) * S) return hold(s);

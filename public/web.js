@@ -1,0 +1,3 @@
+// Which version of the web app this is: one more every time something changes in it. A page that
+// has been open for days hears from the server which one is out, and then reads itself again.
+export const WEB = 9;                                              // the same number is in sw.js

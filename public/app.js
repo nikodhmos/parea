@@ -11,6 +11,7 @@ import { demoRoom } from './demo.js';
 import { morse, hush, burst } from './fx.js';
 import { crop } from './photo.js';
 import { LATEST } from './version.js';
+import { WEB } from './web.js';
 import qrcode from './vendor/qrcode.js';
 
 const $ = (s) => document.querySelector(s);
@@ -95,6 +96,7 @@ class Room {
       state: () => {
         this.skew = d.now - Date.now();
         ui.latest = Math.max(d.apk || 0, LATEST);
+        if (d.web > WEB) { ui.web = d.web; setTimeout(renew, 1200); }
         Object.assign(this, { group: d.group, me: d.me, places: d.places, events: d.events, vapid: d.vapid });
         this.members = new Map(d.members.map((m) => [m.id, m]));
         this.asked = 0;
@@ -740,12 +742,13 @@ function nextStep(r) {
   if (wants && geo.state === 'off') return card('locate', t('shareAsk'), t('shareWhy'), btn(t('shareOn'), 'geoOn', 'main'));
   if (wants && PHONE && vague() && sharing(r) === 'precise' && !(saved.later.exact > Date.now() - 3 * DAY)) return card('exact', t('vagueCard'), t(NATIVE ? 'vagueWhy' : IOS ? 'vagueIos' : 'vagueAndroid'), [NATIVE && btn(t('nbAllow'), 'nativeAsk', 'main', 'location'), btn(t('later'), 'later', '', 'exact')]);
   if (wants && IOS && r.mine?.slow && !(saved.later.slow > Date.now() - 7 * DAY)) return card('background', t('slowCard'), t('slowWhy'), btn(t('later'), 'later', '', 'slow'));
-  if (wants && IOS && r.mine?.move && r.me?.pinged && r.now - r.me.pinged > 20 * MIN && !(saved.later.shut > Date.now() - DAY / 4)) return card('background', t('shutCard'), t('shutWhy', { t: since(r.me.pinged, r.now) }), btn(t('later'), 'later', '', 'shut'));
+  if (wants && IOS && shut(r) && !(saved.later.shut > Date.now() - DAY / 4)) return card('background', t('shutCard'), t('shutWhy', { t: since(r.me.pinged, r.now) }), btn(t('later'), 'later', '', 'shut'));
   if (r.members.size < 2) return card('invite', t('alone'), t('aloneWhy'), btn(t('inviteBtn'), 'invite', 'main'));
   if (NATIVE && (phone().app || APP) < ui.latest && !(saved.later.app > Date.now() - DAY)) return card('download', t('newApp'), t('newAppWhy'), [html`<a class="btn main" href="${apk()}">${t('newAppBtn')}</a>`, btn(t('later'), 'later', '', 'app')]);
   if (wants && !NATIVE && !bgOn(r) && !(saved.later.bg > Date.now() - 90 * DAY) && PHONE) {
     return card('background', t('bgCard'), t(ANDROID ? 'appWhy' : 'bgCardWhy'), [btn(ANDROID ? t('appGet') : t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'bg')]);
   }
+  if (wants && IOS && r.me?.phone && r.me.pinged && !r.seat.tuned && !(saved.later.tune > Date.now() - 90 * DAY)) return card('background', t('tuneCard'), t('tuneWhy'), [btn(t('setUp'), 'background', 'main'), btn(t('later'), 'later', '', 'tune')]);
   // Nobody can call them for help: that is worth asking about again, every few days.
   const mute = deaf(), wait = saved.later.push;
   // Whoever joined while it was 24 hours is asked before it becomes five days. Once.
@@ -785,8 +788,11 @@ function away(r) {
   }
   if (!r.me.ot || !r.me.pinged) return no(t('awayNo'), 'background', ANDROID ? t('appGet') : t('setUp'));
   if (r.me.line) return null;                                       // their Android app reports, and this is only a browser
-  if (r.mine?.slow) return no(t('lackMove'), 'background', t('awayHow'));
-  if (r.now - r.me.pinged > 20 * MIN) return no(t('lackOt', { t: since(r.me.pinged, r.now) }), 'background', t('awayHow'));
+  const how = t('awayHow');
+  if (r.me.phone?.always === false) return no(t('lackOtAlways'), 'background', how);
+  if (r.mine?.slow) return no(t('lackMove'), 'background', how);
+  if (r.me.phone?.exact === false) return no(t('lackExact'), 'background', how);
+  if (shut(r)) return no(t('lackOt', { t: since(r.me.pinged, r.now) }), 'background', how);
   return { yes: t('awayYes') };
 }
 function awayLine(r) {
@@ -1244,13 +1250,22 @@ const DIALOG = {
     }
     const step = (n, title, why, act) => html`<li><b>${title}</b>${why && html`<p>${why}</p>`}${act}</li>`;
     if (ANDROID) return html`${head(t('appGet'))}<p>${t('appWhy')}</p><ol class="steps">${step(1, t('appStep1'), t('appStep1Why'), html`<a class="btn main" href="/parea.apk" download="parea.apk">${icon('download')}${t('appDownload')}</a>`)}${step(2, t('appStep2'), t('appStep2Why'), ui.ticket && html`<a class="btn" href="parea://open?u=${encodeURIComponent(ui.ticket)}">${icon('play')}${t('appOpen')}</a>`)}</ol>`;
-    const on = r.me?.ot && r.me.pinged, slow = r.mine?.slow;
-    return html`${head(t('bgTitle'))}<p>${t('bgWhy')}</p>${on ? (slow ? html`<p class="stale">${icon('clock')}<span>${t('bgSlow')}</span></p>` : html`<p class="good">${icon('check')}${t('bgOk')}</p>`) : ''}<ol class="steps">
-      ${step(1, t('bg1'), '', html`<a class="btn" target="_blank" rel="noopener" href="https://apps.apple.com/app/id692424691">${icon('download')}App Store</a>`)}
-      ${step(2, t('bg2'), t('bg2Why'), html`<button class="btn main" data-do="copyOt">${icon('copy')}${t(r.me?.ot && !ui.link ? 'bgNew' : 'bg2Btn')}</button>`)}${step(3, t('bg3'), t('bg3Ios'))}${step(4, t('bg4'), t('bg4Ios'))}${step(5, t('bgMove'), t('bgMoveWhy'))}${step(6, t('bg5'), t('bg5Why'))}</ol>
+    // An iPhone, through OwnTracks: what is known about it, and then the way there.
+    const on = r.me?.ot && r.me.pinged, p = r.me?.phone, late = shut(r), where = t('bg4Ios');
+    const is = (ok, a, why) => html`<div class="item">${icon(ok ? 'check' : 'info', ok ? 'ok' : '')}<span class="txt"><b>${a}</b>${!ok && html`<span class="sub">${why}</span>`}</span></div>`;
+    const copyBtn = html`<button class="btn" data-do="copyOt">${icon('copy')}${t(r.me?.ot && !ui.link ? 'bgNew' : 'bg2Btn')}</button>`;
+    return html`${head(t('bgTitle'))}<p>${t('bgWhy')}</p>${on && html`<div class="list">${is(!late, t(late ? 'lackOt' : 'otSends', { t: since(r.me.pinged, r.now) }), t('otShut'))}${is(!r.mine?.slow, t(r.mine?.slow ? 'otMoveNo' : 'otMove'), t('otMoveWhy'))}${is(p?.always, t('nbAlways'), p?.always === false ? where : t('otAsk'))}${is(p?.exact !== false, t('otExact'), where)}</div>`}
+      <ol class="steps">${step(1, t('ot1'), t('ot1Why'), html`<a class="btn" target="_blank" rel="noopener" href="https://apps.apple.com/app/id692424691">${icon('download')}App Store</a>`)}${step(2, t('ot2'), t('ot2Why'))}
+      ${step(3, t('ot3'), t('ot3Why'), r.me?.ot && r.seat.own ? html`<a class="btn main" data-do="tuned" href="${tune(r.seat.own)}">${icon('gear')}${t('ot3Btn')}</a>` : html`<button class="btn main" data-do="tune">${icon('gear')}${t('ot3Btn')}</button>`)}${step(4, t('bg4'), where)}</ol>
+      <p class="hint">${t('otEnd')}</p><details><summary>${t('otHand')}</summary><p>${t('otHandWhy')}</p><p>${t('bg2Why')}</p>${copyBtn}</details>
       <p class="hint">${t('bgPause')}</p>${r.me?.ot && html`<button class="btn wide quiet" data-do="otOff">${t('bgStop')}</button>`}`;
   },
 };
+/** Everything OwnTracks has to know, in one link: where to report, "Move", a position every minute or every 40 metres, and that it may tell what it is allowed to do. */
+const tune = (url) => `owntracks:///config?inline=${encodeURIComponent(btoa(JSON.stringify({ _type: 'configuration', mode: 3, url, auth: false, monitoring: 2, locatorInterval: 60, locatorDisplacement: 40, downgrade: 0, adapt: 0, cmd: true })))}`;
+/** It was on "Move", which reports all the time, and says nothing any more. */
+const shut = (r) => !!r.me?.pinged && !!r.mine?.move && r.now - r.me.pinged > 20 * MIN;
+
 /** Before an SOS goes out: whose phone can't it ring? The server knows who has alerts, and whose phone it has heard from. */
 function reachLine(r) {
   const all = others(r), got = r.reach?.filter((x) => r.members.has(x.id));
@@ -1481,15 +1496,22 @@ const ACT = {
   gap: () => { saved.later.gap = Date.now(); keep(); open('background'); },
   bgSwitch: () => { const r = room(); background(r, !bgOn(r)); setTimeout(later, 900); },
   nativeAsk: (d) => NATIVE.ask(d.v),
-  copyOt: async () => {
-    if (ui.link) return copy(ui.link);
-    if (room().me?.ot && !(await confirmBox({ text: t('bgNewSure'), yes: t('bgNew'), no: t('cancel'), danger: true }))) return;
-    room().send({ t: 'ot', on: true });
-    for (let i = 0; i < 40 && !ui.link; i++) await new Promise((r) => setTimeout(r, 100));
-    if (ui.link) copy(ui.link);
-  },
+  copyOt: async () => { if (await ownLink()) copy(ui.link); },
+  /** The first tap makes the link and goes on with it. If the browser doesn't let it, the button is a plain link from then on. */
+  tune: async () => { if (await ownLink()) { ACT.tuned(); location.href = tune(ui.link); } },
+  tuned: () => { room().seat.tuned = Date.now(); keep(); },
   otOff: () => { ui.link = null; room().send({ t: 'ot', on: false }); },
 };
+
+/** The private link that OwnTracks reports to. Making a new one cuts off the one before, so that is asked first. */
+async function ownLink() {
+  const r = room();
+  if (ui.link) return ui.link;
+  if (r.me?.ot && !(await confirmBox({ text: t('bgNewSure'), yes: t('bgNew'), no: t('cancel'), danger: true }))) return null;
+  r.send({ t: 'ot', on: true });
+  for (let i = 0; i < 40 && !ui.link; i++) await new Promise((f) => setTimeout(f, 100));
+  return ui.link;
+}
 
 /** The key of a group I am in, to begin another one with. */
 const member = () => { const r = [room(), ...rooms.values()].find((x) => x && !x.seat.demo); return r && { gid: r.seat.gid, mid: r.seat.mid, token: r.seat.token }; };
@@ -1585,7 +1607,29 @@ $('#file').addEventListener('change', async (e) => {
 
 // ───────────── keeping things fresh ─────────────
 
+/** Is there something that a page must not be read again in the middle of? */
+const busy = () => stack.length > 0 || !!ui.step || !!ui.draft || !!document.activeElement?.matches('input, textarea') || [...rooms.values()].some((r) => calling(r) || [...r.members.values()].some((m) => m.sos));
+/**
+ * A page can stay open for days, above all on a home screen, and knows nothing
+ * of a new version. The server names the one that is out, and then the page is
+ * read again, once, as soon as nothing is going on. First the new files have to
+ * be there, all of them, so that no page is made of old ones and new ones.
+ */
+async function renew() {
+  if (!ui.web || saved.web === ui.web || busy() || !navigator.onLine) return;
+  const to = saved.web = ui.web, all = await navigator.serviceWorker?.getRegistration();
+  await all?.update().catch(() => {});
+  const next = all?.installing || all?.waiting;
+  if (next) await new Promise((f) => { next.addEventListener('statechange', () => next.state === 'activated' && f()); setTimeout(f, 15e3); });
+  if (busy()) { saved.web = 0; return; }                                 // they have begun something in the meantime
+  saved.web = to;
+  keep();
+  location.reload();
+}
+setInterval(renew, 20e3);
+
 document.addEventListener('visibilitychange', () => {
+  renew();
   for (const r of rooms.values()) { r.send({ t: 'seen', on: !document.hidden }); if (!document.hidden) { r.live.check(true); insist(r); r.alarm?.sound(); for (const m of r.members.values()) if (m.sos && m.id !== r.seat.mid) r.ring(m.id); } }
   if (!document.hidden) { geo.now(); awake(); later(); } else hush();
 });

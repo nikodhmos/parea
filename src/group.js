@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { dist, coarse, placeAt, within, LEAST, ROOMY } from '../public/geo.js';
 import { steady } from '../public/steady.js';
 import { LATEST } from '../public/version.js';
+import { WEB } from '../public/web.js';
 import { sendPush, validSub } from './push.js';
 import { words } from './words.js';
 import { MIN, HOUR, DAY, randomCode, randomKey, sha, line, num, parse, emoji } from './util.js';
@@ -19,6 +20,7 @@ const SOS_ENDS = 12 * HOUR;
 const ADMIN_GONE = 30 * DAY;     // no admin has opened the app for this long: then whoever has been there longest becomes one too
 const SHARP = 150;               // metres: anything vaguer counts neither as an arrival nor for the route
 const NAP = 8e3;                 // Cloudflare puts a group to sleep after ten quiet seconds, and only what is on disk survives
+const DULL = 150e3;              // an iPhone on a table says the same every minute: writing that down can wait, and nobody reads a time that is much older than it is
 const ROWS = 90e3;               // Cloudflare writes 100,000 rows a day for nothing, for all groups together, and then stops everything until the next day
 const DWELL = 2 * MIN;           // in a place, or away from it, for this long: then friends are told
 const MAX_MEMBERS = 30, MAX_PLACES = 40;
@@ -94,6 +96,7 @@ export class Group extends DurableObject {
     for (const r of this.sql.exec('SELECT * FROM members')) {
       for (const k of AS_JSON) r[k] = parse(r[k]);
       r.prefs ||= {};
+      r.savedAt = r.pinged || 0;
       this.members.set(r.id, r);
     }
     for (const r of this.sql.exec('SELECT hash, mid, push FROM sessions')) this.sessions.set(r.hash, { mid: r.mid, push: parse(r.push) });
@@ -470,7 +473,7 @@ export class Group extends DurableObject {
     return {
       id: m.id, admin: !!m.admin, mode: m.mode, resume: m.resume || 0, back: m.back || null,
       prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false, days: m.prefs.days || 0 },   // 0: not asked yet, so it is one day
-      ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
+      ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, ...(m.ot && !m.line && { phone: { always: m.prefs.always === undefined ? null : !!m.prefs.always, exact: !m.prefs.vague } }), owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
       devices: [...this.sessions.values()].filter((s) => s.mid === m.id).length, chose: m.prefs.chose || 0,   // when they last said how they share
       sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [],   // where the SOS has rung, and who has really seen it
       after: m.sos && m.undo ? { mode: m.undo.mode || 'precise', resume: m.undo.resume || 0, back: m.undo.back || null, fake: !!m.undo.fake } : null,   // how they will share again once it's over
@@ -480,7 +483,7 @@ export class Group extends DurableObject {
 
   state(m, session) {
     return {
-      t: 'state', now: Date.now(), apk: LATEST,
+      t: 'state', now: Date.now(), apk: LATEST, web: WEB,
       group: this.about(), me: this.self(m, session),
       members: [...this.members.values()].map((x) => this.view(x)),
       places: [...this.places.values()],
@@ -548,9 +551,10 @@ export class Group extends DurableObject {
       turned = this.settle(m, s, fix, from, own, !prev);
     }
 
-    const nap = [NAP, MIN, 20 * MIN][m.sos ? 0 : this.strain()];
-    if (turned || before !== m.place || due !== m.due || !m.savedAt || now - m.savedAt >= nap) this.save(m);
     const { loc } = m, same = prev && prev.lat === loc.lat && prev.lon === loc.lon && prev.mv === loc.mv && before === m.place;
+    const dull = background && !m.line && same && !m.sos && !loc.mv && !(fix.spd >= 0.6) && (!exact || dist(fix, loc) <= Math.max(25, fix.acc));
+    const nap = Math.max([NAP, MIN, 20 * MIN][m.sos ? 0 : this.strain()], dull ? DULL : 0);
+    if (turned || before !== m.place || due !== m.due || !m.savedAt || now - m.savedAt >= nap) this.save(m);
     if (!same || now - (m.shown || 0) >= 4000) {                        // otherwise there is nothing new to see
       m.shown = now;
       this.cast({ t: 'loc', id: m.id, loc, place: m.place, bg: this.reports(m), lost: m.lost?.why || null, ...this.stay(m) });
@@ -1135,26 +1139,36 @@ export class Group extends DurableObject {
       this.cast({ t: 'member', m: this.view(m) });
       return [];
     }
+    if (kind === 'status' && !m.line) {                                  // OwnTracks was asked what it may do
+      const may = body.iOS?.locationManagerAuthorizationStatus, always = /Always$/.test(may) ? 1 : 0;
+      if (typeof may !== 'string' || m.prefs.always === always) return [];
+      m.prefs.always = always;
+      this.save(m);
+      this.tell(m.id, { t: 'me', me: this.self(m) });
+      return [];
+    }
     if (kind !== 'location') return [];
-    const first = !m.pinged, silent = this.hushed(m) === Infinity, move = body.m === 2 ? 1 : 0;   // OwnTracks tells in which mode it is; 2 is the one that reports every few minutes
-    const changed = !m.line && num(body.m, -1, 2) && (m.prefs.move || 0) !== move;
-    if (changed) m.prefs.move = move;
+    const first = !m.pinged, silent = this.hushed(m) === Infinity;
+    // OwnTracks tells in which mode it is; 2 is the one that reports all the time. And kilometres are what an iPhone gives without "Precise Location".
+    const now = { ...(num(body.m, -1, 2) && { move: body.m === 2 ? 1 : 0 }), ...(num(body.acc, 0, 1e5) && { vague: body.acc >= 1000 ? 1 : 0 }) };
+    const changed = !m.line && Object.keys(now).some((k) => (m.prefs[k] || 0) !== now[k]);
+    if (changed) Object.assign(m.prefs, now);
+    const ask = !m.line && Date.now() - (m.prefs.asked || 0) > (m.prefs.always === 0 ? 2 * MIN : 6 * HOUR);
+    if (ask) m.prefs.asked = Date.now();
     this.locate(m, {
       lat: body.lat, lon: body.lon, acc: body.acc, hdg: body.cog, bat: body.batt,
       ts: live ? Date.now() - (num(body.age, 0, 600) ? body.age * 1000 : 0) : (stillThere(body) || body.tst) * 1000 + off,
       spd: num(body.vel, 0, 500) ? body.vel / 3.6 : undefined, held: num(body.held, 1, 1e6) ? body.held : 0,
       chg: body.bs === 2 || body.bs === 3 ? true : body.bs === 1 ? false : undefined,
     }, true);
-    if (first || changed) {
-      this.save(m);
-      this.cast({ t: 'member', m: this.view(m) });
-    }
+    if (first || changed || ask) this.save(m);
+    if (first || changed) this.cast({ t: 'member', m: this.view(m) });
     if (silent && this.hushed(m) < Infinity) this.ctx.waitUntil(this.plan());
-    if (first || Date.now() - (this.told.get(m.id) || 0) > 20e3) {        // "last signal" in the settings
+    if (first || changed || Date.now() - (this.told.get(m.id) || 0) > 20e3) {   // "last signal" in the settings
       this.told.set(m.id, Date.now());
       this.tell(m.id, { t: 'me', me: this.self(m) });
     }
-    return [];
+    return ask ? [{ _type: 'cmd', action: 'status' }] : [];                // it answers with what it is allowed to do, if the settings from Parea are in there
   }
 
   /** Somebody is looking at the map: ask the phones to report every second or two for a while. */
@@ -1437,6 +1451,7 @@ const ACTIONS = {
     m.ot = key && (await sha(key));
     m.line = d.on && d.line ? 1 : 0;                                    // set by our Android app, not by OwnTracks
     m.pinged = 0;
+    for (const k of ['asked', 'always', 'vague']) delete m.prefs[k];
     for (const old of g.ctx.getWebSockets('bg:' + m.id)) shut(old, 4001, 'gone');
     g.save(m);
     if (key) say(ws, { t: 'ot', url: `${g.meta.origin}/ot/${g.meta.gid}/${key}` });

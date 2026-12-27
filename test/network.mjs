@@ -7,21 +7,21 @@ import { join, extname } from 'node:path';
 import { clock } from './cloud.mjs';
 
 const TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive' };
-function file(dir, req, res) {
-  const path = join(dir, decodeURIComponent(req.url.split('?')[0]).replace(/\/$/, '/index.html'));
+function file(dir, req, res, other) {
+  const url = req.url.split('?')[0], path = join(dir, decodeURIComponent(url).replace(/\/$/, '/index.html'));
   if (!path.startsWith(dir) || !existsSync(path)) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'Content-Type': TYPE[extname(path)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-  return res.end(readFileSync(path));
+  return res.end(other?.[url] ? other[url](readFileSync(path, 'utf8')) : readFileSync(path));
 }
 
-/** `sent` is everything that came in, `signs` the signs of life; `up = false` is a tunnel. With `files` it also serves the web app. */
+/** `sent` is everything that came in, `signs` the signs of life; `up = false` is a tunnel. With `files` it also serves the web app, and `other` {'/path': (text) => text} is another version of it. */
 export async function network(cloud, files) {
   const net = { up: true, sent: [], signs: [], socks: new Set() };
   const server = http.createServer((req, res) => {
     let text = '';
     req.on('data', (d) => { text += d; }).on('end', async () => {
       if (!net.up) return req.socket.destroy();
-      if (files && req.method === 'GET' && !/^\/(api|ot|m)\//.test(req.url)) return file(files, req, res);
+      if (files && req.method === 'GET' && !/^\/(api|ot|m)\//.test(req.url)) return file(files, req, res, net.other);
       const body = text ? JSON.parse(text) : undefined;
       net.sent.push({ at: clock(), url: req.url, body });
       const r = await cloud.fetch(req.url, { method: req.method, body, headers: { 'X-Sent': req.headers['x-sent'] || '' } });

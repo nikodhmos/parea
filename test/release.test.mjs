@@ -30,3 +30,8 @@ test('every text is there in both languages', async () => {
   const { missing } = await import('../public/i18n.js');
   assert.deepEqual(missing(), [[], []]);
 });
+
+test('the page, the service worker and the server mean the same version of the web app', async () => {
+  const { WEB } = await import('../public/web.js');
+  assert.equal(+read('public/sw.js').match(/CACHE = 'parea-(\d+)'/)[1], WEB, 'with the old number the files from before stay in the cache');
+});

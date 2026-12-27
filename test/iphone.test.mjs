@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Cloud, crew, clock, MIN, HOUR } from './cloud.mjs';
+import { dice } from './walks.mjs';
 
 const HOME = [39.36, 22.94], sec = (ts) => Math.floor(ts / 1000);
 /** Anna looks, Nikos carries an iPhone with alerts. `m`: 1 is Significant, 2 is Move. */
@@ -71,4 +72,51 @@ test('friends see at once in which mode an iPhone is', async () => {
   await say(); assert.deepEqual([anna.sees(nikos).slow, anna.sees(nikos).move], [1, undefined]);
   await say({ m: 2 }); assert.deepEqual([anna.sees(nikos).slow, anna.sees(nikos).move], [undefined, 1]);
   await say({ m: 1 }); assert.deepEqual([anna.sees(nikos).slow, anna.sees(nikos).move], [1, undefined]);
+});
+
+test('a report every minute from a table: only what is new goes to disk, and nobody reads an old time', async () => {
+  const { cloud, anna, nikos, say } = await pair(), rows = () => cloud.group(anna.seat.gid).ctx.rows.written, d = dice(3), M = 1 / 110540;
+  await say(); await cloud.pass(20 * MIN); await anna.close();
+  let oldest = 0;
+  const before = rows();
+  for (let i = 0; i < 12 * 60; i++) {
+    await say({ lat: HOME[0] + d.bell(6) * M, lon: HOME[1] + d.bell(6) * M, created_at: sec(clock()) });
+    await cloud.pass(MIN - 1000);
+    if (i % 60 === 47) { await anna.open(); oldest = Math.max(oldest, clock() - anna.sees(nikos).loc.ts); await anna.close(); }
+    await cloud.pass(1000);
+  }
+  const used = rows() - before;
+  assert.ok(used <= 12 * 60 * 0.55, `${used} rows in twelve hours, ${12 * 60} reports`);
+  assert.ok(oldest <= 4 * MIN, `Anna opens the app and reads ${Math.round(oldest / 1000)} seconds`);
+  // He gets up and goes: the very next report counts, and is still there after the group has been asleep.
+  await say({ lat: HOME[0] + 70 * M, vel: 5, cog: 0, t: 'v' });
+  await cloud.pass(30e3); await anna.open();
+  assert.ok(anna.sees(nikos).loc.lat > HOME[0] + 50 * M && clock() - anna.sees(nikos).loc.ts < 40e3, `${JSON.stringify(anna.sees(nikos).loc)}`);
+});
+
+test('what an iPhone may not do: its owner reads that the location is only allowed while OwnTracks is open, or only roughly', async () => {
+  const { cloud, anna, nikos, say } = await pair(), me = () => nikos.me.phone, asks = (r) => JSON.stringify(r.body) === '[{"_type":"cmd","action":"status"}]';
+  const status = (may) => nikos.report({ _type: 'status', iOS: { version: '27.1.3', locationManagerAuthorizationStatus: `kCLAuthorizationStatus${may}` } });
+  assert.ok(asks(await say()), 'with the first report it is asked what it is allowed to do');
+  assert.deepEqual(me(), { always: null, exact: true });
+  await cloud.pass(MIN);
+  assert.ok(!asks(await say()), 'once, not every minute');
+  await status('AuthorizedWhenInUse');
+  assert.equal(me().always, false);
+  await cloud.pass(3 * MIN);
+  assert.ok(asks(await say()), 'and again soon, because it is about to be put right');
+  await status('AuthorizedAlways');
+  assert.equal(me().always, true);
+  for (let i = 0; i < 100; i++) { await cloud.pass(3 * MIN); assert.ok(!asks(await say()), `after ${3 * i} minutes`); }
+  await cloud.pass(3 * HOUR);
+  assert.ok(asks(await say()), 'a few times a day, because a permission can be taken back');
+  await say({ acc: 3500 });
+  assert.equal(me().exact, false);
+  await cloud.pass(MIN); await say({ acc: 9 });
+  assert.equal(me().exact, true);
+  assert.equal(anna.sees(nikos).phone, undefined, 'and it is nobody else’s business');
+  // The Android app isn't asked, and neither is anybody's status taken for a position.
+  await anna.link(); await anna.listen(4);
+  assert.deepEqual((await anna.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 9, tst: sec(clock()) })).body, []);
+  assert.equal(anna.me.phone, undefined);
 });

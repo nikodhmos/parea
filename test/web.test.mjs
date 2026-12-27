@@ -592,11 +592,12 @@ test('an iPhone whose OwnTracks says nothing for hours: friends read why, and it
   assert.ok(await has(i, '#panel', /Άννα/));
   await i.locator('[data-do=settings]').click();
   await i.locator('dialog [data-do=background]').click();
-  assert.ok(await has(i, 'dialog', /Πάτα «Move» πάνω στον χάρτη του/), await i.text('dialog'));
-  assert.ok(/Μένει ένα βήμα/.test(await i.text('dialog')) && !/Δουλεύει/.test(await i.text('dialog')), `one report is not enough to say that it works: ${await i.text('dialog')}`);
+  const move = i.locator('dialog .item', { hasText: 'στο «Move»' });
+  assert.ok(await until(async () => /Δεν είναι στο «Move»\s*Πάτα «Move» πάνω στον χάρτη του/.test(await move.innerText().catch(() => ''))), `one report is not enough to say that it works: ${await i.text('dialog')}`);
+  assert.equal(await move.locator('.ok').count(), 0);
   await b.report(fix(2));                                                  // tapped
-  assert.ok(await has(i, 'dialog', /Δουλεύει/), await i.text('dialog'));
-  assert.doesNotMatch(await i.text('dialog'), /Μένει ένα βήμα/);
+  assert.ok(await until(async () => (await move.locator('.ok').count()) === 1), await i.text('dialog'));
+  assert.doesNotMatch(await move.innerText(), /Πάτα/);
   assert.equal(a.sees(b).slow, undefined);
   await cloud.pass(HOUR); await p.clock.fastForward(HOUR);
   assert.ok(await has(p, '#panel', /έκλεισε το OwnTracks/), `in that mode an hour of silence means something else: ${await p.text('#panel')}`);
@@ -610,6 +611,7 @@ test('a new private link silences the OwnTracks that has the old one, so it is a
   assert.ok(await has(i, '#panel', /Άννα/)); await i.locator('[data-do=settings]').click();
   assert.ok(await has(i, 'dialog', /τελευταίο σήμα (πριν|τώρα)/), await i.text('dialog'));
   await i.locator('dialog [data-do=background]').click();
+  await i.locator('dialog summary', { hasText: 'Με το χέρι' }).click();
   await i.locator('[data-do=copyOt]').click();
   assert.ok(await has(i, 'dialog[open]:last-of-type, dialog', /σταματάει να στέλνει/), 'it says what will happen');
   await i.locator('dialog button', { hasText: 'Άκυρο' }).click(); await wait(300);
@@ -640,4 +642,87 @@ test('the owner of such an iPhone gets a card about it, and can put it off for a
   assert.ok(await has(p, '.card', /ώρες πίσω[\s\S]*Move/), await p.text('.card'));
   await p.locator('.card [data-do=later][data-v=slow]').click();
   assert.ok(await until(async () => !/ώρες πίσω/.test(await p.text('.card'))));
+});
+
+test('an iPhone is set up with one link: where to report, "Move", a minute or 40 metres; and it says what is still missing', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const i = await open(net, { storage: seatOf(b), agent: IPHONE }), dialog = () => i.text('dialog'), row = (name) => i.locator('dialog .item', { hasText: name }), ok = async (name) => (await row(name).locator('.ok').count()) === 1;
+  assert.ok(await has(i, '.away', /Σε βλέπουν μόνο όσο είναι ανοιχτό/), await i.text('#panel'));
+  await i.locator('.away button').click();
+  assert.ok(await has(i, 'dialog', /Allow external configuration/), await dialog());
+  assert.equal(await i.locator('dialog .item').count(), 0, 'nothing is known about it yet');
+  await i.locator('dialog [data-do=tune]').click();
+  const link = i.locator('dialog a[data-do=tuned]');
+  assert.ok(await until(async () => (await link.count()) === 1), 'the link is there, for whoever has to tap again');
+  const { url, ...cfg } = JSON.parse(Buffer.from(new URL(await link.getAttribute('href')).searchParams.get('inline'), 'base64').toString());
+  assert.deepEqual(cfg, { _type: 'configuration', mode: 3, auth: false, monitoring: 2, locatorInterval: 60, locatorDisplacement: 40, downgrade: 0, adapt: 0, cmd: true });
+  // OwnTracks reports there, and tells what it may do because it has been asked.
+  b.url = new URL(url).pathname;
+  const fix = (more) => b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 2, ...more }), may = (x) => b.report({ _type: 'status', iOS: { locationManagerAuthorizationStatus: `kCLAuthorizationStatusAuthorized${x}` } });
+  assert.deepEqual((await fix()).body, [{ _type: 'cmd', action: 'status' }]);
+  assert.ok(await until(() => ok('Στέλνει')), await dialog());
+  assert.ok(await ok('Είναι στο «Move»') && await ok('Ακριβής τοποθεσία') && !(await ok('Τοποθεσία πάντα')), `not known yet: ${await dialog()}`);
+  await may('WhenInUse');
+  assert.ok(await until(async () => /Ρυθμίσεις iPhone.*Πάντα/.test(await row('Τοποθεσία πάντα').innerText())), await dialog());
+  assert.ok(await has(i, '.away', /μόνο όσο είναι ανοιχτό: λείπει το «Πάντα»/), await i.text('#panel'));
+  await may('Always');
+  assert.ok(await until(() => ok('Τοποθεσία πάντα')), await dialog());
+  assert.ok(await has(i, '.away', /Σε βλέπουν και με κλειστή εφαρμογή/), await i.text('#panel'));
+  await fix({ acc: 4000 });
+  assert.ok(await has(i, '.away', /Λείπει η «Ακριβής τοποθεσία»/), await i.text('#panel'));
+  assert.equal((await i.saved()).seats[0].tuned > 0, true);
+  assert.doesNotMatch(await i.text('#panel'), /πιο συχνά/, 'and nobody asks for the same again');
+  assert.ok(a.sees(b).loc);
+  assert.deepEqual(i.errors, []);
+});
+
+test('an iPhone that was set up before reports every three minutes: its owner is told once that it can do better', need, async () => {
+  const { cloud, net } = await world(), [, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  await b.link(false); await b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 2 });
+  const url = `https://parea.test${b.url}`, seat = { gid: b.seat.gid, mid: b.seat.mid, token: b.seat.token, name: 'Παρέα', share: true, own: url };
+  const i = await open(net, { storage: seatOf(b, { seats: [seat] }), agent: IPHONE });
+  assert.ok(await has(i, '.card', /πιο συχνά[\s\S]*ένα λεπτό/), await i.text('#panel'));
+  await i.locator('.card [data-do=background]').click();
+  const link = i.locator('dialog a[data-do=tuned]');
+  assert.ok(await until(async () => (await link.count()) === 1), 'with the link it already has');
+  assert.equal(JSON.parse(Buffer.from(new URL(await link.getAttribute('href')).searchParams.get('inline'), 'base64').toString()).url, url);
+  await link.click(); await i.locator('dialog [data-do=close], dialog .x').first().click().catch(() => {});
+  assert.ok(await until(async () => !/πιο συχνά/.test(await i.text('.card'))), await i.text('.card'));
+  assert.equal((await b.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 10, tst: clock() / 1000, m: 2 })).status, 200, 'and nothing was cut off');
+});
+
+test('a page that has been open for days, as on a home screen: it takes the new version by itself, once, and never in the middle of something', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  // Last version: another number, and another word on the first tab. The server is of the same version.
+  const Group = Object.getPrototypeOf(cloud.group(a.seat.gid)), real = Group.state;
+  Group.state = function older(...x) { return { ...real.apply(this, x), web: 1 }; };
+  net.other = { '/web.js': (s) => s.replace(/WEB = \d+/, 'WEB = 1'), '/sw.js': (s) => s.replace(/parea-\d+/, 'parea-1'), '/i18n.js': (s) => s.replace("people: 'Άτομα'", "people: 'Παλιά'") };
+  try {
+    const p = await open(net, { storage: seatOf(a), sw: true }), tab = () => p.text('#tabs'), loads = () => p.evaluate(() => performance.timeOrigin), caches = () => p.evaluate(() => window.caches.keys());
+    assert.ok(await has(p, '#tabs', /Παλιά/), await tab());
+    assert.ok(await until(async () => (await caches()).join() === 'parea-1'), `${await caches()}`);
+    await p.evaluate(() => navigator.serviceWorker.ready.then(() => 1)); await p.reload();   // from here on the service worker answers
+    assert.ok(await has(p, '#tabs', /Παλιά/), await tab());
+    const first = await loads();
+    await p.locator('[data-do=settings]').click();
+    // Now the new version is out: the line breaks, as it does with every deployment, and comes back.
+    net.other = null; Group.state = real;
+    net.cut(); await wait(300); net.mend();
+    await wait(4000);
+    assert.equal(await loads(), first, 'not while they are in the settings');
+    await b.say('sos', { on: true });
+    await p.evaluate(() => document.querySelectorAll('dialog').forEach((d) => d.close()));
+    await wait(2500);
+    assert.equal(await loads(), first, 'nor while somebody needs help');
+    await b.say('sos', { on: false });
+    await p.evaluate(() => document.querySelectorAll('dialog').forEach((d) => d.close()));
+    assert.ok(await until(async () => /Άτομα/.test(await tab()), 30e3), `${await tab()}`);
+    assert.ok(await until(async () => /^parea-(?!1$)\d+$/.test((await caches()).join())), `the old files are gone: ${await caches()}`);
+    const second = await loads();
+    await wait(2500); assert.equal(await loads(), second, 'once');
+    // And without a connection it opens with the new files.
+    net.cut(); await p.reload().catch(() => {});
+    assert.ok(await has(p, '#tabs', /Άτομα/), await tab());
+    assert.deepEqual(p.errors, []);
+  } finally { Group.state = real; }
 });

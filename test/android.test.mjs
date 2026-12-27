@@ -897,6 +897,24 @@ test('Android had stopped it for hours: whoever carries the phone can read from 
   assert.equal(await gap(), was, 'they had switched it off themselves');
 });
 
+test('switched off by its owner, or because they are out of the group: where the phone stood is forgotten, and later there is no talk of a gap', need, async () => {
+  const { cloud, nikos, p } = await pocket(), base = async () => (await p.ask('base', /^BASE/)).split(' ')[1], gap = async () => +(await p.ask('gap', /^GAP/)).split(' ')[1], d = dice(7);
+  const home = async () => { await p.live(8 * MIN, { gps: () => sat(d), wifi: () => air(d) }); await p.do('tick'); await p.pass(2000); };
+  await home();
+  assert.equal(await base(), 'kept', 'so that it knows its way after a restart');
+  await p.do('end'); await p.pass(1000);
+  assert.equal(await base(), 'none', 'switched off');
+  await nikos.open(); await nikos.link(); await nikos.close();
+  await p.share({ url: nikos.url }); await p.hears(); await home();
+  assert.equal(await base(), 'kept');
+  await nikos.open(); await nikos.say('ot', { on: false });                // the link is worth nothing any more
+  for (let i = 0; i < 40 && await base() !== 'none'; i++) await p.pass(MIN);
+  assert.equal(await base(), 'none', 'out of the group');
+  await p.pass(3 * HOUR);
+  await nikos.link(); await p.share({ url: nikos.url }); await p.pass(1000);
+  assert.equal(await gap(), 0, 'three hours later they are in again: nobody had stopped anything');
+});
+
 for (const [how, v] of [['on foot', 1.2], ['by car', 12]]) test(`${how} with nobody looking: never silent for more than 30 seconds, and with a friend looking a position every one to three`, need, async () => {
   const { anna, net, p } = await pocket(), d = dice(5), longest = (from) => { const l = positions(net, from).map((s) => s.at); return Math.max(...l.slice(1).map((t, i) => t - l[i])) / 1000; };
   await p.live(5 * MIN, { gps: () => sat(d) });

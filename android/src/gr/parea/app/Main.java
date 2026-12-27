@@ -128,7 +128,8 @@ public final class Main extends Activity {
                 .setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
                         stopService(new Intent(Main.this, Beacon.class));
-                        Store.box(Main.this).edit().putString("server", server).putString("links", "").putLong("hold", -1).putLong("sos", 0).putString("sosTo", "").putString("sosOn", "").putString("ending", "").apply();
+                        Store.links(Main.this, "");
+                        Store.box(Main.this).edit().putString("server", server).putLong("sos", 0).putString("sosTo", "").putString("sosOn", "").putString("ending", "").apply();
                         web.clearHistory();
                         web.loadUrl(url);
                     }

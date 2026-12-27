@@ -32,23 +32,26 @@ final class Store {
         return all;
     }
 
-    static void links(Context c, String lines) {
-        SharedPreferences.Editor e = box(c).edit().putString("links", lines).putLong("hold", -1);
-        (lines.length() == 0 ? e.putLong("alive", 0) : e).apply();               // switched off by its owner: that is no gap
+    static synchronized void links(Context c, String lines) { put(c, box(c).edit().putLong("hold", -1), lines); }
+
+    /** Nothing is shared any more? Then where the phone stood is nobody's business, and that it is quiet from now on is no gap. */
+    private static void put(Context c, SharedPreferences.Editor e, String lines) {
+        (lines.length() == 0 ? e.putLong("alive", 0).putString("base", "") : e).putString("links", lines).apply();
     }
 
     static synchronized void drop(Context c, String url) {
         StringBuilder s = new StringBuilder();
         for (String l : box(c).getString("links", "").split("\n")) if (l.length() > 0 && !l.equals(url) && !l.startsWith(url + "\t")) s.append(l).append('\n');
-        box(c).edit().putString("links", s.toString()).apply();
+        put(c, box(c).edit(), s.toString());
     }
 
     /** Where the phone stood last, and what wifi says there: so that it knows its way after a restart. It never leaves the phone. */
     static String base(Context c) { String s = box(c).getString("base", ""); return s.length() == 0 ? null : s; }
-    static void base(Context c, String kept) { box(c).edit().putString("base", kept == null ? "" : kept).apply(); }
+    static synchronized void base(Context c, String kept) { if (kept == null || sharing(c)) box(c).edit().putString("base", kept == null ? "" : kept).apply(); }
+    private static boolean sharing(Context c) { return box(c).getString("links", "").length() > 0; }
 
     /** It is running. Written down now and then, to notice afterwards when it was not. */
-    static void alive(Context c) { box(c).edit().putLong("alive", System.currentTimeMillis()).apply(); }
+    static synchronized void alive(Context c) { if (sharing(c)) box(c).edit().putLong("alive", System.currentTimeMillis()).apply(); }
 
     /** It has just started. If Android had stopped it for a while, although the phone was on, its owner should know from when to when. */
     static void woke(Context c, long up) {

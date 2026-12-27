@@ -90,6 +90,7 @@ public class Phone {
             case "alerts": Rig.notify = Boolean.parseBoolean(x); break;
             case "deny": Rig.granted.remove(x); break;
             case "state": Rig.say("STATE call=" + Call.state + " got=" + Call.got + " wait=" + Call.waiting + " service=" + (Beacon.self != null) + " hears=" + (Beacon.self != null && Beacon.self.hears()) + " links=" + Store.links(c).size() + " sos=" + Store.sos(c)); break;
+            case "base": Rig.say("BASE " + (Store.base(c) == null ? "none" : "kept")); break;
             case "gap": Rig.say("GAP " + (Store.box(c).getLong("gapTo", 0) - Store.box(c).getLong("gapFrom", 0))); break;
             case "unsent": { File f = new File(c.getFilesDir(), "unsent.txt"); Rig.say("UNSENT " + (f.exists() ? Files.readAllLines(f.toPath()).size() : 0)); break; }
             case "coarse": { String[] p = x.split(" "); double[] r = Motion.coarse(Double.parseDouble(p[0]), Double.parseDouble(p[1])); Rig.say("COARSE " + r[0] + " " + r[1]); break; }

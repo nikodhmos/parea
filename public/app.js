@@ -1185,6 +1185,7 @@ function drawMap(r, dark) {
   }
   if (!view) return;
   view.look(dark, getLang());
+  view.satellite?.(room()?.sky, saved.photo);
   const h = opened(r);
   let route = null;
   if (h?.list.length) {
@@ -1710,6 +1711,7 @@ const ACT = {
   rename: () => open('rename'),
   theme: (d) => { saved.theme = d.v; keep(); later(); },
   lang: (d) => { saved.lang = d.v; setLang(d.v); keep(); for (const r of rooms.values()) if (!r.seat.demo) r.send({ t: 'me', lang: d.v }); later(); },
+  photo: () => { saved.photo = !saved.photo; keep(); later(); },
   awake: () => { saved.awake = !saved.awake; keep(); awake(); later(); },
   install: async () => { if (IOS) return open('installIos'); installer?.prompt(); installer = null; later(); },
   /** A phone is lost: everything but this one is signed out, in every group. */

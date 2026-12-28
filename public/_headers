@@ -3,7 +3,7 @@
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(self), camera=(), microphone=(), payment=()
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org https://tile.openstreetmap.org; connect-src 'self' wss: https://tiles.openfreemap.org https://tile.openstreetmap.org; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob: https://ibasemaps-api.arcgis.com https://tiles.openfreemap.org https://tile.openstreetmap.org; connect-src 'self' wss: https://ibasemaps-api.arcgis.com https://tiles.openfreemap.org https://tile.openstreetmap.org; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 
 /parea.apk
   Content-Type: application/vnd.android.package-archive

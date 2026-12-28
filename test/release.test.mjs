@@ -35,3 +35,12 @@ test('the page, the service worker and the server mean the same version of the w
   const { WEB } = await import('../public/web.js');
   assert.equal(+read('public/sw.js').match(/CACHE = 'parea-(\d+)'/)[1], WEB, 'with the old number the files from before stay in the cache');
 });
+
+test('no text is written over by another one of the same name', () => {
+  const s = read('public/i18n.js').replace(/^\s*\/\/.*$/gm, '').replace(/'(?:\\.|[^'\\])*'/g, "''").replace(/\w+: \{[^{}]*\}/g, (x) => `${x.split(':')[0]}: ''`);
+  for (const lang of ['EN', 'EL']) {
+    const keys = [...s.slice(s.indexOf(`const ${lang} = {`) + 12, s.indexOf('\n};', s.indexOf(`const ${lang} = {`))).matchAll(/(?:^|[,{])\s*(\w+):/gm)].map((m) => m[1]);
+    assert.ok(keys.length > 300, `${keys.length}`);
+    assert.deepEqual(keys.filter((k, i) => keys.indexOf(k) !== i), [], lang);
+  }
+});

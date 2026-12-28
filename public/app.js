@@ -270,10 +270,10 @@ class Room {
   cry(mid, draw, seen) {
     let next, due = 0;
     const tag = `sos-${mid}`, sound = (ms) => { clearTimeout(next); if (!document.hidden) alarm(false, ms); due = Date.now() + ms; next = setTimeout(sound, APP === 6 ? 150e3 : ms + 150e3, 75e3); };                     // that version stops by itself after a minute and a quarter
-    const again = () => { if (due > Date.now() + 1000) alarm(false, due - Date.now()); };              // somebody has come back to the page in the middle of it
+    const again = () => { if (APP >= 7) NATIVE.shows(tag); if (due > Date.now() + 1000) alarm(false, due - Date.now()); };              // somebody has come back to the page in the middle of it
     const d = dialog(draw, { cls: 'small sosdlg', onClose: () => { this.alarms.delete(mid); clearTimeout(next); quiet(tag); seen?.(); } });
     this.alarms.set(mid, { d, again });
-    if (APP >= 7) NATIVE.shows(tag);
+    if (APP >= 7 && !document.hidden) NATIVE.shows(tag);
     sound(5 * MIN);
   }
 

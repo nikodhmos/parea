@@ -306,7 +306,7 @@ final class Note {
     }
 
     /** Our own page shows that SOS, as large as the screen: no notice has to lie on top of it. */
-    static void shows(Context c, String tag) { onPage.add(tag); manager(c).cancel(tag, 2); }
+    static void shows(Context c, String tag) { if (Main.front) { onPage.add(tag); manager(c).cancel(tag, 2); } }
 
     /** Our own page isn't on the screen any more, or the phone has just been locked: what still sounds has to be seen all the same. */
     static void left(Context c) {
@@ -415,7 +415,7 @@ final class Note {
 
     /** "Found it", pressed here or in the app. */
     static void found(Context c) {
-        Siren.hush(c);
+        Siren.found(c);
         String tag = lost;
         lost = null;
         if (tag != null) manager(c).cancel(tag, 2);

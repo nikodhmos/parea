@@ -28,7 +28,7 @@ final class Siren {
     private static int what;                               // of these three it is about just now, also while it has to be quiet
     private static Uri sound;
     private static boolean once;
-    private static long until;
+    private static long until, waits;                      // until when it sounds; and until when an SOS would, that came in the middle of a more important question
     private static Context app;
 
     private Siren() { }
@@ -59,6 +59,7 @@ final class Siren {
 
     private static synchronized void play(Context c, Uri uri, boolean single, long ms, int kind) {
         long end = SystemClock.elapsedRealtime() + ms;
+        if (what > kind && kind == SOS && !single) waits = end;
         if (what > kind || (single && what != 0)) return;
         if (what == SOS && kind == SOS && !once) { until = Math.max(until, end); return; }   // it is sounding already
         stop(c);
@@ -68,6 +69,7 @@ final class Siren {
         once = single;
         until = end;
         if (once && (unwanted(app) || talking(app))) { if (!unwanted(app)) Note.shake(app, Note.MORSE); what = 0; return; }
+        if (!once && Beacon.self == null) Alarm.start(app);                      // also while it has to be quiet: somebody has to notice when that is over
         look();
     }
 
@@ -89,7 +91,6 @@ final class Siren {
     }
 
     private static void start() {
-        if (Beacon.self == null) Alarm.start(app);
         try {
             audio(app).requestAudioFocus(focus, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);     // music and films wait
         } catch (RuntimeException e) { /* then both can be heard */ }
@@ -149,13 +150,20 @@ final class Siren {
 
     static synchronized void stop(Context c) {
         hand.removeCallbacks(again);
+        boolean asked = what == CRASH;
         what = 0;
         silence();
         Alarm.stop(c);
+        long end = waits;
+        waits = 0;
+        if (asked && end > SystemClock.elapsedRealtime()) ring(c, false, end - SystemClock.elapsedRealtime());      // somebody else in the same car, perhaps
     }
 
+    /** Whoever was looking for this phone has found it. An SOS that sounds just now is something else. */
+    static synchronized void found(Context c) { if (what == FIND) stop(c); }
+
     /** The SOS is over, or the phone is found. The question after a crash goes on until it is answered. */
-    static synchronized void hush(Context c) { if (what != CRASH) stop(c); }
+    static synchronized void hush(Context c) { waits = 0; if (what != CRASH) stop(c); }
 
     private static void louder(Context c) {
         try {

@@ -150,6 +150,7 @@ test('who can be reached, and what could get in the way there', async () => {
   cloud.google.set(`${TOKEN}m`, () => {});
   await anna.say('reach');
   assert.ok(!anna.last('reach').list.some((x) => x.id === maria.id));
+  assert.deepEqual(anna.last('reach').soft[maria.id], ['blind'], 'nobody can say whether that phone is on');
   await anna.say('sos', { on: true });
   assert.ok(cloud.wakes.some((w) => w.token === `${TOKEN}m`));
   assert.equal(anna.sees(maria).bg, false, 'and friends don\'t take her for somebody who shares');
@@ -215,4 +216,17 @@ test('old and new versions in one group: an SOS, a test and "is OK" reach each o
   }
   assert.deepEqual(iphone.pushed.map((x) => x.type).filter((k, i, l) => k !== l[i - 1]), ['drill', 'sos', 'safe']);
   assert.ok(cloud.wakes.every((w) => w.token === TOKEN));
+});
+
+test('trying it out in a browser or on an iPhone: an ordinary notice comes, and the page hears that it is there', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.subscribe();
+  await nikos.say('trial');
+  await nikos.say('seen', { on: false });
+  await cloud.pass(11e3);
+  const [d] = nikos.pushed.filter((x) => x.type === 'trial');
+  assert.equal(d.title, 'Έτσι χτυπάει ένα SOS εδώ');
+  await cloud.fetch('/api/got', { body: d.ack });
+  assert.equal(typeof nikos.last('trial').rang, 'number');
+  assert.equal(anna.pushed.length, 0);
 });

@@ -93,10 +93,10 @@ test('the street somebody is on: its name, or "near" when it could as well be th
 const ROOFS = readFileSync(new URL('./data/roofs.jpg', import.meta.url)), roofs = () => ({ body: ROOFS, contentType: 'image/jpeg' });
 const TILES = { '14/9236/6240': readFileSync(new URL('./data/volos-14-9236-6240.pbf', import.meta.url)) }, THERE = [39.3612, 22.9434];
 /** Anna looks at the map, with or without a key for the pictures. */
-async function above({ key = 'test-key', photos = roofs, storage = {} } = {}) {
+async function above({ key = 'test-key', photos = roofs, storage = {}, dots } = {}) {
   const { cloud, net } = await world(key ? { IMAGERY_KEY: key } : {}), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
   for (let i = 0; i < 3; i++) { await b.say('loc', at(...THERE, { spd: 0, acc: 18 })); await cloud.pass(5000); }
-  const p = await open(net, { storage: seatOf(a, storage), at: THERE, script: () => { window.__test = 1; }, tiles: TILES, photos });
+  const p = await open(net, { storage: seatOf(a, storage), at: THERE, script: () => { window.__test = 1; }, tiles: TILES, photos, dots });
   assert.ok(await until(() => p.evaluate(() => !!window.__map?.map.getSource('zones')), 15e3), 'there is a map');
   let last; assert.ok(await until(async () => { await wait(1000); const [n, z] = await p.evaluate(() => [document.querySelectorAll('.maplibregl-marker').length, __map.map.isMoving() ? null : __map.map.getZoom()]), same = n && z !== null && z === last; last = z; return same; }, 20e3), 'it has gone to the group by itself, and won\'t do so again');
   const map = (f) => p.evaluate(`(() => { const v = __map, m = v.map; return ${f}; })()`), zoom = async (z) => { await p.evaluate(([[lat, lon], to]) => __map.map.jumpTo({ center: [lon, lat], zoom: to }), [THERE, z]); await wait(1500); };
@@ -122,7 +122,7 @@ test('pictures from above: none is asked for from far away, not even where a tap
   assert.match(await p.locator('.maplibregl-ctrl-attrib').textContent(), /Esri/);
   assert.ok(await map("m.getSource('zones').serialize().data.features.some((f) => { const l = f.geometry.coordinates[0].map((x) => x[1]); return Math.abs((Math.max(...l) - Math.min(...l)) * 55270 - 18) < 2; })"), 'the circle of 18 metres shows, though nobody was tapped');
   await zoom(20);
-  assert.ok(p.photos.every((u) => +u.match(/tile\/(\d+)/)[1] <= 19));
+  assert.ok(p.photos.every((u) => +u.match(/tile\/(\d+)/)[1] <= 21));
   await zoom(15);
   assert.doesNotMatch(await p.locator('.maplibregl-ctrl-attrib').textContent(), /Esri/);
   assert.deepEqual(p.errors, []);
@@ -165,4 +165,11 @@ test('pictures from above: a village without a picture that close gets the last 
   assert.ok(await until(async () => p.photos.some((u) => /tile\/17\//.test(u))), p.photos.map((u) => u.match(/tile\/(\d+)/)[1]).join());
   assert.ok(await map("!!m.getLayer('photo') && v.photoOn"));
   assert.deepEqual(p.errors, []);
+});
+
+test('pictures from above: on a screen with three dots for each point they are asked for one step closer, and not without end', need, async () => {
+  const closest = async (dots) => { const { p, zoom } = await above({ dots }); await zoom(17); return [Math.max(...p.photos.map((u) => +u.match(/tile\/(\d+)/)[1])), p.photos.length]; };
+  const [a] = await closest(1), [b, n] = await closest(3);
+  assert.equal(b, a + 1);
+  assert.ok(n < 120, `${n} pictures`);
 });

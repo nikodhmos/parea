@@ -40,8 +40,8 @@ export const bridge = (state = {}) => `{
 }`;
 
 /** One phone with the web app open. `native` makes it the Android app, `storage` what it remembers from before, `tiles` a map service: {'14/9236/6240': bytes}, or none answers. */
-export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9, script, motion = false, tiles, photos, size = [390, 844] } = {}) {
-  const c = context || await chrome.newContext({ viewport: { width: size[0], height: size[1] }, isMobile: true, hasTouch: true, locale: lang, timezoneId: 'Europe/Athens', serviceWorkers: sw ? 'allow' : 'block', reducedMotion: motion ? 'no-preference' : 'reduce', ...(agent && { userAgent: agent }),
+export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9, script, motion = false, tiles, photos, size = [390, 844], dots } = {}) {
+  const c = context || await chrome.newContext({ viewport: { width: size[0], height: size[1] }, isMobile: true, hasTouch: true, ...(dots && { deviceScaleFactor: dots }), locale: lang, timezoneId: 'Europe/Athens', serviceWorkers: sw ? 'allow' : 'block', reducedMotion: motion ? 'no-preference' : 'reduce', ...(agent && { userAgent: agent }),
     ...(at && { geolocation: { latitude: at[0], longitude: at[1], accuracy: acc }, permissions }) });
   await c.route(/openfreemap\.org|openstreetmap\.org/, (r) => {
     const url = r.request().url(), body = tiles?.[url.match(/tiles\/(\d+\/\d+\/\d+)$/)?.[1]], open = { 'Access-Control-Allow-Origin': '*' };

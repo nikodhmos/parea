@@ -77,6 +77,19 @@ async function identify(keys, origin, contact) {
   return token;
 }
 
+/**
+ * Wakes an Android phone up through Google, which has a line to it that never
+ * sleeps. The app there has asked for an address with this group's own key, as a
+ * browser does, so nobody needs an account with Google. There are no words in
+ * it: whoever passes it on learns nothing. The phone asks us what it is about.
+ */
+export async function wake(token, { keys, contact, ttl = 120, urgent = true }) {
+  const service = 'https://fcm.googleapis.com', id = await identify(keys, service, contact);
+  const res = await fetch(`${service}/fcm/send/${token}`, { method: 'POST', headers: { Authorization: `vapid t=${id}, k=${keys.pub}`, TTL: String(ttl), Urgency: urgent ? 'high' : 'normal' } });
+  await res.body?.cancel();
+  return res.status;
+}
+
 /** Returns the delivery service's HTTP status; 404 or 410 means the phone is gone. */
 export async function sendPush(sub, message, { keys, contact, ttl = 3600, urgent = false, topic }) {
   const token = await identify(keys, new URL(sub.endpoint).origin, contact);

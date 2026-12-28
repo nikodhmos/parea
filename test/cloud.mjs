@@ -109,7 +109,11 @@ export class Cloud {
     const place = (Class) => ({ idFromName: (name) => name, get: (name) => new Proxy({}, { get: (_, k) => async (...args) => { const o = this.object(Class, name); o.ctx.touched = clock(); return o[k](...args); } }) });
     this.env = { GROUPS: place(Group), HUB: place(Hub), MAX_GROUPS: '20', PUSH_TEST_HOST: 'push.test', ...vars };
     this.phones = {};
-    globalThis.fetch = async (url, init) => { const p = this.phones[new URL(url).pathname.slice(1)]; this.pushes.push({ to: p.name, at: clock(), ttl: +init.headers.TTL, topic: init.headers.Topic, ...open(p, Buffer.from(init.body)) }); return new Plain(null, { status: 201 }); };
+    this.google = new Map(); this.wakes = [];                             // addresses that Google has given to phones, and what it was asked to wake
+    globalThis.fetch = async (url, init) => {
+      const token = String(url).match(/^https:\/\/fcm\.googleapis\.com\/fcm\/send\/(.+)$/)?.[1];
+      if (token) { const f = this.google.get(token); this.wakes.push({ token, at: clock(), ttl: +init.headers.TTL, urgent: init.headers.Urgency === 'high', body: init.body, key: init.headers.Authorization }); f?.(); return new Plain(null, { status: f ? 201 : 404 }); }
+      const p = this.phones[new URL(url).pathname.slice(1)]; this.pushes.push({ to: p.name, at: clock(), ttl: +init.headers.TTL, topic: init.headers.Topic, ...open(p, Buffer.from(init.body)) }); return new Plain(null, { status: 201 }); };
   }
 
   object(Class, name) {

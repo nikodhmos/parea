@@ -124,6 +124,9 @@ test('an address that Google doesn\'t know any more is forgotten, and a new priv
   await anna.say('sos', { on: true });
   await cloud.pass(1000);
   assert.equal(cloud.group(anna.seat.gid).members.get(nikos.id).prefs.fcm, undefined);
+  assert.equal(nikos.heard.filter((d) => d.type === 'key').at(-1).have, false, 'the phone hears that it should ask for a new one');
+  await anna.say('reach');
+  assert.deepEqual(anna.last('reach').soft[nikos.id], ['slow']);
   await nikos.report({ _type: 'token', token: TOKEN });
   assert.equal(cloud.group(anna.seat.gid).members.get(nikos.id).prefs.fcm, TOKEN);
   await nikos.report({ _type: 'token', token: '../../evil?x=' });
@@ -165,6 +168,7 @@ test('trying it out on one\'s own phone: ten seconds later it comes both ways, n
   const [d, ...more] = nikos.heard.slice(rung).filter((x) => x.type === 'trial');
   assert.deepEqual([d.of, more.length, d.title], [nikos.id, 0, 'Έτσι χτυπάει ένα SOS εδώ']);
   assert.deepEqual(asked.at(-1).list.map((x) => x.type), ['trial']);
+  assert.equal(nikos.log.filter((x) => x.t === 'trial' && x.google).length, 1, 'and that Google has woken the phone up');
   await nikos.report({ _type: 'rang', of: nikos.id, ts: d.ts });
   assert.deepEqual([nikos.last('trial').ts, typeof nikos.last('trial').rang], [d.ts, 'number']);
   assert.equal(anna.log.length, n);

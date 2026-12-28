@@ -79,8 +79,7 @@ test('in a browser: five minutes without a gap, then again and again until it is
 
 test('who can hear an SOS: each of them, and exactly what is missing. This phone too, with the button that puts it right', need, async () => {
   const { cloud, net } = await world(), [anna, nikos, maria, kostas, eleni] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία', 'Κώστας', 'Ελένη');
-  await nikos.link(); await nikos.listen(7); await nikos.line.send(JSON.stringify({ _type: 'alive', lack: 'full' })); await nikos.close();
-  await kostas.link(); await kostas.listen(7); await kostas.line.send(JSON.stringify({ _type: 'alive', lack: '' })); await kostas.close();
+  for (const [x, lack] of [[nikos, 'full'], [kostas, '']]) { await x.link(); await x.listen(7); await x.report({ _type: 'token', token: TOKEN + x.id }); await x.line.send(JSON.stringify({ _type: 'alive', lack })); await x.close(); }
   await maria.subscribe();
   for (const s of cloud.group(anna.seat.gid).sessions.values()) if (s.mid === maria.id) s.push.endpoint = 'https://web.push.apple.com/abc';
   await maria.close();
@@ -106,7 +105,7 @@ test('who can hear an SOS: each of them, and exactly what is missing. This phone
 
 test('while my SOS is on: for each friend whether it has gone out, rings, has been seen, or can\'t ring and why', need, async () => {
   const { cloud, net } = await world(), [anna, nikos, maria, kostas, eleni] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία', 'Κώστας', 'Ελένη');
-  for (const x of [nikos, kostas, eleni]) { await x.link(); await x.listen(7); await x.line.send(JSON.stringify({ _type: 'alive', ...(x === eleni ? { deaf: true, lack: 'dnd' } : { lack: '' }) })); await x.close(); }
+  for (const x of [nikos, kostas, eleni]) { await x.link(); await x.listen(7); await x.report({ _type: 'token', token: TOKEN + x.id }); cloud.google.set(TOKEN + x.id, () => {}); await x.line.send(JSON.stringify({ _type: 'alive', ...(x === eleni ? { deaf: true, lack: 'dnd' } : { lack: '' }) })); await x.close(); }
   await maria.subscribe();
   for (const s of cloud.group(anna.seat.gid).sessions.values()) if (s.mid === maria.id) s.push.endpoint = 'https://web.push.apple.com/abc';
   await maria.close();
@@ -145,7 +144,8 @@ test('trying it out here: ten seconds, then what a friend would see, and after h
   const ts = nikos.last('trial').ts;
   await nikos.link();
   await nikos.report({ _type: 'rang', of: nikos.id, ts });
-  assert.ok(await until(async () => /Χτύπησε εδώ, σε \d/.test(await p.text('dialog'))));
+  await nikos.report({ _type: 'news' });
+  assert.ok(await until(async () => /Χτύπησε εδώ, σε \d.*Το ξύπνημα από την Google ήρθε σε \d/s.test(await p.text('dialog'))));
   // The same in a browser: there the page is all there is.
   const b = await open(net, { storage: seatOf(anna), at: null });
   await until(() => b.locator('.self').count());

@@ -375,6 +375,20 @@ test('a second SOS by the same person, after the first was over, sounds again', 
   assert.ok(sounded(p, n)[0]?.[0] - t0 < 2000);
 });
 
+test('Google wakes the phone up before it has a connection: it asks again a moment later', need, async () => {
+  const { nikos, net, p, sos } = await pocket();
+  net.cut();
+  await sos();
+  await p.pass(SEC, SEC);
+  const t0 = clock();
+  await p.do(`woken ${nikos.seat.gid}`);
+  await p.pass(2 * SEC, 500);
+  assert.equal(sounded(p).length, 0);
+  net.up = true;                                                           // the radio is on. Its own line hasn't noticed yet
+  await p.pass(3 * SEC, 500);
+  assert.ok(sounded(p)[0]?.[0] - t0 < 6000, `${sounded(p)[0]?.[0] - t0} ms`);
+});
+
 test('a message from Google that has nothing behind it: nothing happens', need, async () => {
   const { nikos, p } = await pocket(), n = p.mark();
   await p.do(`woken ${nikos.seat.gid}`);

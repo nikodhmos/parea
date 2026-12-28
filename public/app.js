@@ -815,7 +815,7 @@ const said = (e) => ({
 
 const cell = (l) => (l?.bat == null ? '' : html`<span class="cell${l.bat <= 15 && !l.chg ? ' low' : ''}"><svg viewBox="0 0 26 12" aria-hidden="true"><rect x="1" y="1" width="20" height="10" rx="3"/><rect class="lvl" x="3" y="3" width="${Math.max(1.5, (16 * l.bat) / 100).toFixed(1)}" height="6" rx="1.4"/><path d="M23.6 4.2v3.6"/></svg>${l.bat}%</span>`);
 /** What there is to say about this phone, for an SOS that comes in. */
-const thisPhone = () => ({ s: NATIVE ? phone() : null, push: pushState(), ios: IOS, android: ANDROID, latest: ui.latest || LATEST, app: (NATIVE && phone().app) || APP });
+const thisPhone = () => ({ s: NATIVE ? phone() : null, push: pushState(), ios: IOS, android: ANDROID, latest: ui.latest || LATEST, app: (NATIVE && phone().app) || APP, wakes: room()?.me?.wakes });
 const others = (r) => [...r.members.values()].filter((m) => m.id !== r.seat.mid)
   .sort((a, b) => !!b.sos - !!a.sos || !!b.loc - !!a.loc || a.name.localeCompare(b.name));
 
@@ -1352,7 +1352,7 @@ const DIALOG = {
   ready(r) {
     const on = !!r.me?.sos, list = lacks(thisPhone()), can = APP >= 7 || pushState() === 'on';
     return html`${head(t(on ? 'eachTitle' : 'readyTitle'))}${on ? '' : html`<h3>${t('readyMine')}</h3>${list.length ? html`<div class="list">${fixes(list)}</div>` : html`<p class="good">${icon('check')}${t('readyOk')}</p><p class="hint">${t('readyWhen')}</p>`}
-      ${ui.trial?.gid === r.seat.gid && trial(ui.trial, r.now, mute())}${can && html`<button class="btn wide" data-do="trial" ${ui.trial?.due > r.now ? 'disabled' : ''}>${icon('bell')}${t('trialBtn')}</button>`}${APP >= 7 && !runs() && html`<div class="list">${toggle(!saved.sosShut, 'sosShut', '', t('shutToggle'), t('shutToggleWhy'))}</div>`}<h3>${t('readyAll')}</h3>`}
+      ${ui.trial?.gid === r.seat.gid && trial(ui.trial, r.now, mute(), APP >= 7)}${can && html`<button class="btn wide" data-do="trial" ${ui.trial?.due > r.now ? 'disabled' : ''}>${icon('bell')}${t('trialBtn')}</button>`}${APP >= 7 && !runs() && html`<div class="list">${toggle(!saved.sosShut, 'sosShut', '', t('shutToggle'), t('shutToggleWhy'))}</div>`}<h3>${t('readyAll')}</h3>`}
       ${others(r).length ? html`<div class="list">${rows(r)}</div>${roll(r).some((x) => x.away) && html`<p class="hint">${t('awayWhy')}</p>`}` : html`<p>${t('reachAlone')}</p>`}`;
   },
 

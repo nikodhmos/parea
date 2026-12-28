@@ -319,8 +319,8 @@ test('reach: the SOS screen says whom it can\'t ring, before anything is sent', 
   assert.ok(await has(p, '#panel', /Μαρία/));
   await p.locator('[data-do=sos]').first().click();
   assert.ok(await has(p, 'dialog', /Φτάνει σε όλους, αλλά όχι παντού σαν ξυπνητήρι/), await p.text('dialog'));   // an old version of the app, and an open page
-  await b.listen(7);
-  await c.link(); await c.listen(7); await c.close();
+  for (const x of [b, c]) { if (x === c) await c.link(); await x.listen(7); await x.report({ _type: 'token', token: `address-of-the-phone-of-${x.id}` }); }
+  await c.close();
   await p.locator('dialog [data-do=close]').first().click();
   await p.locator('[data-do=sos]').first().click();
   assert.ok(await has(p, 'dialog', /Μπορεί να χτυπήσει σε όλους/), await p.text('dialog'));
@@ -328,7 +328,7 @@ test('reach: the SOS screen says whom it can\'t ring, before anything is sent', 
   await p.locator('dialog [data-do=close]').first().click();
   await p.locator('[data-do=sos]').first().click();
   assert.ok(await has(p, 'dialog', /Δεν μπορεί να χτυπήσει σε: Μαρία \(χωρίς ειδοποιήσεις\)/), await p.text('dialog'));
-  await b.line.close(1000);
+  await b.open(); await b.say('ot', { on: false }); await b.close();
   await p.locator('dialog [data-do=close]').first().click();
   await p.locator('[data-do=sos]').first().click();
   assert.ok(await has(p, 'dialog', /δεν μπορεί να χτυπήσει σε κανέναν/i), await p.text('dialog'));

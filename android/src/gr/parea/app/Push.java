@@ -4,8 +4,13 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import org.json.JSONException;
 
@@ -53,7 +58,7 @@ public final class Push extends BroadcastReceiver {
             if (at < 1) return;
             final String gid = id.substring(0, at), token = id.substring(at + 1);
             if (!token.matches("[\\w:.-]{20,400}")) return;
-            later(new Runnable() {
+            later(c, new Runnable() {
                 @Override public void run() {
                     for (String l : links(c, gid)) if (Wire.post(l, "{\"_type\":\"token\",\"token\":\"" + token + "\"}") == 200) Store.box(c).edit().putLong("push " + gid, System.currentTimeMillis()).apply();
                 }
@@ -66,12 +71,13 @@ public final class Push extends BroadcastReceiver {
 
     /** Awake. Our own line is mended as well, but that takes its time: so the question goes out by itself. */
     private void woken(final Context c, final String gid) {
-        later(new Runnable() {
+        later(c, new Runnable() {
             @Override public void run() {
                 Beacon b = Beacon.self;
                 if (b != null) b.woken(); else if (!Store.links(c).isEmpty()) Beacon.start(c);
                 for (String link : links(c, gid)) {
                     Wire.Answer a = Wire.send(link, "{\"_type\":\"news\"}");
+                    for (int n = 0; n < 4 && a.code < 0; n++) { SystemClock.sleep(1500); a = Wire.send(link, "{\"_type\":\"news\"}"); }   // it has only just woken up, and may have no connection yet
                     if (a.code != 200) continue;
                     try {
                         JSONArray all = new JSONArray(a.text);
@@ -82,9 +88,14 @@ public final class Push extends BroadcastReceiver {
         });
     }
 
-    /** Android gives a receiver ten seconds, and keeps the phone awake for that long. */
-    private void later(final Runnable job) {
+    /** Android gives a receiver ten seconds, and stops the whole app if it takes longer. So it hears in time that we are done, however slow the network is, and a lock keeps the phone awake for the rest. */
+    private void later(Context c, final Runnable job) {
         final PendingResult hold = goAsync();
-        new Thread("sos-push") { @Override public void run() { try { job.run(); } finally { if (hold != null) hold.finish(); } } }.start();
+        final AtomicBoolean told = new AtomicBoolean();
+        final Runnable done = new Runnable() { @Override public void run() { if (hold != null && !told.getAndSet(true)) hold.finish(); } };
+        final PowerManager.WakeLock awake = ((PowerManager) c.getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parea:push");
+        awake.acquire(45000);
+        new Handler(Looper.getMainLooper()).postDelayed(done, 8000);
+        new Thread("sos-push") { @Override public void run() { try { job.run(); } finally { done.run(); if (awake.isHeld()) awake.release(); } } }.start();
     }
 }

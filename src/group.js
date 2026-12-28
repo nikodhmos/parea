@@ -519,7 +519,7 @@ export class Group extends DurableObject {
       prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false, days: m.prefs.days || 0, buzz: m.prefs.buzz !== false, drive: !!m.prefs.drive, mutes: m.prefs.mutes || [] },
       watches: [...this.watches.values()].filter((w) => w.mid === m.id).map((w) => this.tellable(w)), watched: [...this.watches.values()].filter((w) => w.of === m.id).map((w) => this.tellable(w)),   // 0: not asked yet, so it is one day
       share: m.prefs.share?.until > Date.now() ? m.prefs.share.until : 0, guard: m.prefs.guard || null,
-      ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, ...(m.ot && !m.line && { phone: { always: m.prefs.always === undefined ? null : !!m.prefs.always, exact: !m.prefs.vague, tuned: !!m.prefs.tuned } }), owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
+      ot: !!m.ot, line: !!m.line, ...(m.line && { wakes: !!m.prefs.fcm }), pinged: m.pinged || 0, ...(m.ot && !m.line && { phone: { always: m.prefs.always === undefined ? null : !!m.prefs.always, exact: !m.prefs.vague, tuned: !!m.prefs.tuned } }), owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
       devices: [...this.sessions.values()].filter((s) => s.mid === m.id).length, chose: m.prefs.chose || 0,   // when they last said how they share
       sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [], ...(m.sos && { cant: this.reach(m), soft: this.soft(m) }),   // where the SOS has rung, who has really seen it, and where it can't ring
       after: m.sos && m.undo ? { mode: m.undo.mode || 'precise', resume: m.undo.resume || 0, back: m.undo.back || null, fake: !!m.undo.fake } : null,   // how they will share again once it's over
@@ -956,12 +956,12 @@ export class Group extends DurableObject {
   }
 
   /** On whose phone could an SOS from `m` not ring right now, and why: no alerts at all, switched off in Android, or no sign of the phone. */
-  /** It would ring there, but something could still get in the way: {id: ['battery', 'full', 'old', 'ios', 'web', 'page']}. */
+  /** It would ring there, but something could still get in the way: {id: ['battery', 'full', 'old', 'slow', 'ios', 'web', 'page']}. */
   soft(m) {
     const all = {};
     for (const to of this.members.values()) {
       if (to === m) continue;
-      const [a] = this.ctx.getWebSockets('bg:' + to.id).map((ws) => ws.deserializeAttachment()), lack = [...(a?.lack || '').split(',').filter((x) => ['battery', 'full'].includes(x)), ...(a && a.v < 7 ? ['old'] : [])];
+      const [a] = this.ctx.getWebSockets('bg:' + to.id).map((ws) => ws.deserializeAttachment()), lack = [...(a?.lack || '').split(',').filter((x) => ['battery', 'full'].includes(x)), ...(!a ? [] : a.v < 7 ? ['old'] : to.prefs.fcm ? [] : ['slow'])];
       if (!to.line) { const all_ = [...this.sessions.values()].filter((s) => s.mid === to.id && s.push); lack.push(all_.some((s) => /apple/.test(s.push.endpoint)) ? 'ios' : all_.length ? 'web' : 'page'); }   // an ordinary notice, or only what an open page can do
       if (lack.length) all[to.id] = lack;
     }
@@ -1040,7 +1040,11 @@ export class Group extends DurableObject {
     if (!token || now - (this.roused.get(m.id) || 0) < 9e3) return;       // an SOS is repeated more often than that; Google would hold back whoever asks too much
     this.roused.set(m.id, now);
     const status = await wake(token, { keys: parse(this.meta.keys), contact: this.meta.origin, ttl, urgent });
-    if ((status === 404 || status === 410) && m.prefs.fcm === token) { delete m.prefs.fcm; this.save(m); }   // the app is gone there, or has a new address
+    if ((status === 404 || status === 410) && m.prefs.fcm === token) {                                 // the app is gone there, or has a new address
+      delete m.prefs.fcm;
+      this.save(m);
+      for (const ws of this.ctx.getWebSockets('bg:' + m.id)) if (ws.deserializeAttachment()?.v >= 7) say(ws, { type: 'key', key: parse(this.meta.keys).pub, have: false });
+    }
   }
 
   /** What a phone that has just been woken up has to know at once: whose SOS is on, and what has been waiting for it. */
@@ -1263,6 +1267,7 @@ export class Group extends DurableObject {
       } else this.insist(m);
       if (m.prefs.trial <= now) {
         delete m.prefs.trial;
+        m.prefs.tried = now;
         this.save(m);
         this.tell(m.id, { t: 'trial', ts: now });
         this.alert('trial', m, { at: now }, m.id);
@@ -1365,7 +1370,10 @@ export class Group extends DurableObject {
       if (/^[\w:.-]{20,400}$/.test(body.token) && m.prefs.fcm !== body.token) { m.prefs.fcm = body.token; this.save(m); }
       return [];
     }
-    if (kind === 'news') return this.pending(m);                         // it has been woken up, and asks what for
+    if (kind === 'news') {                                               // it has been woken up, and asks what for
+      if (Date.now() - m.prefs.tried < 2 * MIN) this.tell(m.id, { t: 'trial', ts: m.prefs.tried, google: Date.now() });   // whoever tries it out sees whether the second way works on that phone
+      return this.pending(m);
+    }
     if (kind === 'got' || kind === 'saw') { this.got(m.id, this.members.get(body.of), kind === 'saw'); return []; }
     if (kind === 'alive') {                                              // every 12 minutes, also in deep sleep
       m.pinged = Date.now();

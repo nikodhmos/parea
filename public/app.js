@@ -1240,7 +1240,7 @@ const DIALOG = {
     const now = steps.findIndex((x) => !x.ok && !skip[x.k]), x = steps[now], n = now < 0 ? ui.steps : now + 1;
     const top = html`${head(t('setupTitle'))}${ui.steps > 1 && html`<p class="hint">${t('setupStep', { n, m: ui.steps })}</p>`}`;
     if (!x) return html`${top}<h3>${t('setupLast', { g: r.group.name })}</h3><p>${t('setupLastWhy')}</p><div class="row two"><button class="btn" data-do="setupNot">${t('setupNot')}</button><button class="btn main" data-do="setupYes" ${s.loc === 'none' ? 'disabled' : ''}>${t('setupYes')}</button></div>`;
-    return html`${top}<div class="step">${icon(x.ic)}<div><h3>${x.a}</h3><p>${x.b}</p></div></div>${x.k === 'maker' && html`<ol class="steps small">${t(`oem${maker}`).split(' | ').map((l) => html`<li>${l}</li>`)}</ol>`}
+    return html`${top}<div class="permit">${icon(x.ic)}<div><h3>${x.a}</h3><p>${x.b}</p></div></div>${x.k === 'maker' && html`<ol class="steps small">${t(`oem${maker}`).split(' | ').map((l) => html`<li>${l}</li>`)}</ol>`}
       <div class="row two"><button class="btn" data-do="setupSkip" data-v="${x.k}">${t(x.k === 'maker' ? 'setupDid' : 'setupSkip')}</button><button class="btn main" data-do="nativeAsk" data-v="${x.k === 'maker' ? 'app' : x.k}">${t(x.k === 'maker' ? 'setupOpen' : 'nbAllow')}</button></div>
       <button class="btn wide quiet" data-do="setupNot">${t('setupNot')}</button>`;
   },

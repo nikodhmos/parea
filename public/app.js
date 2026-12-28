@@ -491,7 +491,7 @@ async function subscribe(list) {
 async function tidy(r) {
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
-    for (const n of await reg?.getNotifications() || []) { const m = r.members.get(n.tag.replace(/^sos-/, '')); if (m && !m.sos) n.close(); }
+    for (const n of await reg?.getNotifications() || []) { const m = r.members.get(n.tag.replace(/^sos-/, '')); if (m && !m.sos && !n.data?.ok) n.close(); }
   } catch { /* no alerts in this browser */ }
 }
 

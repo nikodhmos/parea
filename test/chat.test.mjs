@@ -202,7 +202,8 @@ test('"keep an eye on me": started from the check-in, on both screens for as lon
   assert.ok(await has(pa, '#notes', /ειδοποιήθηκαν οι φίλοι σου/));
   await pa.locator('[data-do=guardOk]').click();
   assert.ok(await until(async () => !/Άννα/.test(await pb.text('#notes'))), await pb.text('#notes'));
-  assert.deepEqual([pa.errors, pb.errors, (await pa.saved()).out], [[], [], {}]);
+  assert.ok(await until(async () => !Object.keys((await pa.saved()).out).length), 'the server has confirmed it, and nothing is left waiting on the phone');
+  assert.deepEqual([pa.errors, pb.errors], [[], []]);
 });
 
 test('a link for somebody outside the group: made in two taps, opens without an app, and is dead as soon as it is stopped', need, async () => {

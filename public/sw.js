@@ -21,20 +21,26 @@ self.addEventListener('fetch', (e) => {
   })());
 });
 
+let turn = Promise.resolve();                                                  // a phone that finds its connection again gets several at once: one after the other, in their order
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch { /* empty */ }
+  const shown = turn.then(() => notice(d));
+  turn = Promise.race([shown, new Promise((r) => setTimeout(r, 3000))]).catch(() => {});
+  e.waitUntil(shown.then(() => receipt(d.ack)));                               // tells the friend who sent an SOS that it has rung here
+});
+async function notice(d) {
   const urgent = d.type === 'sos' || d.type === 'trial', shake = urgent ? 3 : d.type === 'drill' ? 1 : 0;      // a test shakes once
   // "SOS" in Morse code, for phones that shake: ... --- ...
   const dot = [110, 110], dash = [330, 110], gap = (x) => [...x, ...x, x[0], 330], sos = [...gap(dot), ...gap(dash), ...gap(dot)];
-  // Several messages of one conversation become one notice with all of them in it.
-  const before = d.type === 'chat' && d.tag ? self.registration.getNotifications({ tag: d.tag }).then((all) => all[0]?.body || '', () => '') : Promise.resolve('');
-  e.waitUntil(before.then((was) => self.registration.showNotification(d.title || 'Parea', {
-    body: was ? [...was.split('\n').slice(-5), d.body].join('\n') : d.body || '', tag: d.tag, renotify: !!d.tag, icon: '/icon-192.png', badge: '/badge.png', timestamp: d.ts,
-    requireInteraction: urgent, vibrate: shake ? Array(shake).fill(sos).flat() : [120, 60, 120], data: { url: d.url || '/', ack: d.ack },
-  // Tells the friend who sent an SOS that it has rung here. "Is OK" takes the SOS away.
-  })).then(() => receipt(d.ack)).then(() => d.type === 'safe' && self.registration.getNotifications({ tag: d.tag.replace(/^safe-/, 'sos-') }).then((all) => all.forEach((n) => n.close()))));
-});
+  const there = (tag) => self.registration.getNotifications({ tag }).then((all) => all[0], () => null);
+  let { tag, body = '' } = d;
+  if (d.type === 'chat' && tag) { const was = (await there(tag))?.body; if (was) body = [...was.split('\n').slice(-5), body].join('\n'); }   // one notice for a conversation, with all of it inside
+  // "Is OK" takes the place of the SOS, unless another one has come since. Closing the old one instead could take the new one with it.
+  if (d.type === 'safe' && tag) { const old = tag.replace(/^safe-/, 'sos-'); if (!((await there(old))?.timestamp > d.ts)) tag = old; }
+  await self.registration.showNotification(d.title || 'Parea', { body, tag, renotify: !!tag, icon: '/icon-192.png', badge: '/badge.png', timestamp: d.ts,
+    requireInteraction: urgent, vibrate: shake ? Array(shake).fill(sos).flat() : [120, 60, 120], data: { url: d.url || '/', ack: d.ack, ok: d.type === 'safe' } });
+}
 const receipt = (ack, saw) => ack && fetch('/api/got', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...ack, saw }) }).catch(() => {});
 // Swept away: that is somebody who has seen it.
 self.addEventListener('notificationclose', (e) => e.waitUntil(Promise.resolve(receipt(e.notification.data?.ack, true))));

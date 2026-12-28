@@ -226,7 +226,10 @@ dialog[open] { animation: rise .26s cubic-bezier(.2, .8, .3, 1) } @keyframes ris
 .quad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px } .quad > * { display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 70px; padding: 7px 4px; border-radius: 15px; background: var(--fill); font-size: 12.5px; font-weight: 600; line-height: 1.15; text-align: center; transition: transform .1s } .quad > :active { transform: scale(.96) } .quad .i { width: 22px; height: 22px }
 .chips { display: flex; flex-wrap: wrap; gap: 8px } .chips .btn { min-height: 42px; padding: 0 14px; font-size: 14.5px } .chips .i { width: 17px; height: 17px } .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px } .days .btn { min-height: 42px; padding: 0; border-radius: 12px; font-size: 13.5px } #watchTime { font-size: 20px; font-variant-numeric: tabular-nums }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px } .tiles div { padding: 11px 14px; border-radius: 15px; background: var(--fill) } .tiles div:first-child:nth-last-child(odd) { grid-column: 1 / -1 } .tiles dd { font-size: 21px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums } .tiles dt { font-size: 13.5px; color: var(--soft) } .tiles .hot dd { color: var(--hot) } .item .round.flat { flex: none; width: 40px; height: 40px }
-.stop .btn { min-height: 38px; margin: 2px 0 8px; padding: 0 13px; font-size: 14px }
+.stop .acts { margin: 2px 0 9px } .stop .btn { min-height: 38px; padding: 0 13px; font-size: 14px }
+
+/* a link for somebody outside the group */
+.lone #map { bottom: 0 } .lone #sheet { height: auto; padding-bottom: calc(16px + var(--safe-b)) } .lone #panel { padding-top: 16px; overflow: visible } .lone .brand { display: block; margin-top: 14px; text-align: center; font-size: 14px; color: var(--soft) }
 
 /* whoever is outside the map, and which way this phone points */
 .rim { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none } .edge { position: absolute; left: 0; top: 0; width: 44px; height: 44px; margin: -22px; display: grid; place-items: center; pointer-events: auto } .edge .face { position: relative; width: 38px; height: 38px; border: 2.5px solid var(--paper); box-shadow: 0 2px 8px rgb(0 0 0 / .3) } .edge.old .face { filter: grayscale(.85) }

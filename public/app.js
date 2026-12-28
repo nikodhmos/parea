@@ -151,11 +151,13 @@ class Room {
       buzz: () => found(this, d.from),
       buzzed: () => toast(t(d.ok ? (d.why === 'old' ? 'buzzOld' : 'buzzOk') : { soon: 'buzzSoon', off: 'buzzOff', push: 'buzzPush' }[d.why] || 'buzzSilent', { n: this.members.get(d.to)?.name }), { ic: 'ring', ms: 6000 }),
       drives: () => { this.drives[d.of] = d.list; },
+      done: () => { this.out = this.out.filter((m) => m.n !== d.n); },   // there was nothing to do any more
+      shared: () => { ui.shared = { gid: this.seat.gid, url: d.url, until: d.until }; },
       drove: () => { if (ui.drives === d.id && this === room()) this.send({ t: 'drives', of: d.id }); },
       short: () => { ui.pin = { gid: this.seat.gid, code: d.code, until: d.until, error: d.error }; },
       owner: () => { saved.owner = d.key; keep(); },
       fix: () => geo.now(true),
-      route: () => { this.routes[d.n] = { ...d, at: Date.now() }; },
+      route: () => { if (d.n === 'park') parkedAt(this, d.pts); else this.routes[d.n] = { ...d, at: Date.now() }; },
       nudge: () => { const m = this.members.get(d.from); toast(t('nudged', { n: m?.name }), { ic: 'ask', ms: 6000 }); geo.now(); },
       nudged: () => { const m = this.members.get(d.to); toast(d.ok ? t('asked', { n: m?.name }) : d.why === 'soon' ? t('askSoon') : t('askedSilent', { n: m?.name }), { ic: 'ask', ms: 5000 }); },
       ot: () => gotLink(this, d.url),
@@ -251,7 +253,7 @@ class Room {
     sound();
     const d = dialog(() => {
       const x = this.members.get(mid) || m;
-      return html`<div class="alarm">${face(x, 'big')}<h2>${t('sosFrom', { n: x.name })}</h2><p>${status(this, { ...x, sos: 0 }).text}</p>
+      return html`<div class="alarm">${face(x, 'big')}<h2>${t('sosFrom', { n: x.name })}</h2>${x.crash && html`<p><b>${t('sosCrash')}</b></p>`}<p>${status(this, { ...x, sos: 0 }).text}</p>
         <button class="btn main" data-do="showSos" data-id="${mid}">${icon('pin')}${t('showWhere')}</button><button class="btn" data-do="close">${t('sosHush')}</button></div>`;
     }, { cls: 'small sosdlg', onClose: () => { this.alarm = null; clearInterval(again); hush(); if (this.members.get(mid)?.sos) this.saw(mid); } });
     this.alarm = { mid, d, sound };
@@ -760,11 +762,12 @@ function bubble(r, m) {
 /** Where I am: this phone's own fix when it's fresh, else what the group last heard. */
 const here = (r) => (geo.seen && geo.state === 'on' && !r.seat.demo && !r.me?.fake ? geo.seen : r.mine?.loc) || null;
 
-const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', lapsed: 'clock', drill: 'bell', battery: 'battery', emoji: 'smile', watch: 'alarm', late: 'alarm', still: 'alarm' };
+const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', lapsed: 'clock', drill: 'bell', battery: 'battery', emoji: 'smile', watch: 'alarm', late: 'alarm', still: 'alarm', guard: 'shield', fine: 'safe', unsafe: 'shield', landed: 'plane' };
 const said = (e) => ({
   arrive: () => t('evArrive', { n: e.name, p: e.place }), leave: () => t('evLeave', { n: e.name, p: e.place }), checkin: () => e.text,
   join: () => t('evJoin', { n: e.name }), left: () => t('evLeft', { n: e.name }), sos: () => t('evSos', { n: e.name }),
   safe: () => t('evSafe', { n: e.name }), lapsed: () => t('evLapsed', { n: e.name }), drill: () => t('evDrill', { n: e.name }), battery: () => t('evBattery', { n: e.name, b: e.bat }),
+  guard: () => t(e.mid === room()?.seat.mid ? 'evGuardMine' : 'evGuard', { n: e.name, t: clock(e.until) }), fine: () => t('evFine', { n: e.name }), unsafe: () => t('evUnsafe', { n: e.name, t: clock(e.until) }), landed: () => t('evLanded', { n: e.name, k: e.km }),
   watch: () => (e.mid === room()?.seat.mid ? t('evWatchMine', { n: e.toName }) : t(e.kind === 'late' ? 'evWatchLate' : 'evWatchStill', { n: e.name, p: e.place, t: e.time, h: e.hours })),
   late: () => (e.mid === room()?.seat.mid ? t('evLateMe', { n: e.toName, p: e.place, t: e.time }) : t('evLate', { n: e.name, p: e.place, t: e.time })),
   still: () => (e.mid === room()?.seat.mid ? t('evStillMe', { n: e.toName, h: e.hours }) : t('evStill', { n: e.name, h: e.hours })),
@@ -895,13 +898,15 @@ function activityTab(r) {
 
 function personPane(r, m) {
   const mine = m.id === r.seat.mid, s = status(r, m), me = here(r), l = m.loc, old = stale(r, m);
-  const fact = (k, v) => v && html`<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  const fact = (k, v) => v && html`<div><dt>${k}</dt><dd>${v}</dd></div>`, car = mine && ui.parked?.gid === r.seat.gid && ui.parked;
   const off = m.off && r.now - m.off.ts < DAY && !m.place && fact(m.off.place ? t('leftFrom', { p: m.off.place }) : t('leftSpot'), when(m.off.ts, r.now));
   const in_ = m.since && (m.place || (!moving(r, m) && r.now - m.since > 5 * MIN)) && fact(t('arrivedAt'), when(m.since, r.now));
   return html`<div class="who"><button class="round flat" data-do="back" aria-label="${t('back')}">${icon('back')}</button>
       ${mine ? html`<button class="mine" data-do="myPhoto" aria-label="${t('photoMine')}">${face(m, 'mid')}<i>${icon('camera')}</i></button>` : face(m, 'mid')}
       <div><h2>${mine ? t('you') : m.name}</h2><p class="sub${s.hot ? ' hot' : ''}">${s.text}${!mine && !old && !s.go && m.bg && m.heard && l && !m.sos && !m.fake ? ` · ${t('activeAgo', { t: since(Math.max(m.heard, l.ts), r.now) })}` : ''}</p></div>
       ${!mine && m.mode === 'precise' && !m.fake && html`<button class="round flat${ui.fixing ? ' spin' : ''}" data-do="refresh" data-id="${m.id}" aria-label="${t('refreshOne')}">${icon('refresh')}</button>`}</div>
+    ${car && card('park', t('parkAt', { t: when(car.ts, r.now) }), streetName(car) || townOf(car), html`<a class="btn main" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${car.lat},${car.lon}">${icon('go')}${t('directions')}</a>`)}
+    ${m.guard && !mine && html`<p class="stale">${icon('shield')}<span>${t(m.guard.over ? 'guardGone' : 'guardOf', { n: m.name, t: clock(m.guard.until) })}${m.guard.note && ` ${m.guard.note}`}</span></p>`}
     ${old && !mine && html`<p class="stale">${icon('clock')}<span>${t({ off: 'lostOff', saver: 'lostSaver', mock: 'lostMock' }[m.lost] || (m.lost ? 'lostSignal' : m.slow ? 'staleSlow' : m.move ? 'staleMove' : silent(r, m) ? 'staleSilent' : !m.bg ? 'staleNoBg' : 'staleWhy'), { t: when(Math.max(m.heard || 0, l.ts), r.now) })}</span></p>`}
     ${l && !m.fake && html`<dl class="facts">
       ${s.ic !== 'pin' && !old && !m.place && placed(m) && spotOf(r, m) && fact(icon('pin'), spotOf(r, m))}
@@ -912,7 +917,7 @@ function personPane(r, m) {
     ${!mine && html`<div class="row two">${l ? html`<a class="btn main" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${l.lat},${l.lon}">${icon('go')}${t('directions')}</a>` : ''}<button class="btn" data-do="nudge" data-id="${m.id}">${icon('ask')}${t('askWhere')}</button></div>
       <div class="quad"><button data-do="chat" data-id="${m.id}">${icon('chat')}<span>${t('message')}</span></button>${m.phone ? html`<a href="tel:${m.phone}">${icon('phone')}<span>${t('call')}</span></a>` : html`<button data-do="callNone" data-id="${m.id}">${icon('phone')}<span>${t('call')}</span></button>`}
         <button data-do="buzz" data-id="${m.id}">${icon('ring')}<span>${t('buzz')}</span></button><button data-do="watch" data-id="${m.id}">${icon('alarm')}<span>${t('watch')}</span></button></div>`}
-    <div class="row two" data-k="more"><button class="btn" data-do="history">${icon('route')}${t('history')}</button>${(m.drive || (mine && r.me?.prefs.drive)) && html`<button class="btn" data-do="drives" data-id="${m.id}">${icon('car')}${t('drive')}</button>`}</div>
+    <div class="row two" data-k="more"><button class="btn" data-do="history">${icon('route')}${t('history')}</button>${mine && html`<button class="btn" data-do="parked">${icon('park')}${t('park')}</button>`}${(m.drive || (mine && r.me?.prefs.drive)) && html`<button class="btn" data-do="drives" data-id="${m.id}">${icon('car')}${t('drive')}</button>`}</div>
     ${watching(r, m)}
     ${!mine && html`<h3>${t('emojiOne', { n: m.name })}</h3>${emojiRow(m.id)}`}
     ${!mine && html`<div class="list">${toggle(r.me?.prefs.places !== false && !r.me?.prefs.mutes?.includes(m.id), 'mute', m.id, t('mutePlaces'), r.me?.prefs.places === false && t('muteOff'))}</div>`}
@@ -1035,7 +1040,7 @@ function render() {
     ${r.members.size > 1 && html`<button class="round${ui.fixing ? ' spin' : ''}" data-do="refresh" aria-label="${t('refresh')}">${icon('refresh')}</button>`}<button class="round" data-do="invite" aria-label="${t('inviteBtn')}">${icon('invite')}</button><button class="round" data-do="settings" aria-label="${t('settings')}">${icon('gear')}</button>`);
   patch($('#notes'), html`${r.seat.demo && html`<div class="note" data-k="demo"><span>${t('demoBar')}</span><button data-do="demoEnd">${t('demoEnd')}</button></div>`}
     ${wait && html`<div class="note" data-k="net">${icon('offline')}<span>${t(r.live.link === 'connecting' && !r.members.size ? 'connecting' : 'offline')}</span></div>`}
-    ${sosNote(r)}${r.me?.fake && html`<div class="note" data-k="hand">${icon('hand')}<span>${t('handOn')}</span><button data-do="handEnd">${t('handEnd')}</button></div>`}
+    ${sosNote(r)}${guardNote(r)}${r.me?.fake && html`<div class="note" data-k="hand">${icon('hand')}<span>${t('handOn')}</span><button data-do="handEnd">${t('handEnd')}</button></div>`}
     ${helped.filter((m) => m.id !== r.seat.mid).map((m) => html`<div class="note sos" data-k="sos-${m.id}">${icon('sos')}<span>${t('sosFrom', { n: m.name })}</span><button data-do="person" data-id="${m.id}">${t('show')}</button></div>`)}
     ${noMap && html`<div class="note" data-k="nomap"><span>${t('noMap')}</span></div>`}`);
 
@@ -1087,6 +1092,14 @@ function found(r, by) {
   dialog(() => html`<div class="alarm">${face(m, 'big')}<h2>${t('buzzFrom', { n: m.name })}</h2><button class="btn main" data-do="close">${t('buzzFound')}</button></div>`, { cls: 'small', onClose: () => { talk.quiet(); if (APP >= 7) NATIVE.hush(); } });
 }
 
+/** "Keep an eye on me", and a link that is out: both stay on the screen for as long as they last. */
+function guardNote(r) {
+  const g = r.me?.guard, note = (k, cls, ic, text, acts) => html`<div class="note ${cls}" data-k="${k}">${icon(ic)}<span>${text}</span>${acts}</div>`;
+  return [g && note('guard', g.over ? 'sos' : '', 'shield', t(g.over ? 'guardOver' : 'guardOn', { t: clock(g.until) }), [!g.over && html`<button data-do="guardMore">${t('guardMore')}</button>`, html`<button data-do="guardOk">${t('sosEnd')}</button>`]),
+    r.me?.share > r.now && note('share', '', 'link', t('liveOn', { t: clock(r.me.share) }), html`<button data-do="liveStop">${t('liveStop')}</button>`),
+    ...others(r).filter((m) => m.guard?.over).map((m) => note(`guard-${m.id}`, 'sos', 'shield', t('guardGone', { n: m.name, t: clock(m.guard.until) }), html`<button data-do="person" data-id="${m.id}">${t('show')}</button>`))];
+}
+
 /** What has really happened with my SOS so far. Never "sent" on a guess. */
 function sosNote(r) {
   const q = todo(r).sos, mine = r.mine;
@@ -1134,7 +1147,7 @@ function drawMap(r, dark) {
     if (ui.hist.fit !== h.key) { ui.hist.fit = h.key; pads(); view.fit([...stops, ...h.list.filter((s) => s.kind === 'trip').flatMap((s) => way(h, s))], 16, h.day.k > 0); }
   }
   // The history is about one person, and about then: the others, and for older days also where they are now, would only be in the way.
-  view.update({ edges: !h && !ui.draft, people: h ? people.filter((p) => p.id === h.m.id && h.day.k === 0) : people, places: r.places, sel: ui.sel, route, draft: ui.draft });
+  view.update({ edges: !h && !ui.draft, people: h ? people.filter((p) => p.id === h.m.id && h.day.k === 0) : people, places: r.places, sel: ui.sel, route, draft: ui.draft, park: ui.sel === r.seat.mid && !h && ui.parked?.gid === r.seat.gid ? ui.parked : null });
   if (!fitted && people.length && !ui.draft && !h) { fitted = true; pads(); view.fit(people, 15.5); }
   if (ui.sel && ui.follow && !h) {
     const p = people.find((x) => x.id === ui.sel), k = p && `${p.lat},${p.lon}`;
@@ -1271,8 +1284,18 @@ const DIALOG = {
       <div class="list">${(PHONE || r.me?.ot) && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}</div>`;
   },
 
-  checkin: () => html`${head(t('checkinTo'))}<div class="emojis all">${EMOJI.map((e) => html`<button data-do="emoji" data-v="${e}">${e}</button>`)}</div><div class="quick">${['q1', 'q2', 'q3', 'q4'].map((k) => btn(t(k), 'say', '', t(k)))}</div>
-    <form class="talk" data-form="say"><input id="sayText" maxlength="140" autocomplete="off" aria-label="${t('message')}" placeholder="${t('message')}"><button class="btn main">${t('send')}</button></form>`,
+  checkin: (r) => html`${head(t('checkinTo'))}<div class="emojis all">${EMOJI.map((e) => html`<button data-do="emoji" data-v="${e}">${e}</button>`)}</div><div class="quick">${['q1', 'q2', 'q3', 'q4'].map((k) => btn(t(k), 'say', '', t(k)))}</div>
+    <form class="talk" data-form="say"><input id="sayText" maxlength="140" autocomplete="off" aria-label="${t('message')}" placeholder="${t('message')}"><button class="btn main">${t('send')}</button></form>
+    <div class="list">${item('shield', t('guard'), t('guardWhy'), 'guard')}${!r.seat.demo && item('link', t('live2'), t('live2Why'), 'liveLink')}</div>`,
+
+  guard: () => html`${head(t('guard'))}<p>${t('guardWhy')}</p><h3>${t('forLong')}</h3>${pick('guardFor', String(ui.guard), [['15', t('m15')], ['30', t('m30')], ['60', t('h1')], ['120', t('h2')]])}
+    <form data-form="guard" class="form"><label>${t('guardNote')}<input id="guardNote" maxlength="80" autocomplete="off" placeholder="${t('guardHint')}"></label><button class="btn main wide">${icon('shield')}${t('guardStart')}</button></form>`,
+
+  liveLink: (r) => {
+    const s = ui.shared?.gid === r.seat.gid && r.me?.share > r.now && ui.shared;
+    return html`${head(t('live2'))}<p>${t('live2Why')}</p>${s ? html`<p class="good">${icon('check')}${t('liveOn', { t: clock(s.until) })}</p><div class="row two"><button class="btn main" data-do="liveShare">${icon('share')}${t('shareLink')}</button><button class="btn" data-do="liveCopy">${icon('copy')}${t('copyLink')}</button></div><button class="btn wide quiet" data-do="liveStop">${t('liveStop')}</button>`
+      : html`<h3>${t('forLong')}</h3>${pick('liveFor', String(ui.liveFor), [['15', t('m15')], ['60', t('h1')], ['480', t('h8')]])}<button class="btn main wide" data-do="liveMake">${icon('link')}${t('liveMake')}</button>`}`;
+  },
 
   emoji: (r) => { const m = r.members.get(ui.emojiTo); return html`${head(m ? t('emojiOne', { n: m.name }) : t('emojiTo'))}<div class="emojis all">${EMOJI.map((e) => html`<button data-do="emoji" data-v="${e}" data-id="${ui.emojiTo || ''}">${e}</button>`)}</div>
     <form class="talk" data-form="emoji"><input id="emojiText" maxlength="16" autocomplete="off" aria-label="${t('emojiOther')}" placeholder="${t('emojiOther')}"><button class="btn main">${t('send')}</button></form>`; },
@@ -1304,7 +1327,7 @@ const DIALOG = {
         ${toggle(r.me?.prefs.places, 'pref', 'places', t('aPlaces'))}${toggle(r.me?.prefs.checkins, 'pref', 'checkins', t('aCheckins'), t('aSos'))}${toggle(r.me?.prefs.buzz !== false, 'pref', 'buzz', t('buzzPref'), t('buzzPrefWhy'))}${toggle(saved.sosSound, 'sosSound', '', t('sosSound'), t('sosSoundWhy'))}${APP >= 2 && !r.seat.demo && item('sos', t('pinTitle'), t('pinWhy'), 'pinSos')}</div>
       <h3>${t('theme')}</h3>${pick('theme', saved.theme, [['auto', t('auto')], ['light', t('light')], ['dark', t('dark')]])}
       <h3>${t('language')}</h3>${pick('lang', getLang(), [['el', 'Ελληνικά'], ['en', 'English']])}
-      <div class="list">${APP >= 7 && !r.seat.demo && toggle(r.me?.prefs.drive, 'driving', '', t('drPref'), t('drPrefWhy'))}${toggle(saved.awake, 'awake', '', t('awake'), t('awakeWhy'))}${canInstall() && item('download', t('install'), '', 'install')}${!r.seat.demo && item('device', t('otherDevice'), '', 'other')}${!r.seat.demo && [...rooms.values()].some((x) => x.me?.devices > 1 || (x.me?.ot && !x.seat.link && !x.seat.own)) && item('out', t('alone'), t('aloneWhy'), 'alone')}</div>
+      <div class="list">${APP >= 7 && !r.seat.demo && toggle(r.me?.prefs.drive, 'driving', '', t('drPref'), t('drPrefWhy'))}${APP >= 7 && !r.seat.demo && toggle(phone().crash, 'crash', '', t('crash'), t('crashWhy'))}${toggle(saved.awake, 'awake', '', t('awake'), t('awakeWhy'))}${canInstall() && item('download', t('install'), '', 'install')}${!r.seat.demo && item('device', t('otherDevice'), '', 'other')}${!r.seat.demo && [...rooms.values()].some((x) => x.me?.devices > 1 || (x.me?.ot && !x.seat.link && !x.seat.own)) && item('out', t('alone'), t('aloneWhy'), 'alone')}</div>
       <h3>${r.group.name}</h3><div class="list">${r.me?.admin && item('edit', t('rename'), '', 'rename')}${!r.seat.demo && item('out', t('leave'), '', 'leave')}</div>
       <details><summary>${t('privacy')}</summary><p>${t('privacyText')}</p></details>`;
   },
@@ -1450,6 +1473,24 @@ const ACT = {
   quick: ({ v }) => write(v),
   callNone: ({ id }) => toast(t('callNone', { n: room().members.get(id)?.name }), { ic: 'phone', ms: 6000 }),
   buzz: async ({ id }) => { const r = room(), n = r.members.get(id)?.name; if (await confirmBox({ text: t('buzzSure', { n }), yes: t('buzzYes'), no: t('cancel') })) r.send({ t: 'buzz', to: id }); },
+
+  /** "Keep an eye on me" */
+  guard: (d, el) => { el?.closest('dialog')?.close(); ui.guard = 30; open('guard'); },
+  guardFor: ({ v }) => { ui.guard = +v; later(); },
+  guardMore: () => room().say({ t: 'guard', more: 15 }),
+  guardOk: () => room().say({ t: 'guard', on: false }),
+
+  /** A link for somebody outside the group. */
+  liveLink: (d, el) => { el?.closest('dialog')?.close(); ui.liveFor = 60; open('liveLink'); },
+  liveFor: ({ v }) => { ui.liveFor = +v; later(); },
+  liveMake: () => { const r = room(); if (!connected(r)) return toast(t('aloneLater'), { ic: 'offline', ms: 5000 }); r.send({ t: 'share', min: ui.liveFor }); },
+  liveShare: () => { const text = `${t('liveText', { t: clock(ui.shared.until) })} ${ui.shared.url}`; if (NATIVE) NATIVE.share(text); else if (navigator.share) navigator.share({ text }).catch(() => {}); else copy(text); },
+  liveCopy: () => copy(ui.shared.url),
+  liveStop: () => { ui.shared = null; room().send({ t: 'share' }); toast(t('liveGone'), { ic: 'check' }); },
+
+  /** Where the car was left, as far back as my own history goes. */
+  parked: () => { const r = room(); if (!r.mine?.days) return toast(t('parkOff'), { ic: 'park', ms: 5000 }); r.send({ t: 'route', of: r.seat.mid, from: r.now - r.mine.days * DAY, to: r.now, n: 'park' }); },
+  crash: () => { NATIVE.crash(!phone().crash); setTimeout(later, 100); },
 
   /** "Tell me if …" */
   watch: ({ id }) => { const r = room(); ui.watch = { of: id, kind: r.places.length ? 'late' : 'still', place: r.places[0]?.id, time: '09:00', days: [1, 2, 3, 4, 5], hours: 12 }; open('watch'); },
@@ -1672,6 +1713,18 @@ function sendSos() {
   if (r.seat.demo && saved.sosSound) morse(1);
 }
 
+/** Where the car was left: the first spot after the last stretch by car. Whoever walks on from there has not parked where they are now. */
+function parkedAt(r, pts = []) {
+  const i = pts.findLastIndex(([, , , spd, mv]) => mv === 'car' && spd >= 4), rest = pts.slice(i + 1), j = rest.findIndex(([, , , , mv]) => mv !== 'car');
+  if (i < 0) return toast(t('parkNone'), { ic: 'park', ms: 5000 });
+  if (j < 0) return toast(t('parkOn'), { ic: 'car', ms: 5000 });
+  const [ts, lat, lon] = rest[j][4] ? rest[j - 1] || pts[i] : rest[j];
+  ui.parked = { gid: r.seat.gid, ts, lat, lon };
+  ui.follow = false;
+  $('#panel').scrollTop = 0;
+  view?.go(ui.parked, 17);
+}
+
 /** Says something in the conversation that is open. */
 function write(v) {
   const text = String(v || '').trim();
@@ -1723,6 +1776,7 @@ document.addEventListener('submit', async (e) => {
   if (what === 'claim') return claim();
   if (what === 'code') return look(ui.byLink ? val('#code') : ui.digits || '');
   if (what === 'emoji') { const v = val('#emojiText'); if (v && !/[\p{L}]/u.test(v)) ACT.emoji({ v, id: ui.emojiTo }, e.target); return; }
+  if (what === 'guard') { room().say({ t: 'guard', min: ui.guard, note: val('#guardNote') }); return e.target.closest('dialog').close(); }
   if (what === 'say') return ACT.say({ v: val('#sayText') }, e.target);
   if (what === 'chat') { const el = e.target.querySelector('#chatText'); if (write(el.value)) el.value = ''; return el.focus(); }
   if (what === 'rename') { if (val('#newName')) room().send({ t: 'rename', name: val('#newName') }); return e.target.closest('dialog').close(); }

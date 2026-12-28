@@ -502,7 +502,7 @@ export class Group extends DurableObject {
       id: m.id, admin: !!m.admin, mode: m.mode, resume: m.resume || 0, back: m.back || null,
       prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false, days: m.prefs.days || 0, buzz: m.prefs.buzz !== false, drive: !!m.prefs.drive, mutes: m.prefs.mutes || [] },
       watches: [...this.watches.values()].filter((w) => w.mid === m.id).map((w) => this.tellable(w)), watched: [...this.watches.values()].filter((w) => w.of === m.id).map((w) => this.tellable(w)),   // 0: not asked yet, so it is one day
-      ...(m.prefs.share?.until > Date.now() && { share: m.prefs.share.until }), ...(m.prefs.guard && { guard: m.prefs.guard }),
+      share: m.prefs.share?.until > Date.now() ? m.prefs.share.until : 0, guard: m.prefs.guard || null,
       ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, ...(m.ot && !m.line && { phone: { always: m.prefs.always === undefined ? null : !!m.prefs.always, exact: !m.prefs.vague, tuned: !!m.prefs.tuned } }), owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
       devices: [...this.sessions.values()].filter((s) => s.mid === m.id).length, chose: m.prefs.chose || 0,   // when they last said how they share
       sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [],   // where the SOS has rung, and who has really seen it
@@ -1527,7 +1527,7 @@ const ACTIONS = {
     g.once(m, n, () => {
       if (num(d.min, 5, 720)) {
         const until = written(d) + d.min * MIN, note = line(d.note, 80);
-        if (until <= now) return;                                          // written without a signal, and that was longer ago
+        if (until <= now) return g.tell(m.id, { t: 'done', n });           // written without a signal, and that was longer ago
         m.prefs.guard = { until, ...(note && { note }) };
         g.happen('guard', m, { until, ...(note && { note }), ...(n && { n }) });
       } else if (guard && num(d.more, 5, 120)) {
@@ -1537,7 +1537,7 @@ const ACTIONS = {
         delete m.prefs.guard;
         g.happen('fine', m, n ? { n } : {});
         if (guard.over) g.alert('fine', m, {});                            // they have been alarmed, so they have to hear this
-      } else return;
+      } else return g.tell(m.id, { t: 'done', n });
       g.save(m);
       g.retell(m);
     });

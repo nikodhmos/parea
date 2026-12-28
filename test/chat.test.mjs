@@ -177,6 +177,70 @@ test('a stop in the history becomes a place', need, async () => {
   assert.ok(await until(() => a.last('places')?.list.some((x) => x.name === 'Το σπίτι του' && Math.abs(x.lat - HOME[0]) < 2e-4)));
 });
 
+test('"keep an eye on me": started from the check-in, on both screens for as long as it lasts, and over with one tap', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  await a.close(); await b.close();
+  const pa = await open(net, { storage: seatOf(a) }), pb = await open(net, { storage: seatOf(b) });
+  const start = async () => { await pa.locator('[data-do=checkin]').click(); await pa.locator('dialog [data-do=guard]').click(); await pa.locator('dialog [data-do=guardFor][data-v="15"]').click(); await pa.locator('#guardNote').fill('γυρίζω με τα πόδια'); await pa.locator('dialog .main').click(); };
+  await start();
+  assert.ok(await has(pa, '#notes', /Αν δεν πατήσεις «Είμαι καλά» ως τις/), await pa.text('#notes'));
+  await pb.locator(`.person[data-id="${a.id}"]`).click();
+  assert.ok(await has(pb, '#panel', /Ζήτησε να έχετε τον νου σας ως τις \d\d:\d\d\. γυρίζω με τα πόδια/), await pb.text('#panel'));
+  await pa.locator('[data-do=guardOk]').click();
+  assert.ok(await until(async () => !/Είμαι καλά/.test(await pa.text('#notes'))));
+  assert.ok(await until(async () => !/νου σας/.test(await pb.text('#panel'))));
+  await start();
+  assert.ok(await has(pa, '#notes', /Αν δεν πατήσεις/));
+  await cloud.pass(16 * MIN);
+  assert.ok(await has(pb, '#notes', /Άννα: δεν είπε ότι είναι καλά/), await pb.text('#notes'));
+  assert.ok(await has(pa, '#notes', /ειδοποιήθηκαν οι φίλοι σου/));
+  await pa.locator('[data-do=guardOk]').click();
+  assert.ok(await until(async () => !/Άννα/.test(await pb.text('#notes'))), await pb.text('#notes'));
+  assert.deepEqual([pa.errors, pb.errors, (await pa.saved()).out], [[], [], {}]);
+});
+
+test('a link for somebody outside the group: made in two taps, opens without an app, and is dead as soon as it is stopped', need, async () => {
+  const { cloud, net } = await world(), [a] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(a) });
+  assert.ok(await until(() => a.sees(a).loc));
+  await p.locator('[data-do=checkin]').click(); await p.locator('dialog [data-do=liveLink]').click();
+  await p.locator('dialog [data-do=liveMake]').click();
+  assert.ok(await until(() => a.last('shared') || p.locator('dialog [data-do=liveCopy]').count()));
+  assert.ok(await has(p, '#notes', /Όποιος έχει το link σε βλέπει ως τις/));
+  await p.evaluate(() => { navigator.clipboard.writeText = (x) => { window.__copied = x; return Promise.resolve(); }; });
+  await p.locator('dialog [data-do=liveCopy]').click();
+  const url = await until(() => p.evaluate(() => window.__copied));
+  const guest = await open(net, { path: url.replace(/^https:\/\/[^/]+/, ''), at: null });
+  assert.ok(await has(guest, '#panel', /Άννα[\s\S]*Λήγει στις\s*\d\d:\d\d[\s\S]*Οδηγίες/), await guest.text('#panel'));
+  assert.doesNotMatch(await guest.text('body'), /Νίκος/);
+  await p.locator('dialog [data-do=close]').click();
+  await p.locator('#notes [data-do=liveStop]').click();
+  assert.ok(await has(guest, '#panel', /έληξε/, 15e3), await guest.text('#panel'));
+  assert.deepEqual([p.errors, guest.errors], [[], []]);
+});
+
+test('where I parked: the end of the last trip by car, and not where I have walked to since', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος'), P = [HOME[0] + 0.03, HOME[1]], W = [P[0], P[1] + 0.006];
+  for (let i = 0; i < 6; i++) { await b.say('loc', at(...HOME, { spd: 0 })); await cloud.pass(MIN); }
+  await stroll(cloud, b, HOME, P, 50);
+  for (let i = 0; i < 4; i++) { await b.say('loc', at(...P, { spd: 0 })); await cloud.pass(MIN); }
+  await stroll(cloud, b, P, W, 5);
+  for (let i = 0; i < 6; i++) { await b.say('loc', at(...W, { spd: 0 })); await cloud.pass(MIN); }
+  await b.close();
+  const p = await open(net, { storage: seatOf(b), at: W, native: { v: 7, crash: false } });
+  await p.locator('.self .hit').click();
+  await p.locator('[data-do=parked]').click();
+  assert.ok(await has(p, '#panel .card', /Πάρκαρες στις \d\d:\d\d/), await p.text('#panel'));
+  const to = await p.locator('#panel .card a').getAttribute('href');
+  const [lat, lon] = (to || '').split('destination=')[1].split(',').map(Number);
+  assert.ok(Math.abs(lat - P[0]) < 3e-4 && Math.abs(lon - P[1]) < 3e-4, to);
+  await p.evaluate(() => nativeBack());
+  await p.locator('[data-do=settings]').click();
+  await p.locator('dialog [data-do=crash]').click();
+  assert.deepEqual(await p.evaluate(() => __said.find((s) => s[0] === 'crash')), ['crash', true]);
+  assert.deepEqual(p.errors, []);
+});
+
 // ───────── without a screen ─────────
 
 /** A map tile with nothing but towns in it, as the map service makes them. */

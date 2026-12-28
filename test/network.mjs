@@ -8,7 +8,7 @@ import { clock } from './cloud.mjs';
 
 const TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive' };
 function file(dir, req, res, other) {
-  const url = req.url.split('?')[0], path = join(dir, decodeURIComponent(url).replace(/\/$/, '/index.html'));
+  const url = req.url.split('?')[0], path = join(dir, decodeURIComponent(url).replace(/\/$/, '/index.html').replace(/^\/live$/, '/live.html'));   // as Cloudflare does
   if (!path.startsWith(dir) || !existsSync(path)) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'Content-Type': TYPE[extname(path)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
   return res.end(other?.[url] ? other[url](readFileSync(path, 'utf8')) : readFileSync(path));

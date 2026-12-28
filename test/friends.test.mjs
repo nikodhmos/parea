@@ -223,7 +223,7 @@ test('"keep an eye on me": all is well in time and nobody is bothered; no word, 
   assert.equal(nikos.log.filter((d) => d.t === 'event' && d.e.type === 'fine').length, 1);
   // Written without a signal, and by now it would have been over.
   await anna.say('guard', { min: 15, n: 'g6', age: 40 * MIN });
-  assert.equal(anna.me.guard, undefined);
+  assert.equal(anna.me.guard, null);
 });
 
 test('a link for somebody outside the group: one person, nothing about the others, and it ends by itself or at once', async () => {
@@ -235,7 +235,7 @@ test('a link for somebody outside the group: one person, nothing about the other
   const seen = await see(url);
   assert.deepEqual([seen.name, seen.until, seen.loc.lat, seen.loc.bat], ['Άννα', until, HOME[0], null]);
   assert.ok(!JSON.stringify(seen).includes('Νίκος') && !JSON.stringify(seen).includes(nikos.id) && !JSON.stringify(seen).includes(anna.id));
-  assert.ok(!nikos.log.some((d) => JSON.stringify(d).includes('"share"')), 'nor does the group hear of it');
+  assert.ok(!nikos.log.some((d) => JSON.stringify(d).includes(String(until))), 'nor does the group hear of it');
   assert.equal((await see(url.slice(0, -1) + (url.endsWith('x') ? 'y' : 'x'))).error, 'over');
   await anna.say('mode', { mode: 'approx' });
   assert.ok(Math.abs((await see(url)).loc.lat - HOME[0]) > 1e-4 || (await see(url)).loc.acc === 1000, 'as rough as for friends');
@@ -243,7 +243,7 @@ test('a link for somebody outside the group: one person, nothing about the other
   assert.equal((await see(url)).loc, null);
   await anna.say('mode', { mode: 'precise' });
   await cloud.pass(61 * MIN);
-  assert.deepEqual([(await see(url)).error, anna.me.share], ['over', undefined]);
+  assert.deepEqual([(await see(url)).error, anna.me.share], ['over', 0]);
   await anna.say('share', { min: 60 });
   const again = anna.last('shared').url;
   assert.notEqual(again, url);

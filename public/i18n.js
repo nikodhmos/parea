@@ -134,6 +134,15 @@ const EN = {
   // driving
   drive: 'Driving', drTitle: 'Driving, last 7 days', drPref: 'Driving report', drPrefWhy: 'In a car your phone measures speed, hard braking, fast starts and whether it is in your hand. The group sees it.',
   drTrips: 'Trips', drKm: 'Distance', drTop: 'Top speed', drBrakes: 'Hard braking', drJumps: 'Fast starts', drFast: 'Over 130 km/h', drHand: 'Phone in hand', drNone: 'No trips by car in the last 7 days.', drNote: 'Measured by the phone. It can’t tell who is at the wheel: it may have been a passenger.', drTrip: '{d}, up to {s}',
+  // "keep an eye on me", a link for somebody outside the group, where the car is, and a crash
+  guard: 'Keep an eye on me', guardWhy: 'If you don’t say that all is well in time, your friends are told and see where you are.', guardNote: 'What for (optional)', guardHint: 'e.g. walking home', guardStart: 'Start',
+  guardOn: 'If you don’t press “I’m OK” by {t}, your friends are told.', guardMore: '+15 min', guardOver: 'You didn’t answer by {t}, and your friends were told.', guardOf: 'Asked you to keep an eye out until {t}.', guardGone: '{n} didn’t say that all is well by {t}',
+  evGuard: '{n} asked you to keep an eye out until {t}', evGuardMine: 'You asked your friends to keep an eye out until {t}', evFine: '{n} said that all is well', evUnsafe: '{n} didn’t say that all is well by {t}', evLanded: '{n} has landed, about {k} km away',
+  m15: '15 min', m30: '30 min', h1: '1 hour', h2: '2 hours', h8: '8 hours', forLong: 'For how long',
+  live2: 'Show somebody else where I am', live2Why: 'A link for somebody who isn’t in the group. It shows only you, for as long as you choose, and needs no app.', liveMake: 'Make the link', liveOn: 'Whoever has the link sees you until {t}.', liveStop: 'Stop', liveText: 'See where I am, until {t}:', liveGone: 'The link no longer works.',
+  lvEnds: 'Ends at', lvOver: 'This link has ended. Ask for a new one.', lvPaused: '{n} has paused sharing for now.', lvNone: 'There is no position yet.', lvAsk: 'What is Parea?',
+  park: 'Where I parked', parkNone: 'There is no trip by car in your history.', parkOff: 'Your history is switched off, so this isn’t known.', parkOn: 'You are still on the way.', parkAt: 'Parked at {t}', car: 'Car',
+  crash: 'Crash detection (trial)', crashWhy: 'After a hard impact and a stop in a car, this phone sounds for 60 seconds. If you don’t press “I’m OK”, an SOS goes to your friends, and to nobody else. It hasn’t been tried in a real crash, so don’t rely on it.', sosCrash: 'Their phone felt a hard crash in a car, and nobody answered.',
   // history
   steps: 'about {n} steps', savePlace: 'Save as a place',
 };
@@ -246,6 +255,14 @@ const EL = {
   evLate: '{n}: δεν έφτασε ως τις {t} ({p})', evLateMe: 'Δεν ήσουν εκεί ως τις {t} ({p}). Ειδοποιήθηκε: {n}', evStill: '{n}: χωρίς κίνηση για {h} ώρες', evStillMe: 'Δεν κουνήθηκες για {h} ώρες. Ειδοποιήθηκε: {n}',
   drive: 'Οδήγηση', drTitle: 'Οδήγηση, τελευταίες 7 ημέρες', drPref: 'Αναφορά οδήγησης', drPrefWhy: 'Στο αμάξι το κινητό σου μετράει ταχύτητα, απότομα φρένα και γκάζια, και αν το κρατάς στο χέρι. Τα βλέπει η παρέα.',
   drTrips: 'Διαδρομές', drKm: 'Απόσταση', drTop: 'Μέγιστη ταχύτητα', drBrakes: 'Απότομα φρένα', drJumps: 'Απότομα γκάζια', drFast: 'Πάνω από 130 χλμ/ώ', drHand: 'Κινητό στο χέρι', drNone: 'Καμία διαδρομή με αμάξι τις τελευταίες 7 ημέρες.', drNote: 'Το μετράει το κινητό. Δεν ξέρει ποιος οδηγεί: μπορεί να ήταν συνοδηγός.', drTrip: '{d}, έως {s}',
+  guard: 'Έχετε τον νου σας', guardWhy: 'Αν δεν πεις ως τότε ότι είσαι καλά, ειδοποιούνται οι φίλοι σου και βλέπουν πού είσαι.', guardNote: 'Για ποιο λόγο (προαιρετικά)', guardHint: 'π.χ. γυρίζω σπίτι με τα πόδια', guardStart: 'Ξεκίνα',
+  guardOn: 'Αν δεν πατήσεις «Είμαι καλά» ως τις {t}, ειδοποιούνται οι φίλοι σου.', guardMore: '+15 λεπτά', guardOver: 'Δεν απάντησες ως τις {t} και ειδοποιήθηκαν οι φίλοι σου.', guardOf: 'Ζήτησε να έχετε τον νου σας ως τις {t}.', guardGone: '{n}: δεν είπε ότι είναι καλά ως τις {t}',
+  evGuard: '{n}: ζήτησε να έχετε τον νου σας ως τις {t}', evGuardMine: 'Ζήτησες να έχουν τον νου τους ως τις {t}', evFine: '{n}: είπε ότι είναι καλά', evUnsafe: '{n}: δεν είπε ότι είναι καλά ως τις {t}', evLanded: '{n}: προσγειώθηκε, περίπου {k} χλμ. μακριά',
+  m15: '15 λεπτά', m30: '30 λεπτά', h1: '1 ώρα', h2: '2 ώρες', h8: '8 ώρες', forLong: 'Για πόση ώρα',
+  live2: 'Δείξε πού είμαι σε κάποιον άλλον', live2Why: 'Ένα link για κάποιον που δεν είναι στην παρέα. Δείχνει μόνο εσένα, για όση ώρα θες, και δεν χρειάζεται εφαρμογή.', liveMake: 'Φτιάξε το link', liveOn: 'Όποιος έχει το link σε βλέπει ως τις {t}.', liveStop: 'Σταμάτα', liveText: 'Δες πού είμαι, ως τις {t}:', liveGone: 'Το link δεν δουλεύει πια.',
+  lvEnds: 'Λήγει στις', lvOver: 'Αυτό το link έληξε. Ζήτα καινούργιο.', lvPaused: '{n}: έχει κάνει παύση στη θέση.', lvNone: 'Δεν υπάρχει ακόμα θέση.', lvAsk: 'Τι είναι το Parea;',
+  park: 'Πού πάρκαρα', parkNone: 'Δεν υπάρχει διαδρομή με αμάξι στο ιστορικό σου.', parkOff: 'Το ιστορικό σου είναι κλειστό, οπότε δεν το ξέρω.', parkOn: 'Είσαι ακόμα στον δρόμο.', parkAt: 'Πάρκαρες στις {t}', car: 'Αμάξι',
+  crash: 'Ανίχνευση ατυχήματος (δοκιμαστικό)', crashWhy: 'Αν στο αμάξι γίνει δυνατό χτύπημα και σταματήσεις, το κινητό χτυπάει 60 δευτερόλεπτα. Αν δεν πατήσεις «Είμαι καλά», φεύγει SOS στους φίλους σου, και πουθενά αλλού. Δεν έχει δοκιμαστεί σε αληθινό ατύχημα, οπότε μη βασίζεσαι σε αυτό.', sosCrash: 'Το κινητό ένιωσε δυνατή σύγκρουση στο αμάξι και δεν απάντησε κανείς.',
   steps: 'περίπου {n} βήματα', savePlace: 'Αποθήκευση ως μέρος',
 };
 

@@ -154,6 +154,7 @@ export function demoRoom(on) {
           write('me', d.text, d.to);
           setTimeout(() => write(d.to || 'm2', (el ? ['Έγινε 👍', 'Τέλεια!', 'Σε πέντε λεπτά', '😂'] : ['Sure 👍', 'Great!', 'In five minutes', '😂'])[next % 4], d.to && 'me'), 1700);
         },
+        guard: () => { const until = d.min ? Date.now() + d.min * M : (me.guard?.until || Date.now()) + (d.more || 0) * M; me.guard = d.on === false ? undefined : { until, ...(d.note && { note: d.note }) }; on({ t: 'me', me: { ...me, guard: me.guard } }); say(me.guard ? 'guard' : 'fine', 'me', { until }); },
         buzz: () => on({ t: 'buzzed', to: d.to, ok: true, why: '' }),
         mute: () => { me.prefs.mutes = me.prefs.mutes.filter((x) => x !== d.of); if (d.on) me.prefs.mutes.push(d.of); tellMe(); },
         watch: () => { me.watches = [...me.watches, { id: 'w' + ++next, by: 'me', byName: N.me, of: d.of, name: nameOf(d.of), kind: d.kind, ...(d.kind === 'late' ? { placeName: places.find((p) => p.id === d.place)?.name, time: d.time, at: d.at, days: d.days } : { hours: d.hours }) }]; tellMe(); },

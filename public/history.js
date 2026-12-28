@@ -51,7 +51,7 @@ export function lines(list, on) {
     const span = s.open ? t('since', { t: clock(s.start) }) : `${clock(s.start)}–${clock(s.end)}`, long = lasted(s.end - s.start), cls = i === on ? ' on' : '';
     if (s.kind === 'gap') return html`<li class="gap" data-k="${i}"><p>${t('gap')}</p><time>${long}</time></li>`;
     if (s.kind === 'trip') return html`<li class="trip${cls}" data-k="${i}"><button data-do="stopAt" data-i="${i}"><p>${s.mv && icon(s.mv)}${t(HOW[s.mv] || 'trip', { d: far(s.m) })}${s.top > 4.2 && html`<span>, ${t('top', { s: fast(s.top) })}</span>`}${(s.mv === 'walk' || s.mv === 'run') && s.m >= 100 && html`<small>${t('steps', { n: paces(s) })}</small>`}</p><time>${long}</time></button></li>`;
-    return html`<li class="stop${cls}" data-k="${i}"><button data-do="stopAt" data-i="${i}"><p>${s.name ? (s.near ? t('near', { s: s.name }) : s.name) : t(s.open ? 'stopNow' : 'stop')}<small>${span}</small></p><time>${long}</time></button>${i === on && !s.place && html`<button class="btn" data-do="saveStop" data-i="${i}">${icon('plus')}${t('savePlace')}</button>`}</li>`;
+    return html`<li class="stop${cls}" data-k="${i}"><button data-do="stopAt" data-i="${i}"><p>${s.name ? (s.near ? t('near', { s: s.name }) : s.name) : t(s.open ? 'stopNow' : 'stop')}<small>${span}</small></p><time>${long}</time></button>${i === on && html`<div class="acts"><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}">${icon('go')}${t('directions')}</a>${!s.place && html`<button class="btn" data-do="saveStop" data-i="${i}">${icon('plus')}${t('savePlace')}</button>`}</div>`}</li>`;
   })}</ol>`;
 }
 

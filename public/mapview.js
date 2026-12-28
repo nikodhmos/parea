@@ -99,9 +99,9 @@ export class MapView {
     this.map.setPadding(pad);
   }
 
-  update({ people, places, sel, route, draft, edges }) {
+  update({ people, places, sel, route, draft, edges, park }) {
     const now = performance.now();
-    this.beyond = !!edges;
+    this.beyond = !!edges; this.park = park;
     this.places = places; this.sel = sel; this.route = route; this.draft = draft;
     this.people = people.filter((p) => p.lat != null);
     const alive = new Set(this.people.map((p) => p.id));
@@ -178,6 +178,7 @@ export class MapView {
       this.mark('pl:' + p.id, p, wide ? 'pl' : 'pl dot', () => html`${icon(p.icon)}<span>${p.name}</span>`, p.name, () => this.on.place(p.id), 1);
       seen.add('pl:' + p.id);
     }
+    if (this.park) { this.mark('pl:park', this.park, 'pl', () => html`${icon('park')}<span>${t('car')}</span>`, t('park'), () => {}, 3); seen.add('pl:park'); }
     for (const g of groups) {
       if (g.of.length === 1) {
         const p = g.of[0];

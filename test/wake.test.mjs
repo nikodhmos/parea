@@ -191,3 +191,24 @@ test('an iPhone, a browser and an open page: the sender is told that this is not
   assert.deepEqual(anna.last('reach').soft, { [nikos.id]: ['web'], [maria.id]: ['ios'], [kostas.id]: ['page'] });
   assert.deepEqual(anna.last('reach').list, []);
 });
+
+test('old and new versions in one group: an SOS, a test and "is OK" reach each of them once, and nobody gets what they wouldn\'t understand', async () => {
+  const cloud = new Cloud(), all = await crew(cloud, 'Άννα', 'v1', 'v3', 'v4', 'v6', 'v7', 'iPhone'), [anna, v1, v3, v4, v6, v7, iphone] = all;
+  for (const [p, v] of [[v3, 3], [v4, 4], [v6, 6], [v7, 7]]) { await p.link(); await p.listen(v); await p.close(); }
+  await v1.link(); await v1.listen(1); await v1.close();
+  await v7.report({ _type: 'token', token: TOKEN });
+  cloud.google.set(TOKEN, () => {});
+  await iphone.subscribe(); await iphone.close();
+  await anna.say('drill');
+  await cloud.pass(3 * MIN);
+  await anna.say('sos', { on: true, loc: at(...HOME) });
+  for (const p of [v1, v3, v4, v6, v7]) await p.report({ _type: 'got', of: anna.id });
+  await cloud.pass(20e3);
+  await anna.say('sos', { on: false });
+  for (const p of [v1, v3, v4, v6, v7]) {
+    const kinds = p.heard.map((d) => d.type).filter((k) => k !== 'watch' && k !== 'mine');
+    assert.deepEqual(kinds, [...(p === v7 ? ['key'] : []), 'drill', 'sos', 'safe'], p.seat.name);
+  }
+  assert.deepEqual(iphone.pushed.map((x) => x.type).filter((k, i, l) => k !== l[i - 1]), ['drill', 'sos', 'safe']);
+  assert.ok(cloud.wakes.every((w) => w.token === TOKEN));
+});

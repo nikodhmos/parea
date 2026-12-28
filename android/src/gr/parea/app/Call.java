@@ -60,11 +60,11 @@ final class Call {
     /** Counts down first, so it never goes out by accident. */
     static void arm(Context c, int seconds) { begin(c, COUNTING, seconds, null, System.currentTimeMillis(), true); }
 
-    /** That may have been a crash. Whoever is all right has a minute to say so; if nobody does, it is an SOS. */
+    /** That may have been a crash. Whoever is all right has half a minute to say so; if nobody does, it is an SOS. */
     static void crash(Context c) {
         if (state != OFF) return;
         crash = true;
-        begin(c, COUNTING, 60, null, System.currentTimeMillis(), true);
+        begin(c, COUNTING, 30, null, System.currentTimeMillis(), true);
         Siren.ask(c);
     }
 

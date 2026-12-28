@@ -289,7 +289,7 @@ test('an answer written in the notice arrives like any other message, and an SOS
   await nikos.report({ _type: 'chat', text: 'έρχομαι', to: anna.id, n: 'r1', age: 3 }); await nikos.report({ _type: 'chat', text: 'έρχομαι', to: anna.id, n: 'r1', age: 9 });
   assert.deepEqual(anna.heard.filter((d) => d.type === 'chat').map((d) => [d.title, d.body]), [['Νίκος', 'έρχομαι']]);
   await nikos.report({ _type: 'sos', on: true, crash: 1, lat: HOME[0], lon: HOME[1], acc: 9, tst: clock() / 1000 });
-  assert.match(anna.heard.filter((d) => d.type === 'sos').at(-1).body, /σύγκρουση/);
+  assert.match(anna.heard.filter((d) => d.type === 'sos').at(-1).body, /Πιθανό τρακάρισμα/);
   await anna.open();
   assert.equal(anna.sees(nikos).crash, 1);
   await nikos.report({ _type: 'sos', on: false });

@@ -46,8 +46,8 @@
     <string name="answer">Απάντηση</string>
     <string name="me">Εσύ: %1$s</string>
     <string name="found">Το βρήκα</string>
-    <string name="crash_count">Έγινε ατύχημα; SOS σε %1$d…</string>
-    <string name="crash_why">Πάτα «Είμαι καλά» αν όλα πάνε καλά. Αλλιώς οι φίλοι σου θα δουν πού είσαι.</string>
+    <string name="crash_count">Είσαι καλά; SOS σε %1$d…</string>
+    <string name="crash_why">Το κινητό ένιωσε δυνατό χτύπημα. Πάτα «Είμαι καλά», αλλιώς φεύγει SOS στους φίλους σου.</string>
     <string name="sounding">Χτυπάει ένα SOS από φίλο</string>
     <string name="mute">Ένα SOS από φίλο δεν ακούγεται εδώ</string>
     <string name="mute_dnd">Το «Μην ενοχλείτε» είναι ανοιχτό πάνω από μία ώρα. Μέχρι να το κλείσεις, ένα SOS βγάζει μόνο ειδοποίηση.</string>

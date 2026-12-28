@@ -1179,10 +1179,10 @@ async function knock(g, after, { on = 'on' } = {}) {
 
 test('what may have been a crash: the phone asks, loudly and also on silent, and "I\'m OK" is the end of it', need, async () => {
   const { anna, nikos, p } = await knock(9, [[3, 0], [20, 0]]);
-  assert.match(p.seen(/^NOTIFY mine/)[0] || '', /Έγινε ατύχημα; SOS σε \d+….*FULLSCREEN/);
+  assert.match(p.seen(/^NOTIFY mine/)[0] || '', /Είσαι καλά; SOS σε \d+….*FULLSCREEN/);
   assert.deepEqual([p.seen(/^SOUND/), p.seen(/^SIREN/)[0]], [['SOUND ring'], 'SIREN loop volume=15']);
   await p.do('full mine:3');
-  assert.match(await p.ask('screen', /^SCREEN/), /Έγινε ατύχημα.*Είμαι καλά/);
+  assert.match(await p.ask('screen', /^SCREEN/), /Είσαι καλά.*Είμαι καλά/);
   await p.do('tap 2');
   await p.pass(3 * MIN);
   assert.equal(p.seen(/^SIREN/).at(-1), 'SIREN off');
@@ -1191,9 +1191,9 @@ test('what may have been a crash: the phone asks, loudly and also on silent, and
 
 test('nobody answers after a crash: an SOS that says what has happened', need, async () => {
   const { anna, nikos, p } = await knock(9, [[3, 0], [20, 0]]);
-  await p.pass(40e3, 1000);
-  assert.ok(!anna.sees(nikos).sos, 'a minute is a minute');
-  await p.pass(30e3, 1000);
+  await p.pass(15e3, 1000);
+  assert.ok(!anna.sees(nikos).sos, 'half a minute is half a minute');
+  await p.pass(20e3, 1000);
   assert.ok(anna.sees(nikos).sos);
   assert.equal(anna.sees(nikos).crash, 1);
   assert.equal(p.seen(/^SIREN/).at(-1), 'SIREN off');

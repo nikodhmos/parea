@@ -383,6 +383,48 @@ test('a message from Google that has nothing behind it: nothing happens', need, 
   assert.equal(p.seen(/^SIREN|^NOTIFY|CRASH/, n).length, 0);
 });
 
+test('an SOS from a second group, while the lines to both are dead: it sounds, and each group hears only its own', need, async () => {
+  const { cloud, anna, nikos, net, p } = await pocket(), [kostas, same] = await crew(cloud, 'Κώστας', 'Νίκος');
+  await same.link();
+  await same.close();
+  await p.share({ url: nikos.url }, { url: same.url });
+  await p.hears();
+  await p.pass(3 * SEC, SEC);
+  await p.do('doze on');
+  net.swallow();
+  await p.pass(MIN);
+  const t0 = clock(), n = p.mark();
+  await kostas.say('sos', { on: true, loc: at(...HOME) });
+  await p.pass(12 * SEC, SEC);
+  assert.ok(sounded(p, n)[0]?.[0] - t0 < 10e3);
+  assert.match(p.seen(/^NOTIFY sos-/, n)[0], /SOS · Κώστας/);
+  assert.deepEqual([kostas.me.rang, anna.me.rang], [[same.id], []]);
+  await p.do('doze off');
+  await anna.say('sos', { on: true, loc: at(...HOME) });                   // and the first group as well, at the same time
+  await p.pass(12 * SEC, SEC);
+  await p.do(`press sos-${kostas.id}:2|Σταμάτα τον ήχο`);
+  assert.ok(sounds(p), 'Anna\'s hasn\'t been seen');
+  await p.do(`press sos-${anna.id}:2|Σταμάτα τον ήχο`);
+  assert.ok(!sounds(p));
+  await p.pass(5 * SEC, SEC);
+  assert.deepEqual([kostas.me.saw, anna.me.saw], [[same.id], [nikos.id]]);
+});
+
+test('Wi-Fi gives way to mobile data while an SOS sounds: it goes on, and "seen" still gets through', need, async () => {
+  const { anna, nikos, net, p, tag, sos } = await pocket();
+  await p.do('wifi on');
+  await sos();
+  await p.pass(5 * SEC, SEC);
+  net.lose();                                                              // the old connection is gone with the wifi
+  await p.do('wifi off');
+  await p.pass(10 * SEC, SEC);
+  assert.ok(sounds(p));
+  assert.equal(p.seen(/^SIREN loop/).length, 1);
+  await p.do(`press ${tag}:2|Σταμάτα τον ήχο`);
+  await p.pass(10 * SEC, SEC);
+  assert.deepEqual(anna.me.saw, [nikos.id]);
+});
+
 // ───────────── only for an SOS ─────────────
 
 test('somebody who doesn\'t share in the background: an SOS sounds there all the same, and nothing else happens', need, async () => {

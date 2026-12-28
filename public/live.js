@@ -20,6 +20,7 @@ function draw() {
     return patch($('#panel'), html`<h2>Parea</h2><p>${t('lvOver')}</p><a class="brand" href="/">${t('lvAsk')}</a>`);
   }
   if (!seen) return patch($('#panel'), html`<p>${t('connecting')}</p>`);
+  document.body.dataset.me = seen.color;
   const move = l?.mv && now() - l.ts < 9e4 ? t(MOVES[l.mv], { s: fast(l.spd || 0) }) : '';
   patch($('#panel'), html`<div class="who">${face(seen, 'mid')}<div><h2>${name}</h2><p class="sub">${!l ? (seen.mode === 'paused' ? t('lvPaused', { n: name }) : t('lvNone')) : seen.fake ? t('byHand') : `${move ? `${move} · ` : ''}${since(l.ts, now())}`}</p></div></div>
     <dl class="facts"><div><dt>${t('lvEnds')}</dt><dd>${clock(until)}</dd></div>${l && html`<div><dt>${t('accuracy')}</dt><dd>±${far(l.acc, 5)}</dd></div>`}</dl>

@@ -183,14 +183,14 @@ test('"keep an eye on me": started from the check-in, on both screens for as lon
   const pa = await open(net, { storage: seatOf(a) }), pb = await open(net, { storage: seatOf(b) });
   const start = async () => { await pa.locator('[data-do=checkin]').click(); await pa.locator('dialog [data-do=guard]').click(); await pa.locator('dialog [data-do=guardFor][data-v="15"]').click(); await pa.locator('#guardNote').fill('γυρίζω με τα πόδια'); await pa.locator('dialog .main').click(); };
   await start();
-  assert.ok(await has(pa, '#notes', /Αν δεν πατήσεις «Είμαι καλά» ως τις/), await pa.text('#notes'));
+  assert.ok(await has(pa, '#notes', /Πες ότι είσαι καλά ως τις/), await pa.text('#notes'));
   await pb.locator(`.person[data-id="${a.id}"]`).click();
   assert.ok(await has(pb, '#panel', /Ζήτησε να έχετε τον νου σας ως τις \d\d:\d\d\. γυρίζω με τα πόδια/), await pb.text('#panel'));
   await pa.locator('[data-do=guardOk]').click();
   assert.ok(await until(async () => !/Είμαι καλά/.test(await pa.text('#notes'))));
   assert.ok(await until(async () => !/νου σας/.test(await pb.text('#panel'))));
   await start();
-  assert.ok(await has(pa, '#notes', /Αν δεν πατήσεις/));
+  assert.ok(await has(pa, '#notes', /Πες ότι είσαι καλά/));
   await cloud.pass(16 * MIN);
   assert.ok(await has(pb, '#notes', /Άννα: δεν είπε ότι είναι καλά/), await pb.text('#notes'));
   assert.ok(await has(pa, '#notes', /ειδοποιήθηκαν οι φίλοι σου/));

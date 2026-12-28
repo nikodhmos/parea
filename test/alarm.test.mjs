@@ -30,7 +30,7 @@ const volume = async (p) => +(await p.ask('volume', /^VOLUME/)).split(' ')[1];
 function sounded(p, from = 0) {
   const all = [];
   for (const l of p.log.slice(from)) {
-    const on = l.match(/^SIREN loop .*at=(\d+)/), off = l.match(/^SIREN off at=(\d+)/);
+    const on = l.match(/^HEARD loop from=(\d+)/), off = l.match(/^HEARD to=(\d+)/);
     if (on) all.push([+on[1]]); else if (off && all.length && all.at(-1).length === 1) all.at(-1).push(+off[1]);
   }
   return all;
@@ -271,7 +271,7 @@ test('nobody looks at it, with a connection: five minutes without a gap, then ag
 // ───────────── headphones, music, a phone call ─────────────
 
 test('headphones: out of the phone\'s own speaker, or more softly on a phone that can\'t choose', need, async () => {
-  for (const [sdk, how] of [[34, / out=2 /], [26, / soft /]]) {
+  for (const [sdk, how] of [[34, / out=2$/], [26, / soft$/]]) {
     const { p, sos } = await pocket({ sdk });
     await p.do('out 1 2 8');
     await sos();
@@ -305,6 +305,14 @@ test('during a phone call: no noise in somebody\'s ear, but it shakes and shows.
   assert.deepEqual(anna.me.rang, [nikos.id], 'a phone in somebody\'s hand that shakes: they notice');
   await p.do('talk 0');
   await p.pass(1100, 1100);
+  assert.ok(sounds(p));
+});
+
+test('a call on the loudspeaker, or a voice chat during a game: nobody has it at their ear, so it sounds', need, async () => {
+  const { p, sos } = await pocket();
+  await p.do('talk -3');
+  await sos();
+  await p.pass(2 * SEC, SEC);
   assert.ok(sounds(p));
 });
 
@@ -422,4 +430,54 @@ test('the phone says what could get in the way of an SOS: battery limits, the fu
   await anna.say('reach');
   const r = anna.last('reach');
   assert.deepEqual([r.list.find((x) => x.id === nikos.id)?.why, r.soft[nikos.id]], ['dnd', ['full']]);
+});
+
+test('trying it out on one\'s own phone: like the real thing, also on silent, for a minute or until it is stopped', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await nikos.open();
+  await p.do('volume 0');
+  await nikos.say('trial');
+  await p.pass(12 * SEC, SEC);
+  assert.ok(sounds(p));
+  assert.equal(await volume(p), 15);
+  assert.match(p.seen(/^NOTIFY trial-/)[0], /Έτσι χτυπάει ένα SOS εδώ.*Σταμάτα τον ήχο.*FULLSCREEN/);
+  assert.equal(typeof nikos.last('trial').rang, 'number', 'the page hears that it rang');
+  await p.pass(65 * SEC, 5 * SEC);
+  assert.ok(!sounds(p));
+  assert.equal(await volume(p), 0);
+  await nikos.say('trial');
+  await p.pass(12 * SEC, SEC);
+  assert.ok(sounds(p));
+  await p.do(`press trial-${nikos.id}:2|Σταμάτα τον ήχο`);
+  const n = p.mark();
+  await p.pass(3 * MIN);
+  assert.equal(sounded(p, n).length, 0);
+  assert.ok(!anna.me.sos && !anna.sees(nikos).sos);
+});
+
+test('our own page showed it, and is put away while it still sounds: the notice is there again', need, async () => {
+  const { p, tag, sos } = await pocket();
+  await p.do('front true');
+  await sos();
+  await p.do(`shows ${tag}`);
+  await p.pass(5 * SEC, SEC);
+  assert.equal(p.seen(new RegExp(`^NOTIFY ${tag}`)).length, 0);
+  await p.do('left');
+  assert.match(p.seen(new RegExp(`^NOTIFY ${tag}`))[0], /Σταμάτα τον ήχο.*FULLSCREEN/);
+  assert.ok(sounds(p));
+});
+
+test('an SOS couldn\'t be heard here for more than an hour: whoever carries the phone is told, quietly and once', need, async () => {
+  const { p } = await pocket();
+  await p.do('dnd on');
+  await p.pass(50 * MIN, 5 * MIN);
+  assert.equal(p.seen(/δεν ακούγεται εδώ/).length, 0);
+  await p.pass(25 * MIN, 5 * MIN);
+  assert.equal(p.seen(/^NOTIFY null \[share\] Ένα SOS από φίλο δεν ακούγεται εδώ/).length, 1);
+  await p.pass(6 * 60 * MIN, 10 * MIN);
+  await p.do('dnd off');
+  await p.pass(5 * MIN);
+  await p.do('dnd on');
+  await p.pass(3 * 60 * MIN, 10 * MIN);
+  assert.equal(p.seen(/^NOTIFY null \[share\] Ένα SOS/).length, 1, 'some switch it on every night: once is enough');
 });

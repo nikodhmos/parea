@@ -116,9 +116,18 @@ final class Store {
         try { return (Boolean) NotificationManager.class.getMethod("canUseFullScreenIntent").invoke(c.getSystemService(Context.NOTIFICATION_SERVICE)); } catch (Exception e) { return true; }
     }
 
+    /** Is it an hour now since an SOS could last be heard here? Then whoever carries the phone is told, once. Not again before a month has passed: some switch "Do not disturb" on every night. */
+    static void mute(Context c, boolean now) {
+        SharedPreferences p = box(c);
+        long since = p.getLong("mute", 0), t = System.currentTimeMillis(), hour = 3600000;
+        if (!now || since > t) { if (since != 0) { p.edit().putLong("mute", 0).apply(); Note.manager(c).cancel(5); } return; }
+        if (since == 0) p.edit().putLong("mute", t).apply();
+        else if (t - since > hour && Math.abs(t - p.getLong("muteTold", 0)) > 30 * 24 * hour) { p.edit().putLong("muteTold", t).apply(); Note.mute(c); }
+    }
+
     /** What could get in the way of an SOS here, for whoever sends one. */
     static String lack(Context c) {
-        String s = (Siren.unwanted(c) ? ",dnd" : "") + (unlimited(c) ? "" : ",battery") + (full(c) ? "" : ",full");
+        String s = (Siren.unwanted(c) ? ",dnd" : "") + (unlimited(c) && !limited(c) ? "" : ",battery") + (full(c) ? "" : ",full");
         return s.length() == 0 ? s : s.substring(1);
     }
 

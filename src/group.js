@@ -25,6 +25,7 @@ const ROWS = 90e3;               // Cloudflare writes 100,000 rows a day for not
 const DWELL = 2 * MIN;           // in a place, or away from it, for this long: then friends are told
 const MAX_MEMBERS = 30, MAX_PLACES = 40, MAX_WATCHES = 12;
 const KEEP_DRIVES = 14 * DAY;
+const LOUD = ['sos', 'drill', 'buzz', 'trial'];   // these make a phone sound, whatever it is set to
 const AGAIN = 5e3;               // an SOS goes out again to whoever has not answered by then
 
 const TABLES = `
@@ -896,7 +897,7 @@ export class Group extends DurableObject {
     return {
       ...words(to.lang, type, from.name, type === 'chat' ? { ...data, group: this.meta.name } : type === 'sos' ? { ...data, crash: from.undo?.crash } : data), type: kind, ts: type === 'sos' ? from.sos : data.at || Date.now(),
       tag: type === 'chat' ? `chat-${data.to ? from.id : this.meta.gid}` : `${kind}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}${type === 'chat' ? `&c=${data.to ? from.id : 'all'}` : ''}`,
-      ...((type === 'sos' || type === 'drill') && { of: from.id }), ...(data.id && { id: data.id }),   // two messages in the same moment are still two
+      ...(['sos', 'drill', 'trial'].includes(type) && { of: from.id }), ...(data.id && { id: data.id }),   // two messages in the same moment are still two
     };
   }
 
@@ -910,10 +911,10 @@ export class Group extends DurableObject {
       const message = this.message(type, from, to, data);
       // The Android app hears it over its open line, or as soon as it is back.
       const looking = watching.some((a) => a.mid === to.id);
-      if (to.ot && to.line && (['sos', 'safe', 'drill', 'buzz'].includes(message.type) || !looking)) {   // the end of an SOS also has to stop the phone in the pocket
+      if (to.ot && to.line && (message.type === 'safe' || LOUD.includes(message.type) || !looking)) {   // the end of an SOS also has to stop the phone in the pocket
         reached++;
-        const loud = ['sos', 'drill', 'buzz'].includes(type), there = this.ring(to, message);
-        if (loud || !there) jobs.push(this.rouse(to, { ttl: type === 'sos' ? 600 : 120 }));   // both ways at once: whichever is first makes the sound
+        const there = this.ring(to, message);
+        if (LOUD.includes(type) || !there) jobs.push(this.rouse(to, { ttl: type === 'sos' ? 600 : 120 }));   // both ways at once: whichever is first makes the sound
         if (there && type !== 'sos') continue;
       }
       for (const [hash, s] of this.sessions) {
@@ -943,7 +944,8 @@ export class Group extends DurableObject {
 
   /** A test SOS has rung on `to`'s phone. Whoever sent it is told while they still have the app open. */
   rang(to, from, ts) {
-    if (!from || to === from.id || !this.members.has(to)) return;
+    if (!from || !this.members.has(to)) return;
+    if (to === from.id) return this.tell(to, { t: 'trial', ts, rang: Date.now() });   // their own phone, which they are trying out
     for (const ws of this.ctx.getWebSockets(from.id)) {
       const at = ws.deserializeAttachment(), drill = at?.drill;
       if (drill?.ts !== ts || drill.got.includes(to)) continue;
@@ -954,13 +956,13 @@ export class Group extends DurableObject {
   }
 
   /** On whose phone could an SOS from `m` not ring right now, and why: no alerts at all, switched off in Android, or no sign of the phone. */
-  /** It would ring there, but something could still get in the way: {id: ['battery', 'full', 'old', 'ios']}. */
+  /** It would ring there, but something could still get in the way: {id: ['battery', 'full', 'old', 'ios', 'web', 'page']}. */
   soft(m) {
     const all = {};
     for (const to of this.members.values()) {
       if (to === m) continue;
       const [a] = this.ctx.getWebSockets('bg:' + to.id).map((ws) => ws.deserializeAttachment()), lack = [...(a?.lack || '').split(',').filter((x) => ['battery', 'full'].includes(x)), ...(a && a.v < 7 ? ['old'] : [])];
-      if (!to.line && [...this.sessions.values()].some((s) => s.mid === to.id && /apple/.test(s.push?.endpoint))) lack.push('ios');
+      if (!to.line) { const all_ = [...this.sessions.values()].filter((s) => s.mid === to.id && s.push); lack.push(all_.some((s) => /apple/.test(s.push.endpoint)) ? 'ios' : all_.length ? 'web' : 'page'); }   // an ordinary notice, or only what an open page can do
       if (lack.length) all[to.id] = lack;
     }
     return all;
@@ -1016,7 +1018,7 @@ export class Group extends DurableObject {
    */
   ring(to, message) {
     const text = JSON.stringify(message), now = Date.now(), lines = this.ctx.getWebSockets('bg:' + to.id);
-    if (['sos', 'drill', 'buzz'].includes(message.type)) {                  // a test is for now: it doesn't wait for a phone that is off
+    if (LOUD.includes(message.type)) {                                     // a test is for now: it doesn't wait for a phone that is off
       let sent = 0;
       if (to.prefs.fcm && message.type !== 'sos') this.sql.exec('INSERT INTO waiting (mid, ts, msg) VALUES (?, ?, ?)', to.id, now - KEEP_WAITING + MIN, text);   // but for a minute, until the phone that is being woken has asked
       if (message.type === 'sos') this.cried.set(`${message.of}>${to.id}`, now);
@@ -1215,6 +1217,7 @@ export class Group extends DurableObject {
       if (m.mode === 'paused' && m.resume) at.push(m.resume);
       if (m.prefs.sharp && !m.sos) at.push(m.prefs.sharp);
       if (m.sos) at.push(m.sos + SOS_ENDS + 1000, m.undo?.next || Infinity);
+      if (m.prefs.trial) at.push(m.prefs.trial);
       if (m.due) at.push((m.due.at || m.due.ts) + this.dwell(m) + 1000);
       at.push(this.hushed(m) + 1000);
       const t = this.sql.exec('SELECT ts FROM route WHERE mid = ? ORDER BY ts LIMIT 1', m.id).toArray()[0]?.ts;
@@ -1258,6 +1261,12 @@ export class Group extends DurableObject {
         this.happen('lapsed', m);
         this.alert('lapsedMine', m, {}, m.id);
       } else this.insist(m);
+      if (m.prefs.trial <= now) {
+        delete m.prefs.trial;
+        this.save(m);
+        this.tell(m.id, { t: 'trial', ts: now });
+        this.alert('trial', m, { at: now }, m.id);
+      }
       if (age(m.due, now) >= this.dwell(m)) { this.announce(m); this.save(m); }
       if (this.hushed(m) <= now) {
         if (m.pinged > (m.prefs.mute || 0)) m.prefs.mute = now; else { m.prefs.hush = now; this.alert('shut', m, {}, m.id); }
@@ -1410,7 +1419,7 @@ export class Group extends DurableObject {
     const now = Date.now(), text = JSON.stringify(message);
     // A phone whose line has died is woken up: that is why a position used to be hours old now and then.
     for (const m of this.members.values()) {
-      if (!m.prefs.fcm || m.mode !== 'precise' || m.fake || m.id === not || (only && m.id !== only) || now - (m.prefs.woke || 0) < 10 * MIN || now - this.alive(m) < 13 * MIN) continue;
+      if (!m.prefs.fcm || !m.pinged || m.mode !== 'precise' || m.fake || m.id === not || (only && m.id !== only) || now - (m.prefs.woke || 0) < 10 * MIN || now - this.alive(m) < 13 * MIN) continue;
       const first = (m.prefs.woke || 0) <= this.alive(m);                 // a second try that hasn't helped either can wait for a moment when the phone is awake: Google allows only so many urgent ones, and an SOS needs them
       m.prefs.woke = now;
       this.save(m);
@@ -1574,6 +1583,15 @@ const ACTIONS = {
   /** An app that is open has put someone's SOS on the screen, or somebody has tapped it there. */
   got(g, m, d) { if (d.drill) g.rang(m.id, g.members.get(d.of), d.drill); else g.got(m.id, g.members.get(d.of), d.saw === true); },
 
+  /** How does an SOS sound on my own phone? In ten seconds, so that there is time to lock it or put it on silent. Nobody else hears of it. */
+  trial(g, m) {
+    if (m.prefs.trial) return;
+    m.prefs.trial = Date.now() + 10e3;
+    g.save(m);
+    g.tell(m.id, { t: 'trial', due: m.prefs.trial });
+    g.ctx.waitUntil(g.plan());
+  },
+
   /** Asked when the SOS screen opens: whom can't it ring? */
   reach(g, m, d, ws) { say(ws, { t: 'reach', list: g.reach(m), soft: g.soft(m) }); },
 
@@ -1664,8 +1682,9 @@ const ACTIONS = {
   },
   async unwatch(g, m, d) {
     const w = g.watches.get(d.id);
-    if (w?.mid !== m.id) return;
+    if (!w || (w.mid !== m.id && w.of !== m.id)) return;                 // whoever asked for it takes it back, and whoever it is about can say no
     g.unwatch(w);
+    if (w.of === m.id) g.happen('nowatch', m, { to: w.mid, toName: g.members.get(w.mid)?.name });
     await g.plan();
   },
 

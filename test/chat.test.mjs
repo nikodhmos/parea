@@ -112,7 +112,7 @@ test('somebody looks for this phone: a page rings until it is found, and the And
     assert.ok(await has(p, 'dialog', /Ψάχνουν αυτό το κινητό: Άννα/));
     assert.equal(await p.evaluate(() => __sounds.length), native ? 0 : 1);
     await p.locator('dialog [data-do=close]').click();
-    if (native) assert.ok(await until(() => p.evaluate(() => __said.some((s) => s[0] === 'hush'))));
+    if (native) assert.ok(await until(() => p.evaluate(() => __said.some((s) => s[0] === 'found'))));   // and not "hush": a friend's SOS may be sounding as well
     await p.context().close();
   }
 });
@@ -133,6 +133,12 @@ test('"tell me if he isn\'t there by eight": set, seen by both, and taken back',
   await pb.locator('.self .hit').click();
   assert.ok(await has(pb, '#panel', /Ποιος ειδοποιείται για σένα\s*Δεν έφτασε ως τις 08:00: Σχολή\s*Ειδοποιείται: Άννα/), await pb.text('#panel'));
   await pa.locator('[data-do=unwatch]').click();
+  assert.ok(await until(async () => !/Ποιος ειδοποιείται/.test(await pb.text('#panel'))));
+  // Asked for once more, and this time he says no.
+  await a.open(); await a.say('watch', { of: b.id, kind: 'still', hours: 12 });
+  assert.ok(await has(pb, '#panel', /Δεν κουνήθηκε για 12 ώρες/));
+  await pb.locator('#panel [data-do=unwatch]').click();
+  assert.ok(await has(pa, '.toast', /Νίκος: δεν θέλει να ειδοποιείσαι/));
   assert.ok(await until(async () => !/Ποιος ειδοποιείται/.test(await pb.text('#panel'))));
   await pa.locator('[data-do=mute]').click();
   assert.ok(await until(() => cloud.group(a.seat.gid).members.get(a.id).prefs.mutes?.[0] === b.id));

@@ -10,7 +10,8 @@ public class AudioManager {
     public int getStreamVolume(int s) { return alarm; }
     public int getStreamMaxVolume(int s) { return 15; }
     public void setStreamVolume(int s, int v, int flags) { alarm = v; }
-    public int getMode() { return Rig.talk; }
+    public int getMode() { return Math.abs(Rig.talk); }
+    public boolean isSpeakerphoneOn() { return Rig.talk < 0; }
     public AudioDeviceInfo[] getDevices(int flags) { return Rig.outputs.stream().map(AudioDeviceInfo::new).toArray(AudioDeviceInfo[]::new); }
     public int requestAudioFocus(OnAudioFocusChangeListener l, int stream, int how) { if (Rig.music) Rig.say("MUSIC waits"); return 1; }
     public int abandonAudioFocus(OnAudioFocusChangeListener l) { if (Rig.music) Rig.say("MUSIC again"); return 1; }

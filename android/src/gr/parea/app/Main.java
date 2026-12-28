@@ -96,6 +96,7 @@ public final class Main extends Activity {
 
     @Override protected void onPause() {
         resumed = front = false;
+        Note.left(this);
         if (Call.state != Call.OFF) Note.mine(this);
         web.onPause();
         super.onPause();
@@ -352,9 +353,15 @@ public final class Main extends Activity {
 
         /** A friend's SOS while this page is open: as loud as with the app closed. */
         @JavascriptInterface public void ring(boolean once) { if (trusted) Siren.ring(Main.this, once, once ? 20000 : 5 * 60000); }
+        /** The same for so long. If the phone has heard of that SOS by itself, it sounds already, and this changes nothing. */
+        @JavascriptInterface public void sound(int ms) { if (trusted) Siren.ring(Main.this, false, Math.min(ms, 5 * 60000)); }
         /** The page fills the screen with this one. */
         @JavascriptInterface public void shows(String tag) { if (trusted && tag.startsWith("sos-")) Note.shows(Main.this, tag); }
+        /** Closed there: this one has been seen. Another one goes on. */
+        @JavascriptInterface public void saw(String tag) { if (trusted) Note.seen(Main.this, tag); }
         @JavascriptInterface public void hush() { if (trusted) Note.seen(Main.this); }
+        /** Whoever was looking for this phone has found it. */
+        @JavascriptInterface public void found() { if (trusted) Note.found(Main.this); }
 
         /** A conversation is open on the screen: its notice may go. */
         @JavascriptInterface public void read(String tag) { if (trusted && tag.startsWith("chat-")) Note.read(Main.this, tag); }

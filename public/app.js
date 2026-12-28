@@ -11,6 +11,7 @@ import { demoRoom } from './demo.js';
 import { morse, hush as still, burst } from './fx.js';
 import { crop } from './photo.js';
 import * as talk from './friends.js';
+import { whyNot, roll, rows, lacks, fixes, trial } from './ready.js';
 import * as towns from './towns.js';
 import * as compass from './heading.js';
 import { LATEST } from './version.js';
@@ -26,9 +27,16 @@ const IN_APP = /FBAN|FBAV|Instagram|Line\/|Viber|TikTok|musical_ly|Snapchat/i.te
 const NATIVE = window.Native;                                    // present inside our Android app
 const phone = () => { try { return JSON.parse(NATIVE.state()); } catch { return {}; } };
 const APP = NATIVE ? phone().v || 1 : 0;                           // which version of the Android app this is
-/** A friend's SOS. A page is only as loud as music is on that phone; the Android app rings like an alarm clock. */
-const alarm = (once) => { if (APP >= 6) { NATIVE.ring(once); morse(once ? 1 : 16, 0); } else morse(once ? 1 : 16); };
-const hush = () => { still(); if (APP >= 6) NATIVE.hush(); };
+/**
+ * A friend's SOS, for so long. A page is only as loud as music is on that phone;
+ * the Android app rings like an alarm clock, and by itself: that this page asks
+ * for it as well only matters if the phone hasn't heard of that SOS.
+ */
+const alarm = (once, ms = 75e3) => { const n = once ? 1 : Math.ceil(ms / 3740); if (APP >= 7 && !once) NATIVE.sound(ms); else if (APP >= 6) NATIVE.ring(once); morse(n, APP >= 6 ? 0 : 0.5); };
+/** It would make no sound here, so nobody is told that it does: whoever carries this phone has asked not to be disturbed. */
+const mute = () => APP >= 7 && !!phone().dnd;
+/** Is there any SOS left on this screen that nobody has done something about? Then the sound goes on. */
+const quiet = (tag) => { if (APP >= 7) NATIVE.saw(tag); if ([...rooms.values()].some((r) => r.alarms?.size)) return; still(); if (APP === 6) NATIVE.hush(); };
 const PHONE = !!NATIVE || ANDROID || IOS;
 const HAND = () => matchMedia('(pointer: coarse)').matches;            // something people carry with them, not a computer on a desk
 const COLORS = ['blue', 'sky', 'teal', 'green', 'lime', 'amber', 'orange', 'rose', 'magenta', 'violet', 'brown', 'slate'];
@@ -61,7 +69,7 @@ class Room {
     this.seat = seat;
     this.members = new Map(); this.places = []; this.events = []; this.chat = []; this.routes = {}; this.drives = {};
     this.me = null; this.group = { id: seat.gid, name: seat.name || 'Parea', code: '' };
-    this.skew = 0; this.moods = new Map(); this.ships = new Map(); this.on = new Map();
+    this.skew = 0; this.moods = new Map(); this.ships = new Map(); this.on = new Map(); this.alarms = new Map();
     this.recall();
     this.live = seat.demo ? demoRoom((d) => this.hear(d)) : new Live(seat, (d) => this.hear(d));
     this.live.start?.();
@@ -128,7 +136,7 @@ class Room {
         const calling = this.members.get(d.m.id)?.sos;
         this.members.set(d.m.id, d.m);
         if (calling && !d.m.sos) tidy(this);
-        if (!d.m.sos && this.alarm?.mid === d.m.id) this.alarm.d.close();
+        if (!d.m.sos) this.alarms.get(d.m.id)?.d.close();
       },
       members: () => { this.members = new Map(d.list.map((m) => [m.id, m])); },
       gone: () => { this.members.delete(d.id); if (ui.sel === d.id) ui.sel = ui.hist = null; },
@@ -161,7 +169,8 @@ class Room {
       nudge: () => { const m = this.members.get(d.from); toast(t('nudged', { n: m?.name }), { ic: 'ask', ms: 6000 }); geo.now(); },
       nudged: () => { const m = this.members.get(d.to); toast(d.ok ? t('asked', { n: m?.name }) : d.why === 'soon' ? t('askSoon') : t('askedSilent', { n: m?.name }), { ic: 'ask', ms: 5000 }); },
       ot: () => gotLink(this, d.url),
-      reach: () => { this.reach = d.list; },
+      reach: () => { this.reach = d.list; this.soft = d.soft || {}; },
+      trial: () => { ui.trial = { ...(d.ts ? ui.trial : null), ...d, gid: this.seat.gid, got: Date.now() }; if (d.ts && !d.rang) this.attempt(d.ts); },
       drill: () => { if (d.soon) toast(t('drillSoon'), { ic: 'clock' }); else ui.drill = { ...(ui.drill?.ts === d.ts && ui.drill), ...d, gid: this.seat.gid }; },
       ticket: () => gotTicket(this, d),
       oops: () => toast(t(d.why === 'places' ? 'placesFull' : 'notYours'), { ic: 'info', ms: 6000 }),
@@ -184,6 +193,7 @@ class Room {
     if (pushState() === 'on') subscribe([this]);
     if (IOS && !HOME && !NATIVE && !(this.seat.home > Date.now() - 5 * DAY)) this.send({ t: 'ticket', home: true });
     line(this);
+    bells();
     hold();
   }
 
@@ -200,7 +210,7 @@ class Room {
     if (e.type === 'sos') return this.ring(e.mid);
     if (e.type === 'drill') {                                      // a test: it rings here too, once, and says what it is
       if (document.hidden || this.now - e.ts > MIN) return;
-      this.send({ t: 'got', of: e.mid, drill: e.at });
+      if (!mute()) this.send({ t: 'got', of: e.mid, drill: e.at });
       alarm(true);
       return toast(t('drillFrom', { n: e.name }), { ic: 'sos', ms: 8000 });
     }
@@ -244,19 +254,34 @@ class Room {
   ring(mid) {
     const m = this.members.get(mid), id = `${this.seat.gid}.${mid}.${m?.sos}`;
     if (!m?.sos) return;
-    if (!document.hidden) this.send({ t: 'got', of: mid });
-    if (saved.rang.includes(id) || this.alarm?.mid === mid) return;
+    if (!document.hidden && !mute()) this.send({ t: 'got', of: mid });
+    if (saved.rang.includes(id) || this.alarms.has(mid)) return;
     saved.rang = [...saved.rang.slice(-20), id];
     saved.at = this.seat.gid;
     keep();
-    const sound = () => { if (!document.hidden) alarm(false); }, again = setInterval(sound, 150e3);   // until somebody does something about it
-    sound();
-    const d = dialog(() => {
+    this.cry(mid, () => {
       const x = this.members.get(mid) || m;
       return html`<div class="alarm">${face(x, 'big')}<h2>${t('sosFrom', { n: x.name })}</h2>${x.crash && html`<p><b>${t('sosCrash')}</b></p>`}<p>${status(this, { ...x, sos: 0 }).text}</p>
         <button class="btn main" data-do="showSos" data-id="${mid}">${icon('pin')}${t('showWhere')}</button><button class="btn" data-do="close">${t('sosHush')}</button></div>`;
-    }, { cls: 'small sosdlg', onClose: () => { this.alarm = null; clearInterval(again); hush(); if (this.members.get(mid)?.sos) this.saw(mid); } });
-    this.alarm = { mid, d, sound };
+    }, () => { if (this.members.get(mid)?.sos) this.saw(mid); });
+  }
+
+  /** Fills the screen and sounds: five minutes without a gap, and then again and again, until somebody closes it. */
+  cry(mid, draw, seen) {
+    let next, due = 0;
+    const tag = `sos-${mid}`, sound = (ms) => { clearTimeout(next); if (!document.hidden) alarm(false, ms); due = Date.now() + ms; next = setTimeout(sound, APP === 6 ? 150e3 : ms + 150e3, 75e3); };                     // that version stops by itself after a minute and a quarter
+    const again = () => { if (due > Date.now() + 1000) alarm(false, due - Date.now()); };              // somebody has come back to the page in the middle of it
+    const d = dialog(draw, { cls: 'small sosdlg', onClose: () => { this.alarms.delete(mid); clearTimeout(next); quiet(tag); seen?.(); } });
+    this.alarms.set(mid, { d, again });
+    if (APP >= 7) NATIVE.shows(tag);
+    sound(5 * MIN);
+  }
+
+  /** The trial is due, and this page is open: outside our Android app, which does it by itself, it shows here what a friend would see. */
+  attempt(ts) {
+    if (NATIVE || document.hidden || this.alarms.has('trial')) return;
+    this.send({ t: 'got', of: this.seat.mid, drill: ts });
+    this.cry('trial', () => html`<div class="alarm">${icon('sos')}<h2>${t('trialTitle')}</h2><p>${t('trialMine')}</p><button class="btn main" data-do="close">${t('sosHush')}</button></div>`);
   }
 }
 
@@ -496,18 +521,29 @@ const runs = () => !!NATIVE && saved.seats.some((s) => s.bg);
  * the background anyway, but only so that an SOS from there can ring.
  */
 function line(r) {
-  if (!NATIVE || r.seat.demo || r.seat.link || !(r.seat.bg || (APP >= 2 && runs() && !r.me?.ot))) return;
+  if (!NATIVE || r.seat.demo || r.seat.link || !(r.seat.bg || (APP >= 2 && !r.me?.ot && (runs() || rings())))) return;
   r.send({ t: 'ot', on: true, line: true });
 }
+/** May an SOS sound here with the app closed, although nothing of this phone is shared? They allow it together with notices, and can switch it off. */
+const rings = () => APP >= 7 && !saved.sosShut && !!phone().alerts;
+/** Nothing runs in the background here: then these private links are only there for an SOS. Google wakes the phone up for it, and no position goes out. */
+function bells() {
+  if (APP < 7) return;
+  const now = runs() || saved.sosShut ? '' : [...rooms.values()].filter((r) => r.seat.link && r.vapid && !r.seat.demo).map((r) => `${r.seat.link}\t${r.vapid}`).join('\n');
+  if (now !== belled) NATIVE.alarms(belled = now);
+}
+let belled = null;
 
 function background(r, on) {
   r.seat.bg = on;
   if (on) r.seat.link = null;                                       // a new one, in case the old one is dead
   if (runs()) for (const x of rooms.values()) line(x);
   else {
-    for (const x of rooms.values()) if (x.seat.link) { x.seat.link = null; x.send({ t: 'ot', on: false, line: true }); }
+    for (const x of rooms.values()) if (x.seat.link) { x.seat.link = null; x.send({ t: 'ot', on: false, line: true }); x.me = { ...x.me, ot: false }; }
     NATIVE.end();
+    for (const x of rooms.values()) line(x);
   }
+  bells();
   keep();
   hold();
   later();
@@ -517,8 +553,8 @@ function gotLink(r, url) {
   if (NATIVE) {
     r.seat.link = url;
     keep();
-    NATIVE.begin(links());
-    told = links();
+    if (runs()) NATIVE.begin(told = links());
+    bells();
   } else {
     ui.link = r.seat.own = url;                                     // OwnTracks on this phone reports with it
     keep();
@@ -603,6 +639,7 @@ function leaveLocally(r) {
   if (saved.at === r.seat.gid) saved.at = saved.seats[0]?.gid || null;
   if (NATIVE && r.seat.link) {
     if (runs()) NATIVE.begin(told = links()); else NATIVE.end();
+    bells();
   }
   Object.assign(ui, { sel: null, draft: null });
   if (!rooms.size) { ui.step = 'hello'; geo.stop(); }
@@ -635,6 +672,7 @@ async function address() {
   history.replaceState(null, '', location.pathname);
   if (q.has('demo')) return ACT.demo();
   if (q.has('sos')) return nativeSos();
+  if (q.has('ready')) return room() && ACT.ready();
   if (q.has('join')) return look(q.get('join'));
   if (q.has('t')) {
     const ticket = q.get('t');
@@ -762,19 +800,22 @@ function bubble(r, m) {
 /** Where I am: this phone's own fix when it's fresh, else what the group last heard. */
 const here = (r) => (geo.seen && geo.state === 'on' && !r.seat.demo && !r.me?.fake ? geo.seen : r.mine?.loc) || null;
 
-const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', lapsed: 'clock', drill: 'bell', battery: 'battery', emoji: 'smile', watch: 'alarm', late: 'alarm', still: 'alarm', guard: 'shield', fine: 'safe', unsafe: 'shield', landed: 'plane' };
+const EVENT_ICON = { arrive: 'arrive', leave: 'leave', checkin: 'chat', join: 'join', left: 'leave', sos: 'sos', safe: 'safe', lapsed: 'clock', drill: 'bell', battery: 'battery', emoji: 'smile', watch: 'alarm', nowatch: 'alarm', late: 'alarm', still: 'alarm', guard: 'shield', fine: 'safe', unsafe: 'shield', landed: 'plane' };
 const said = (e) => ({
   arrive: () => t('evArrive', { n: e.name, p: e.place }), leave: () => t('evLeave', { n: e.name, p: e.place }), checkin: () => e.text,
   join: () => t('evJoin', { n: e.name }), left: () => t('evLeft', { n: e.name }), sos: () => t('evSos', { n: e.name }),
   safe: () => t('evSafe', { n: e.name }), lapsed: () => t('evLapsed', { n: e.name }), drill: () => t('evDrill', { n: e.name }), battery: () => t('evBattery', { n: e.name, b: e.bat }),
   guard: () => t(e.mid === room()?.seat.mid ? 'evGuardMine' : 'evGuard', { n: e.name, t: clock(e.until) }), fine: () => t('evFine', { n: e.name }), unsafe: () => t('evUnsafe', { n: e.name, t: clock(e.until) }), landed: () => t('evLanded', { n: e.name, k: e.km }),
   watch: () => (e.mid === room()?.seat.mid ? t('evWatchMine', { n: e.toName }) : t(e.kind === 'late' ? 'evWatchLate' : 'evWatchStill', { n: e.name, p: e.place, t: e.time, h: e.hours })),
+  nowatch: () => t(e.mid === room()?.seat.mid ? 'evNowatchMe' : 'evNowatch', { n: e.mid === room()?.seat.mid ? e.toName : e.name }),
   late: () => (e.mid === room()?.seat.mid ? t('evLateMe', { n: e.toName, p: e.place, t: e.time }) : t('evLate', { n: e.name, p: e.place, t: e.time })),
   still: () => (e.mid === room()?.seat.mid ? t('evStillMe', { n: e.toName, h: e.hours }) : t('evStill', { n: e.name, h: e.hours })),
   emoji: () => (!e.to ? t('evEmoji', { n: e.name, e: e.e }) : e.to === room()?.seat.mid ? t('evEmojiYou', { n: e.name, e: e.e }) : t('evEmojiTo', { n: e.toName, e: e.e })),
 }[e.type]?.() || '');
 
 const cell = (l) => (l?.bat == null ? '' : html`<span class="cell${l.bat <= 15 && !l.chg ? ' low' : ''}"><svg viewBox="0 0 26 12" aria-hidden="true"><rect x="1" y="1" width="20" height="10" rx="3"/><rect class="lvl" x="3" y="3" width="${Math.max(1.5, (16 * l.bat) / 100).toFixed(1)}" height="6" rx="1.4"/><path d="M23.6 4.2v3.6"/></svg>${l.bat}%</span>`);
+/** What there is to say about this phone, for an SOS that comes in. */
+const thisPhone = () => ({ s: NATIVE ? phone() : null, push: pushState(), ios: IOS, android: ANDROID, latest: ui.latest || LATEST, app: (NATIVE && phone().app) || APP });
 const others = (r) => [...r.members.values()].filter((m) => m.id !== r.seat.mid)
   .sort((a, b) => !!b.sos - !!a.sos || !!b.loc - !!a.loc || a.name.localeCompare(b.name));
 
@@ -929,7 +970,7 @@ function personPane(r, m) {
 /** What somebody wants to be told: on a friend's card what I asked for, and on my own who has asked about me. */
 function watching(r, m) {
   const mine = m.id === r.seat.mid, list = (mine ? r.me?.watched : r.me?.watches?.filter((w) => w.of === m.id)) || [];
-  return list.length > 0 && html`<h3>${t(mine ? 'wAbout' : 'wYours')}</h3><div class="list">${list.map((w) => html`<div class="item" data-k="${w.id}">${icon('alarm')}<span class="txt"><b>${talk.watchTitle(w)}</b><span class="sub">${[mine && t('wTold', { n: w.byName }), w.kind === 'late' && talk.daysText(w.days, w.at, r.now)].filter(Boolean).join(' · ')}</span></span>${!mine && html`<button class="round flat" data-do="unwatch" data-v="${w.id}" aria-label="${t('remove')}">${icon('trash')}</button>`}</div>`)}</div>`;
+  return list.length > 0 && html`<h3>${t(mine ? 'wAbout' : 'wYours')}</h3><div class="list">${list.map((w) => html`<div class="item" data-k="${w.id}">${icon('alarm')}<span class="txt"><b>${talk.watchTitle(w)}</b><span class="sub">${[mine && t('wTold', { n: w.byName }), w.kind === 'late' && talk.daysText(w.days, w.at, r.now)].filter(Boolean).join(' · ')}</span></span>${mine && btn(t('wRefuse'), 'unwatch', '', w.id)}${!mine && html`<button class="round flat" data-do="unwatch" data-v="${w.id}" aria-label="${t('remove')}">${icon('trash')}</button>`}</div>`)}</div>`;
 }
 
 const emojiRow = (to) => html`<div class="emojis">${EMOJI.slice(0, 7).map((e) => html`<button data-do="emoji" data-v="${e}" data-id="${to}">${e}</button>`)}<button data-do="emojiMore" data-id="${to}" aria-label="${t('emojiOther')}">${icon('plus')}</button></div>`;
@@ -1091,7 +1132,7 @@ function found(r, by) {
   const m = r.members.get(by);
   if (!m || document.hidden) return;
   if (APP < 7) talk.ring();
-  dialog(() => html`<div class="alarm">${face(m, 'big')}<h2>${t('buzzFrom', { n: m.name })}</h2><button class="btn main" data-do="close">${t('buzzFound')}</button></div>`, { cls: 'small', onClose: () => { talk.quiet(); if (APP >= 7) NATIVE.hush(); } });
+  dialog(() => html`<div class="alarm">${face(m, 'big')}<h2>${t('buzzFrom', { n: m.name })}</h2><button class="btn main" data-do="close">${t('buzzFound')}</button></div>`, { cls: 'small', onClose: () => { talk.quiet(); if (APP >= 7) NATIVE.found(); } });
 }
 
 /** "Keep an eye on me", and a link that is out: both stay on the screen for as long as they last. */
@@ -1105,13 +1146,14 @@ function guardNote(r) {
 /** What has really happened with my SOS so far. Never "sent" on a guess. */
 function sosNote(r) {
   const q = todo(r).sos, mine = r.mine;
-  const note = (k, lines, act, label) => html`<div class="note sos" data-k="sos-me" data-now="${k}">${icon('sos')}<span>${lines.map((x) => html`<span>${x}</span>`)}</span><button data-do="${act}">${label}</button></div>`;
+  const note = (k, lines, act, label, more) => html`<div class="note sos" data-k="sos-me" data-now="${k}">${icon('sos')}<span>${lines.map((x) => html`<span>${x}</span>`)}${more && html`<button class="each" data-do="ready">${t('sosEach')}</button>`}</span><button data-do="${act}">${label}</button></div>`;
   if (q?.on) return note('waiting', [hanging(r, 'sos') && Date.now() - q.at > 1200 ? t('sosOffline') : t('sosSending')], 'sosDrop', t('cancel'));
   if (q && r.me?.sos) return note('ending', [t('sosEnding')], 'sosEnd', t('sosEnd'));
   if (!(r.me?.sos || (r.seat.demo && mine?.sos))) return '';
-  const all = others(r), saw = all.filter((m) => r.me.saw?.includes(m.id)), rings = all.filter((m) => r.me.rang?.includes(m.id) && !saw.includes(m)), rest = all.filter((m) => !saw.includes(m) && !rings.includes(m)), names = (l) => l.map((m) => m.name).join(', ');
+  const all = r.seat.demo ? others(r).map((m) => ({ m, how: 'sent' })) : roll(r), who = (...how) => all.filter((x) => how.includes(x.how)), names = (l, why) => l.map((x) => (why ? `${x.m.name} (${x.why})` : x.m.name)).join(', '), saw = who('saw'), rings = who('rings'), shown = who('shown'), sent = who('sent'), no = who('no');
   const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t({ off: 'sosOldOff', saver: 'sosOldSaver', mock: 'sosOldMock' }[mine.lost] || 'sosOld', { t: since(l.ts, r.now) }) : t(vague() ? 'sosVague' : 'sosSee');
-  return note('on', [!all.length ? t('sosAlone') : saw.length ? t('sosSaw', { n: names(saw) }) : rings.length ? t('sosUnseen') : t('sosNobody'), rings.length ? t('sosRings', { n: names(rings) }) : '', (saw.length || rings.length) && rest.length ? t('sosWait', { n: names(rest) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'));
+  return note('on', [!all.length ? t('sosAlone') : saw.length ? t('sosSaw', { n: names(saw) }) : rings.length + shown.length ? t('sosUnseen') : t('sosNobody'), rings.length ? t('sosRings', { n: names(rings) }) : '', shown.length ? t('sosShown', { n: names(shown) }) : '',
+    sent.length && saw.length + rings.length + shown.length + no.length ? t('sosWait', { n: names(sent) }) : '', no.length ? t('reachNot', { n: names(no, true) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'), all.length > 0 && !r.seat.demo);
 }
 
 function drawMap(r, dark) {
@@ -1304,7 +1346,15 @@ const DIALOG = {
     <form class="talk" data-form="emoji"><input id="emojiText" maxlength="16" autocomplete="off" aria-label="${t('emojiOther')}" placeholder="${t('emojiOther')}"><button class="btn main">${t('send')}</button></form>`; },
 
   // The button keeps itself: redrawing it under a finger would start it over.
-  sos: (r) => html`${head(t('sosTitle'))}<p>${t('sosWhy')}</p><button class="hold" id="hold" data-keep><span>${icon('sos')}${t('sosHold')}</span></button>${reachLine(r)}<p class="hint">${t('sosNote')}</p>${!r.seat.demo && r.members.size > 1 && html`<button class="btn wide quiet" data-do="drill">${icon('bell')}${t('drill')}</button>`}`,
+  sos: (r) => html`${head(t('sosTitle'))}<p>${t('sosWhy')}</p><button class="hold" id="hold" data-keep><span>${icon('sos')}${t('sosHold')}</span></button>${reachLine(r)}<p class="hint">${t('sosNote')}</p>${!r.seat.demo && r.members.size > 1 && html`<button class="btn wide quiet" data-do="ready">${icon('check')}${t('readyTitle')}</button><button class="btn wide quiet" data-do="drill">${icon('bell')}${t('drill')}</button>`}`,
+
+  /** Who would hear an SOS, what is missing on this phone, and a trial of it here. While mine is on: how it stands with each of them. */
+  ready(r) {
+    const on = !!r.me?.sos, list = lacks(thisPhone()), can = APP >= 7 || pushState() === 'on';
+    return html`${head(t(on ? 'eachTitle' : 'readyTitle'))}${on ? '' : html`<h3>${t('readyMine')}</h3>${list.length ? html`<div class="list">${fixes(list)}</div>` : html`<p class="good">${icon('check')}${t('readyOk')}</p><p class="hint">${t('readyWhen')}</p>`}
+      ${ui.trial?.gid === r.seat.gid && trial(ui.trial, r.now, mute())}${can && html`<button class="btn wide" data-do="trial" ${ui.trial?.due > r.now ? 'disabled' : ''}>${icon('bell')}${t('trialBtn')}</button>`}${APP >= 7 && !runs() && html`<div class="list">${toggle(!saved.sosShut, 'sosShut', '', t('shutToggle'), t('shutToggleWhy'))}</div>`}<h3>${t('readyAll')}</h3>`}
+      ${others(r).length ? html`<div class="list">${rows(r)}</div>${roll(r).some((x) => x.away) && html`<p class="hint">${t('awayWhy')}</p>`}` : html`<p>${t('reachAlone')}</p>`}`;
+  },
 
   drill(r) {
     const d = ui.drill?.gid === r.seat.gid && ui.drill;
@@ -1327,7 +1377,7 @@ const DIALOG = {
       <div class="list">${item('edit', t('profile'), '', 'profile')}${item('exact', t('shareTitle'), t(sharing(r) === 'paused' ? 'paused' : sharing(r) === 'approx' ? 'rough' : 'exact'), 'mode')}${PHONE && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}${r.me?.mayfake && !r.seat.demo && item('hand', t('handTitle'), r.me.fake ? t('handOn') : '', 'hand')}</div>
       <h3>${t('alerts')}</h3><div class="list">${p === 'app' ? toggle(phone().alerts, 'nativeAsk', 'alerts', t('alertsName'), t(phone().alerts ? 'alertsOn' : 'alertsOff'))
         : toggle(p === 'on', p === 'on' ? 'alertsOff' : 'alertsOn', '', t('alertsName'), { blocked: t('alertsBlocked'), ios: t('alertsIos'), no: t('alertsNo') }[p] || t(p === 'on' ? 'alertsOn' : 'alertsOff'))}
-        ${toggle(r.me?.prefs.places, 'pref', 'places', t('aPlaces'))}${toggle(r.me?.prefs.checkins, 'pref', 'checkins', t('aCheckins'), t('aSos'))}${toggle(r.me?.prefs.buzz !== false, 'pref', 'buzz', t('buzzPref'), t('buzzPrefWhy'))}${toggle(saved.sosSound, 'sosSound', '', t('sosSound'), t('sosSoundWhy'))}${APP >= 2 && !r.seat.demo && item('sos', t('pinTitle'), t('pinWhy'), 'pinSos')}</div>
+        ${toggle(r.me?.prefs.places, 'pref', 'places', t('aPlaces'))}${toggle(r.me?.prefs.checkins, 'pref', 'checkins', t('aCheckins'), t('aSos'))}${toggle(r.me?.prefs.buzz !== false, 'pref', 'buzz', t('buzzPref'), t('buzzPrefWhy'))}${!r.seat.demo && item('check', t('readyTitle'), lacks(thisPhone())[0]?.a || t('readyOk'), 'ready')}${toggle(saved.sosSound, 'sosSound', '', t('sosSound'), t('sosSoundWhy'))}${APP >= 2 && !r.seat.demo && item('sos', t('pinTitle'), t('pinWhy'), 'pinSos')}</div>
       <h3>${t('theme')}</h3>${pick('theme', saved.theme, [['auto', t('auto')], ['light', t('light')], ['dark', t('dark')]])}
       <h3>${t('language')}</h3>${pick('lang', getLang(), [['el', 'Ελληνικά'], ['en', 'English']])}
       <div class="list">${APP >= 7 && !r.seat.demo && toggle(r.me?.prefs.drive, 'driving', '', t('drPref'), t('drPrefWhy'))}${APP >= 7 && !r.seat.demo && toggle(phone().crash, 'crash', '', t('crash'), t('crashWhy'))}${toggle(saved.awake, 'awake', '', t('awake'), t('awakeWhy'))}${canInstall() && item('download', t('install'), '', 'install')}${!r.seat.demo && item('device', t('otherDevice'), '', 'other')}${!r.seat.demo && [...rooms.values()].some((x) => x.me?.devices > 1 || (x.me?.ot && !x.seat.link && !x.seat.own)) && item('out', t('alone'), t('aloneWhy'), 'alone')}</div>
@@ -1413,10 +1463,9 @@ function reachLine(r) {
   if (!all.length) return say(t('reachAlone'), 'info');
   if (!connected(r)) return say(t('reachOffline'), 'offline');
   if (!got) return say('…', 'info');
-  const names = got.map((x) => `${r.members.get(x.id).name} (${whyNot(r, x)})`).join(', ');
-  return !got.length ? say(t('reachAll'), 'check') : say(t(got.length < all.length ? 'reachNot' : 'reachNobody', { n: names }), 'info');
+  const names = got.map((x) => `${r.members.get(x.id).name} (${whyNot(r, x)})`).join(', '), faint = roll(r).filter((x) => x.how === 'soft').length;
+  return !got.length ? say(t(faint ? 'reachMost' : 'reachAll'), faint ? 'info' : 'check') : say(t(got.length < all.length ? 'reachNot' : 'reachNobody', { n: names }), 'info');
 }
-const whyNot = (r, x) => (x.why === 'none' ? t('whyNone') : x.why === 'off' ? t('whyOff') : x.at ? t('whyAway', { t: when(x.at, r.now) }) : t('whyAwayLong'));
 
 /** Some phone makers close apps on their own; each hides the switch somewhere else. */
 const brand = (maker = '') => (/xiaomi|redmi|poco/i.test(maker) ? 'Xiaomi' : /samsung/i.test(maker) ? 'Samsung' : /huawei|honor/i.test(maker) ? 'Huawei' : /oppo|realme|oneplus/i.test(maker) ? 'Oppo' : '');
@@ -1574,8 +1623,12 @@ const ACT = {
   say: (d, el) => { const text = String(d.v || '').trim(); if (!text) return; room().say({ t: 'checkin', text }); el.closest('dialog').close(); },
   sos: () => { closeAll(); room().send({ t: 'reach' }); const d = open('sos'); holdToSend(d.querySelector('#hold'), () => { d.close(); sendSos(); }); },
   drill: (d, el) => { el.closest('dialog').close(); if (!(ui.drill?.ts > room().now - 2 * MIN)) ui.drill = null; open('drill'); },
+  ready: () => { const r = room(), ask = () => r.send({ t: 'reach' }); ask(); const tick = setInterval(ask, 10e3); open('ready', { onClose: () => clearInterval(tick) }); },
+  trial: () => { const r = room(); if (connected(r)) r.send({ t: 'trial' }); else toast(t('reachOffline'), { ic: 'offline', ms: 5000 }); },
+  sosShut: () => { saved.sosShut = !saved.sosShut; keep(); if (saved.sosShut && !runs()) for (const x of rooms.values()) if (x.seat.link) { x.seat.link = null; x.send({ t: 'ot', on: false }); x.me = { ...x.me, ot: false }; } if (!saved.sosShut) for (const r of rooms.values()) line(r); bells(); keep(); setTimeout(later, 300); },
+  getApp: () => { location.href = apk(); },
   drillNow: () => { const r = room(); if (connected(r)) r.send({ t: 'drill' }); else toast(t('reachOffline'), { ic: 'offline', ms: 5000 }); },
-  sosEnd: () => { for (const r of rooms.values()) if (calling(r) || r === room()) must(r, 'sos', { on: false }); if (APP >= 2) NATIVE.sos('', false); hush(); },
+  sosEnd: () => { for (const r of rooms.values()) if (calling(r) || r === room()) must(r, 'sos', { on: false }); if (APP >= 2) NATIVE.sos('', false); still(); },
   sosDrop: () => { const r = room(); must(r, 'sos', { on: false }); if (APP >= 2) NATIVE.sos('', false); if (!r.me?.sos && !connected(r)) { delete saved.todo[r.seat.gid].sos; keep(); } later(); },
   sosSound: () => { saved.sosSound = !saved.sosSound; keep(); later(); if (APP >= 2) NATIVE.quiet(!saved.sosSound); if (saved.sosSound) morse(1, 0.3); },
   pinSos: () => { if (phone().pin) NATIVE.pin(); else toast(t('pinHow'), { ic: 'sos', ms: 9000 }); },
@@ -1857,7 +1910,7 @@ setInterval(renew, 20e3);
 
 document.addEventListener('visibilitychange', () => {
   renew();
-  for (const r of rooms.values()) { r.send({ t: 'seen', on: !document.hidden }); if (!document.hidden) { r.live.check(true); insist(r); r.alarm?.sound(); for (const m of r.members.values()) if (m.sos && m.id !== r.seat.mid) r.ring(m.id); } }
+  for (const r of rooms.values()) { r.send({ t: 'seen', on: !document.hidden }); if (!document.hidden) { r.live.check(true); insist(r); for (const a of r.alarms.values()) a.again(); for (const m of r.members.values()) if (m.sos && m.id !== r.seat.mid) r.ring(m.id); } }
   if (!document.hidden) { geo.now(); awake(); later(); } else { still(); talk.quiet(); }
   steer();
 });

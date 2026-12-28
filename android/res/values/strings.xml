@@ -53,4 +53,7 @@
     <string name="crash_count">Was that a crash? SOS in %1$d…</string>
     <string name="crash_why">Press “I’m OK” if all is well. If not, your friends will see where you are.</string>
     <string name="sounding">A friend’s SOS is sounding</string>
+    <string name="mute">A friend’s SOS can’t be heard here</string>
+    <string name="mute_dnd">“Do not disturb” has been on for more than an hour. Until you switch it off, an SOS only shows a notice.</string>
+    <string name="mute_off">SOS notices are switched off for Parea. Tap to put it right.</string>
 </resources>

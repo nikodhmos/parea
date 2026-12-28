@@ -138,7 +138,7 @@ test('who can be reached, and what could get in the way there', async () => {
   await maria.close();
   await anna.say('reach');
   let r = anna.last('reach');
-  assert.deepEqual([r.list, r.soft], [[{ id: maria.id, why: 'none' }], { [nikos.id]: ['battery', 'full'] }]);
+  assert.deepEqual([r.list, r.soft[nikos.id]], [[{ id: maria.id, why: 'none' }], ['battery', 'full']]);
   await nikos.line.send(JSON.stringify({ _type: 'alive', deaf: true, lack: 'dnd' }));
   await anna.say('reach');
   assert.deepEqual(anna.last('reach').list.map((x) => x.why).sort(), ['dnd', 'none']);
@@ -150,4 +150,44 @@ test('who can be reached, and what could get in the way there', async () => {
   await anna.say('sos', { on: true });
   assert.ok(cloud.wakes.some((w) => w.token === `${TOKEN}m`));
   assert.equal(anna.sees(maria).bg, false, 'and friends don\'t take her for somebody who shares');
+});
+
+test('trying it out on one\'s own phone: ten seconds later it comes both ways, nobody else hears of it, and the page hears that it rang', async () => {
+  const { cloud, nikos, anna, asked } = await phone();
+  await nikos.open();
+  const n = anna.log.length, rung = nikos.heard.length;
+  await nikos.say('trial');
+  await nikos.say('trial');
+  assert.equal(nikos.last('trial').due - clock(), 10e3);
+  await cloud.pass(9e3);
+  assert.equal(nikos.heard.slice(rung).filter((d) => d.type === 'trial').length, 0);
+  await cloud.pass(2e3);
+  const [d, ...more] = nikos.heard.slice(rung).filter((x) => x.type === 'trial');
+  assert.deepEqual([d.of, more.length, d.title], [nikos.id, 0, 'Έτσι χτυπάει ένα SOS εδώ']);
+  assert.deepEqual(asked.at(-1).list.map((x) => x.type), ['trial']);
+  await nikos.report({ _type: 'rang', of: nikos.id, ts: d.ts });
+  assert.deepEqual([nikos.last('trial').ts, typeof nikos.last('trial').rang], [d.ts, 'number']);
+  assert.equal(anna.log.length, n);
+  assert.equal(nikos.me?.sos || 0, 0, 'it is no SOS');
+});
+
+test('who is only there for an SOS isn\'t woken up because somebody looks at the map', async () => {
+  const { cloud, anna, maria } = await phone();
+  await maria.link(); await maria.report({ _type: 'token', token: `${TOKEN}m` }); await maria.close();
+  cloud.google.set(`${TOKEN}m`, () => {});
+  await cloud.pass(HOUR);
+  await anna.say('look');
+  assert.ok(!cloud.wakes.some((w) => w.token === `${TOKEN}m`));
+});
+
+test('an iPhone, a browser and an open page: the sender is told that this is not an alarm clock', async () => {
+  const cloud = new Cloud(), [anna, nikos, maria, kostas] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία', 'Κώστας');
+  await nikos.subscribe();
+  await maria.subscribe();
+  const hub = cloud.group(anna.seat.gid);
+  for (const s of hub.sessions.values()) if (s.mid === maria.id) s.push.endpoint = 'https://web.push.apple.com/abc';
+  await kostas.say('seen', { on: true });
+  await anna.say('reach');
+  assert.deepEqual(anna.last('reach').soft, { [nikos.id]: ['web'], [maria.id]: ['ios'], [kostas.id]: ['page'] });
+  assert.deepEqual(anna.last('reach').list, []);
 });

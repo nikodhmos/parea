@@ -95,7 +95,7 @@ test('5. a friend\'s SOS on the screen counts as seen only after a tap, and soun
   assert.ok(await until(() => a.me.rang.length));
   assert.deepEqual(a.me.saw, []);
   const n = await p.evaluate(() => __sounds.length);
-  await p.clock.fastForward(3 * MIN);
+  await p.clock.fastForward(8 * MIN);                                      // the first five minutes are without a gap
   assert.ok(await until(async () => (await p.evaluate(() => __sounds.length)) > n), 'sounds again after some minutes');
   await p.locator('dialog [data-do=close]').click();
   assert.ok(await until(() => a.me.saw.length));
@@ -318,8 +318,13 @@ test('reach: the SOS screen says whom it can\'t ring, before anything is sent', 
   const p = await open(net, { storage: seatOf(a) });
   assert.ok(await has(p, '#panel', /Μαρία/));
   await p.locator('[data-do=sos]').first().click();
+  assert.ok(await has(p, 'dialog', /Φτάνει σε όλους, αλλά όχι παντού σαν ξυπνητήρι/), await p.text('dialog'));   // an old version of the app, and an open page
+  await b.listen(7);
+  await c.link(); await c.listen(7); await c.close();
+  await p.locator('dialog [data-do=close]').first().click();
+  await p.locator('[data-do=sos]').first().click();
   assert.ok(await has(p, 'dialog', /Μπορεί να χτυπήσει σε όλους/), await p.text('dialog'));
-  await c.close();
+  await c.open(); await c.say('ot', { on: false }); await c.close();
   await p.locator('dialog [data-do=close]').first().click();
   await p.locator('[data-do=sos]').first().click();
   assert.ok(await has(p, 'dialog', /Δεν μπορεί να χτυπήσει σε: Μαρία \(χωρίς ειδοποιήσεις\)/), await p.text('dialog'));

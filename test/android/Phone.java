@@ -97,7 +97,8 @@ public class Phone {
             case "fullscreen": Rig.full = x.equals("on"); break;
             case "alarms": Store.box(c).edit().putString("alarms", x.replace("\\n", "\n").replace("\\t", "\t")).commit(); for (String l : Store.alarms(c)) { String[] p = l.split("\t"); Push.ask(c, p[0], p[1], true); } break;
             case "shows": Note.shows(c, x); break;
-            case "seen": Note.seen(c); break;
+            case "seen": if (x.isEmpty()) Note.seen(c); else Note.seen(c, x); break;
+            case "left": Main.front = false; Note.left(c); break;
             case "lack": Rig.say("LACK " + Store.lack(c)); break;
             case "volume": if (!x.isEmpty()) android.media.AudioManager.alarm = Integer.parseInt(x); Rig.say("VOLUME " + android.media.AudioManager.alarm); break;
             case "compass": { if (x.equals("absent")) { Rig.noCompass = true; break; } if (x.equals("none")) { Rig.north = null; break; } String[] p = x.split(" "); Rig.north = new float[] { Float.parseFloat(p[0]), Float.parseFloat(p[1]), Float.parseFloat(p[2]) }; break; }

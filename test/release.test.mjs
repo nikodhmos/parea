@@ -21,8 +21,9 @@ test('34. neither the signing key nor its password is in the repo', () => {
 });
 
 test('the service worker keeps every file the page needs to open without a connection', () => {
+  // live.js is another page, for somebody outside the group: it shows nothing without a connection anyway.
   const shell = read('public/sw.js').match(/SHELL = \[([^\]]+)\]/)[1];
-  for (const f of readdirSync(new URL('../public/', import.meta.url)).filter((x) => /\.(js|css)$/.test(x) && x !== 'sw.js')) assert.ok(shell.includes(`'/${f}'`), f);
+  for (const f of readdirSync(new URL('../public/', import.meta.url)).filter((x) => /\.(js|css)$/.test(x) && !['sw.js', 'live.js'].includes(x))) assert.ok(shell.includes(`'/${f}'`), f);
 });
 
 test('every text is there in both languages', async () => {

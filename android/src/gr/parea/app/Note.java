@@ -170,12 +170,12 @@ final class Note {
     static void arrived(Context c, JSONObject d, String link, Wire.Line line) {
         String type = d.optString("type"), of = d.optString("of").replaceAll("[^\\w-]", "");
         boolean sos = "sos".equals(type);
-        if (sos && known(c, d, link)) return;
+        if (sos ? known(c, d, link) : "trial".equals(type) && Store.saw(c, key(d))) return;
         if (sos) unsaid.put(d.optString("tag", "news"), new String[] { link, of });
         boolean shown = alert(c, d, link);
         if (!shown) return;
         if (sos) { unsaid.remove(d.optString("tag", "news")); say(link, "{\"_type\":\"got\",\"of\":\"" + of + "\"}", line); }
-        else if ("drill".equals(type)) say(link, "{\"_type\":\"rang\",\"of\":\"" + of + "\",\"ts\":" + d.optLong("ts") + "}", line);
+        else if ("drill".equals(type) || "trial".equals(type)) say(link, "{\"_type\":\"rang\",\"of\":\"" + of + "\",\"ts\":" + d.optLong("ts") + "}", line);
     }
 
     private static final Map<String, String[]> unsaid = new ConcurrentHashMap<String, String[]>();   // an SOS that is here but makes no sound yet: whose, and where to say so once it does
@@ -194,7 +194,7 @@ final class Note {
     static synchronized boolean alert(final Context c, final JSONObject d, final String link) {
         final String type = d.optString("type"), tag = d.optString("tag", "news"), title = d.optString("title", "Parea"), body = d.optString("body");
         String url = d.optString("url").startsWith("/#") ? d.optString("url") : "";
-        boolean sos = "sos".equals(type), drill = "drill".equals(type);         // a test: the same sound, once
+        final boolean sos = "sos".equals(type) || "trial".equals(type), drill = "drill".equals(type);     // a trial is the real thing on one's own phone, for a minute; a test for others is the same sound, once
         boolean chat = "chat".equals(type), buzz = "buzz".equals(type);
         if (!sos && twice(tag + "@" + d.optLong("ts") + "@" + d.optLong("id"))) return false;
         if ("safe".equals(type)) {                                               // over: nothing may go on ringing
@@ -237,9 +237,9 @@ final class Note {
         } else if (drill) Siren.ring(c, true, 20000);
         Runnable show = new Runnable() {
             @Override public void run() {
-                if ("sos".equals(type) && (!ringing.containsKey(tag) || (Main.front && onPage.contains(tag)))) return;
+                if (sos && (!ringing.containsKey(tag) || (Main.front && onPage.contains(tag)))) return;
                 try {
-                    if ("sos".equals(type)) manager(c).cancel(tag, 2);           // the quiet notice of the last time makes no sound again
+                    if (sos) manager(c).cancel(tag, 2);                          // the quiet notice of the last time makes no sound again
                     manager(c).notify(tag, 2, n);
                 } catch (RuntimeException e) { /* notices are switched off: it sounds all the same */ }
             }
@@ -268,6 +268,10 @@ final class Note {
     private static long lasts(final Context c, final String tag, final JSONObject d, final String link) {
         final long now = SystemClock.elapsedRealtime();
         String key = key(d);
+        if ("trial".equals(d.optString("type"))) {
+            plan(tag, 60000, new Runnable() { @Override public void run() { over(c, tag); manager(c).cancel(tag, 2); Sos.close(tag); } });
+            return 60000;
+        }
         if (!first.containsKey(key)) {
             first.put(key, now);
             if (awake == null) (awake = ((PowerManager) c.getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parea:friend")).setReferenceCounted(false);
@@ -304,10 +308,32 @@ final class Note {
     /** Our own page shows that SOS, as large as the screen: no notice has to lie on top of it. */
     static void shows(Context c, String tag) { onPage.add(tag); manager(c).cancel(tag, 2); }
 
-    /** Closed on the page: whatever sounds here has been seen. */
+    /** Our own page isn't on the screen any more, or the phone has just been locked: what still sounds has to be seen all the same. */
+    static void left(Context c) {
+        for (Map.Entry<String, Notification> e : ringing.entrySet()) if (onPage.remove(e.getKey())) try { manager(c).notify(e.getKey(), 2, e.getValue()); } catch (RuntimeException x) { /* notices are switched off */ }
+    }
+
+    /** Closed on the page: that one has been seen. */
+    static void seen(Context c, String tag) {
+        String k = keys.get(tag);
+        if (k != null) Store.sawIt(c, k);
+        over(c, tag);
+        manager(c).cancel(tag, 2);
+    }
+
+    /** All of them, and whoever was looking for this phone has found it. */
     static void seen(Context c) {
-        for (String tag : ringing.keySet()) { String k = keys.get(tag); if (k != null) Store.sawIt(c, k); over(c, tag); manager(c).cancel(tag, 2); }
+        for (String tag : ringing.keySet()) seen(c, tag);
         found(c);
+    }
+
+    /** For more than an hour no friend's SOS could have been heard here. Whoever carries this phone is told, without a sound. */
+    static void mute(Context c) {
+        String why = c.getString(Siren.unwanted(c) ? R.string.mute_dnd : R.string.mute_off);
+        try {
+            manager(c).notify(5, builder(c, QUIET).setSmallIcon(R.drawable.ic_stat).setContentTitle(c.getString(R.string.mute)).setContentText(why).setStyle(new Notification.BigTextStyle().bigText(why))
+                    .setAutoCancel(true).setColor(0xffcf2e25).setPriority(Notification.PRIORITY_LOW).setContentIntent(open(c, "/#ready", 7)).build());
+        } catch (RuntimeException e) { /* notices are switched off altogether: the page says so when it is opened */ }
     }
 
     /** While it sounds on a phone where nothing else of ours is running. */

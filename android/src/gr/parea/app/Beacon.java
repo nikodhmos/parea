@@ -907,6 +907,7 @@ public final class Beacon extends Service implements LocationListener {
             deaf = !Note.rings(Beacon.this);                                     // whoever sends an SOS sees whom it can't reach
             lack = Store.lack(Beacon.this);
             if (deaf != was || !lack.equals(had)) poke();
+            Store.mute(Beacon.this, deaf);
             hand.postDelayed(this, MINUTE);
         }
     };

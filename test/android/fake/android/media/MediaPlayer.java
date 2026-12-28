@@ -12,8 +12,9 @@ public class MediaPlayer {
     public void setOnCompletionListener(OnCompletionListener l) { done = l; }
     public void prepare() { }
     public void start() {
-        android.os.Rig.say("SIREN " + (loop ? "loop" : "once") + " volume=" + AudioManager.alarm + (out != null ? " out=" + out.getType() : "") + (loud < 1 ? " soft" : "") + " at=" + android.os.Rig.now());
+        android.os.Rig.say("SIREN " + (loop ? "loop" : "once") + " volume=" + AudioManager.alarm + (out != null ? " out=" + out.getType() : "") + (loud < 1 ? " soft" : ""));
+        android.os.Rig.say("HEARD " + (loop ? "loop" : "once") + " from=" + android.os.Rig.now());
         if (!loop) new android.os.Handler().postDelayed(() -> { if (!gone) done.onCompletion(this); }, 4000);
     }
-    public void release() { gone = true; android.os.Rig.say("SIREN off at=" + android.os.Rig.now()); }
+    public void release() { gone = true; android.os.Rig.say("SIREN off"); android.os.Rig.say("HEARD to=" + android.os.Rig.now()); }
 }

@@ -40,9 +40,9 @@ final class Siren {
 
     private static AudioManager audio(Context c) { return (AudioManager) c.getSystemService(Context.AUDIO_SERVICE); }
 
-    /** On the phone, with this one at somebody's ear. */
+    /** On the phone, with this one at somebody's ear, or something in it. On the loudspeaker it isn't. */
     private static boolean talking(Context c) {
-        try { int m = audio(c).getMode(); return m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION; } catch (RuntimeException e) { return false; }
+        try { AudioManager a = audio(c); int m = a.getMode(); return (m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION) && !a.isSpeakerphoneOn(); } catch (RuntimeException e) { return false; }
     }
 
     /** A friend's SOS, for so long; or a test, once. */

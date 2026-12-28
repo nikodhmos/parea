@@ -79,10 +79,25 @@ test('"tell me if he isn\'t at school by nine": told if not, not told if he is o
   await cloud.pass(next('09:00') + 5 * MIN - clock());
   assert.equal(events(anna, 'late').length, 1, 'he had been there');
   assert.equal(anna.me.watches[0].at, next('09:00'), 'and tomorrow again');
-  await nikos.say('unwatch', { id: anna.me.watches[0].id });
-  assert.equal(anna.me.watches.length, 1, 'only whoever made it takes it away');
+  await maria.say('unwatch', { id: anna.me.watches[0].id });
+  assert.equal(anna.me.watches.length, 1, 'it is nobody else\'s business');
   await anna.say('unplace', { id: place });
   assert.deepEqual([anna.me.watches, nikos.me.watched], [[], []], 'without the place it means nothing');
+});
+
+test('whoever a "tell me if" is about can say no: it is gone, and whoever asked for it hears that', async () => {
+  const cloud = new Cloud(), [anna, nikos, maria] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await anna.subscribe();
+  await anna.say('watch', { of: nikos.id, kind: 'still', hours: 12 });
+  assert.equal(nikos.me.watched.length, 1);
+  await anna.close();
+  await nikos.say('unwatch', { id: nikos.me.watched[0].id });
+  assert.equal(nikos.me.watched.length, 0);
+  assert.match(anna.pushed.at(-1).title, /Νίκος: δεν θέλει ειδοποίηση/);
+  await anna.open();
+  assert.equal(anna.state.me.watches.length, 0);
+  assert.equal(anna.state.events[0].type, 'nowatch');
+  assert.ok(!maria.log.some((d) => d.e?.type === 'nowatch'), 'that is between the two');
 });
 
 test('"by nine" stays nine when the clocks change, on the days that were chosen, and one without days is for once', async () => {

@@ -13,6 +13,7 @@ import android.os.IBinder;
  */
 public final class Alarm extends Service {
     private static boolean on;
+    private static Alarm self;
 
     static synchronized void start(Context c) {
         if (on) return;
@@ -24,14 +25,15 @@ public final class Alarm extends Service {
     }
 
     static synchronized void stop(Context c) {
-        if (!on) return;
         on = false;
-        c.stopService(new Intent(c, Alarm.class));
+        if (self != null) self.stopSelf();                                       // not before it has begun: Android would stop the whole app for that
+        self = null;
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
         Note.channels(this);
         try { startForeground(6, Note.sounding(this)); } catch (RuntimeException e) { /* it goes on without */ }
+        synchronized (Alarm.class) { if (on) self = this; else stopSelf(); }
         return START_NOT_STICKY;
     }
 

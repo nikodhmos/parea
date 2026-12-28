@@ -110,7 +110,7 @@ public final class Rig {
     public static volatile boolean dnd;
     /** Google's own services are on this phone. An SOS may fill its locked screen. Somebody is listening to music. */
     public static volatile boolean google = true, full = true, music;
-    /** What the phone does with sound just now, as in AudioManager: 2 is a phone call. And where sound can come out: 1 the ear piece, 2 the speaker, 8 Bluetooth … */
+    /** What the phone does with sound just now, as in AudioManager: 2 is a phone call, -2 the same on the loudspeaker. And where sound can come out: 1 the ear piece, 2 the speaker, 8 Bluetooth … */
     public static volatile int talk;
     public static final List<Integer> outputs = new java.util.concurrent.CopyOnWriteArrayList<>(Arrays.asList(1, 2));
     public static volatile android.net.ConnectivityManager.NetworkCallback net;

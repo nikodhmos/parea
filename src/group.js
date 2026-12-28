@@ -439,7 +439,7 @@ export class Group extends DurableObject {
   once(m, n, act) {
     const e = n && this.sql.exec("SELECT * FROM (SELECT id, ts, type, mid, data FROM events WHERE mid = ? ORDER BY id DESC LIMIT 100) WHERE json_extract(data, '$.n') = ?", m.id, n).toArray()[0];
     if (!e) act();
-    else this.tell(m.id, { t: 'event', e: { id: e.id, ts: e.ts, type: e.type, mid: e.mid, ...parse(e.data) } });
+    else this.tell(m.id, { t: e.type === 'chat' ? 'chat' : 'event', e: { id: e.id, ts: e.ts, type: e.type, mid: e.mid, ...parse(e.data) } });
   }
 
   cast(msg, except) {
@@ -816,7 +816,7 @@ export class Group extends DurableObject {
   happen(type, m, data = {}, ts = Date.now()) {
     const all = { name: m.name, ...data };
     const { id } = this.sql.exec('INSERT INTO events (ts, type, mid, data) VALUES (?, ?, ?, ?) RETURNING id', ts, type, m.id, JSON.stringify(all)).one();
-    const news = { t: 'event', e: { id, ts, type, mid: m.id, ...all } };
+    const news = { t: type === 'chat' ? 'chat' : 'event', e: { id, ts, type, mid: m.id, ...all } };
     if (data.to) for (const x of [m.id, data.to]) this.tell(x, news);
     else this.cast(news);
     const late = Date.now() - ts;
@@ -853,7 +853,7 @@ export class Group extends DurableObject {
     const kind = type.startsWith('lapsed') ? 'safe' : type;               // it takes the place of the SOS alert, as "is OK" does
     return {
       ...words(to.lang, type, from.name, type === 'chat' ? { ...data, group: this.meta.name } : data), type: kind, ts: type === 'sos' ? from.sos : data.at || Date.now(),
-      tag: `${kind}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}${type === 'chat' ? `&c=${data.to ? from.id : 'all'}` : ''}`,
+      tag: type === 'chat' ? `chat-${data.to ? from.id : this.meta.gid}` : `${kind}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}${type === 'chat' ? `&c=${data.to ? from.id : 'all'}` : ''}`,
       ...((type === 'sos' || type === 'drill') && { of: from.id }),
     };
   }
@@ -964,8 +964,8 @@ export class Group extends DurableObject {
       for (const ws of lines) try { ws.send(text); sent++; } catch { /* gone */ }
       return sent > 0;
     }
-    this.served(to.id, message.tag);
-    this.sql.exec('INSERT INTO waiting (mid, ts, msg) VALUES (?, ?, ?)', to.id, now, text);
+    if (message.type !== 'chat') this.served(to.id, message.tag);          // somebody's second message doesn't take the place of the first
+    this.sql.exec('INSERT INTO waiting (mid, ts, msg) VALUES (?, ?, ?)', to.id, now + (message.type === 'chat' ? DAY - KEEP_WAITING : 0), text);   // words are still worth reading the next morning
     for (const ws of lines) this.hand(to, ws);
     return lines.some((ws) => this.lately(ws));
   }
@@ -993,6 +993,7 @@ export class Group extends DurableObject {
     for (const t of ['sessions', 'tickets', 'route', 'events', 'waiting', 'drives']) this.sql.exec(`DELETE FROM ${t} WHERE mid = ?`, m.id);
     this.sql.exec("DELETE FROM events WHERE json_extract(data, '$.to') = ?", m.id);
     this.sql.exec('DELETE FROM waiting WHERE instr(msg, ?) > 0', m.id);
+    this.sql.exec("DELETE FROM events WHERE type = 'chat' AND json_extract(data, '$.to') = ?", m.id);
     this.sql.exec('DELETE FROM members WHERE id = ?', m.id);
     this.tail.delete(m.id);
     for (const ws of this.ctx.getWebSockets(m.id)) {
@@ -1051,12 +1052,12 @@ export class Group extends DurableObject {
       if (!since || since === w.told || now - since < w.hours * HOUR || of.mode === 'paused') return;
       w.told = since;
       this.watch(w);
-      return this.happen('still', of, { to: w.mid, hours: Math.floor((now - since) / HOUR), ...(of.place && { place: this.places.get(of.place)?.name }) });
+      return this.happen('still', of, { to: w.mid, toName: this.members.get(w.mid)?.name, hours: Math.floor((now - since) / HOUR), ...(of.place && { place: this.places.get(of.place)?.name }) });
     }
     if (w.at > now) return;
     // Been there within the last three hours counts as well: they may have left again already.
     const been = of.place === p.id || this.sql.exec("SELECT 1 FROM events WHERE mid = ? AND type = 'arrive' AND ts > ? AND json_extract(data, '$.place') = ? LIMIT 1", of.id, w.at - 3 * HOUR, p.name).toArray().length > 0;
-    if (!been && now - w.at < HOUR) this.happen('late', of, { to: w.mid, place: p.name, time: w.time, ...((of.mode !== 'precise' || of.fake || !of.loc || now - Math.max(of.loc.ts, this.alive(of)) > 30 * MIN) && { blind: 1 }) });
+    if (!been && now - w.at < HOUR) this.happen('late', of, { to: w.mid, toName: this.members.get(w.mid)?.name, place: p.name, time: w.time, ...((of.mode !== 'precise' || of.fake || !of.loc || now - Math.max(of.loc.ts, this.alive(of)) > 30 * MIN) && { blind: 1 }) });
     if (!w.days?.length) return this.unwatch(w);
     w.at = nextTime(w.at, w.days, w.tz, now);
     this.watch(w);
@@ -1500,10 +1501,10 @@ const ACTIONS = {
     if (to.prefs.buzz === false) return answer(false, 'off');
     if (Date.now() - (g.asked.get(key) || 0) < MIN) return answer(false, 'soon');
     g.asked.set(key, Date.now());
-    const lines = to.ot && to.line ? g.ctx.getWebSockets('bg:' + to.id).filter((x) => g.lately(x)).length : 0, open = g.ctx.getWebSockets(to.id).some((s) => s.deserializeAttachment()?.visible);
+    const lines = to.ot && to.line ? g.ctx.getWebSockets('bg:' + to.id).filter((x) => g.lately(x)) : [], open = g.ctx.getWebSockets(to.id).some((s) => s.deserializeAttachment()?.visible);
     if (open) g.tell(to.id, { t: 'buzz', from: m.id });
     const sent = g.alert('buzz', m, {}, to.id);
-    answer(!!lines || open, lines || open ? '' : sent ? 'push' : 'silent');
+    answer(!!lines.length || open, lines.some((x) => x.deserializeAttachment()?.v >= 7) ? '' : lines.length ? 'old' : open ? '' : sent ? 'push' : 'silent');
   },
 
   drives(g, m, d, ws) {

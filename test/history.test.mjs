@@ -171,7 +171,7 @@ test('a group from the version before this moves over: the owner keeps five days
   near(list[0].end - list[0].start, 2 * HOUR, 6 * MIN, 'at home');
   assert.ok(Math.abs(list[1].m - 5000) < 300, `${Math.round(list[1].m)} m`);
   assert.deepEqual(anna.state.events.filter((e) => ['arrive', 'leave'].includes(e.type)).map((e) => e.type), ['leave'], 'only what really happened stays in the news');
-  assert.equal(sql("SELECT v FROM meta WHERE k = 'schema'")[0].v, '4');
+  assert.equal(sql("SELECT v FROM meta WHERE k = 'schema'")[0].v, '5');
   cloud.sleep(gid);
   assert.equal(cloud.group(gid).members.size, 2, 'and once is enough');
 });

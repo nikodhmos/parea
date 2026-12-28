@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { Cloud, crew, at, stroll, clock, MIN, HOUR, DAY } from './cloud.mjs';
 
 const HOME = [39.36, 22.94], SCHOOL = [39.37, 22.95];
-const chat = (p) => { const s = p.state.chat.map((e) => e.text).reverse(); return [...s, ...p.log.filter((d) => d.t === 'event' && d.e.type === 'chat').map((d) => d.e.text)]; };
+const chat = (p) => { const s = p.state.chat.map((e) => e.text).reverse(); return [...s, ...p.log.filter((d) => d.t === 'chat').map((d) => d.e.text)]; };
 const events = (p, type) => p.log.filter((d) => d.t === 'event' && d.e.type === type).map((d) => d.e);
 async function sit(cloud, p, [lat, lon], min = 5) { for (let i = 0; i < min; i++) { await p.say('loc', at(lat, lon, { spd: 0 })); await cloud.pass(MIN); } }
 /** The next time it is so late in Athens. */
@@ -23,15 +23,27 @@ test('words for everybody and words for one: only those two read them, also afte
   assert.deepEqual(chat(maria), ['Πάμε για καφέ;']);
   assert.ok(![...nikos.state.events, ...maria.state.events].some((e) => e.type === 'chat'), 'not among the arrivals');
   const rang = nikos.heard.filter((d) => d.type === 'chat');
-  assert.deepEqual(rang.map((d) => [d.title, d.body]), [['Άννα · Παρέα', 'Πάμε για καφέ;'], ['Άννα', 'Μόνο για σένα']]);
+  assert.deepEqual(rang.map((d) => [d.title, d.body]), [['Παρέα', 'Άννα: Πάμε για καφέ;'], ['Άννα', 'Μόνο για σένα']]);
   assert.match(rang[0].url, /&c=all$/);
   assert.ok(rang[1].url.endsWith(`&c=${anna.id}`));
-  assert.deepEqual(maria.pushed.map((d) => d.body), ['Πάμε για καφέ;'], 'and not what was for somebody else');
+  assert.deepEqual(maria.pushed.map((d) => d.body), ['Άννα: Πάμε για καφέ;'], 'and not what was for somebody else');
   await maria.say('chat', { text: ' ', to: anna.id }); await maria.say('chat', { text: 'x', to: maria.id }); await maria.say('chat', { text: 'y', to: 'nobody' });
-  assert.equal(events(maria, 'chat').length, 0);
+  assert.ok(!maria.log.some((d) => d.t === 'chat'), 'nothing to nobody');
+  assert.ok(!anna.log.some((d) => d.t === 'event' && d.e.type === 'chat'), 'an older page would show an empty line in the news');
   await cloud.pass(7 * DAY + 20 * MIN);
   await anna.open();
   assert.deepEqual(anna.state.chat, [], 'gone after a week, like the rest');
+});
+
+test('a phone without internet gets every message once it is back, not only the last', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.listen(); await nikos.close();
+  nikos.line.close();
+  await cloud.pass(MIN);
+  for (const text of ['ένα', 'δύο', 'τρία']) await anna.say('chat', { text, to: nikos.id });
+  await cloud.pass(10 * HOUR);                                              // off for the whole night
+  await nikos.listen();
+  assert.deepEqual(nikos.heard.filter((d) => d.type === 'chat').map((d) => d.body), ['ένα', 'δύο', 'τρία']);
 });
 
 test('somebody leaves the group: what they wrote goes with them', async () => {
@@ -40,7 +52,7 @@ test('somebody leaves the group: what they wrote goes with them', async () => {
   await cloud.fetch('/api/leave', { body: { g: nikos.seat.gid, m: nikos.id, token: nikos.seat.token } }).catch(() => {});
   await anna.say('kick', { id: nikos.id });
   await maria.open();
-  assert.deepEqual(maria.state.chat, []);
+  assert.deepEqual(maria.state.chat, [], 'and what was written to them');
 });
 
 test('"tell me if he isn\'t at school by nine": told if not, not told if he is or has been, and he can read that it exists', async () => {

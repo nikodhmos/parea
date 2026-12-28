@@ -60,7 +60,7 @@ public final class Beacon extends Service implements LocationListener {
     private Unsent unsent;                                 // used on the net thread only
     private LocationManager places;
     private SensorManager sensors;
-    private Sensor stirSensor, weight;                     // one that wakes the phone up when it is carried along, and one that knows which way is down
+    private Sensor stirSensor, weight, compass;            // one that wakes the phone up when it is carried along, one that knows which way is down, and one for north
     private Awake look, post, wire, news, touch;           // what the phone has to stay awake for
     private int posts;                                     // jobs that wait or run on the net thread
     private ConnectivityManager.NetworkCallback online;
@@ -73,7 +73,9 @@ public final class Beacon extends Service implements LocationListener {
     private boolean held, rough, asked;
     private volatile boolean deaf;                         // Android shows none of our notices, so no SOS can ring here
     private String tuned = "", shown = "", kept;
-    private float[] pose, lies;                            // how the phone lay when it last knew where it was, and how it lies now
+    private float[] pose, lies;                            // how the phone lay when it last knew where it was, and how it lies now: which way is down, and north
+    private final float[][] felt = new float[6][5];        // what the two sensors say just now
+    private int downs, norths, mute;                       // how often each of them has answered; and how many times the compass hasn't
     private Network wifi, port;                            // the wifi it is connected to, and the one it was connected to then
     private boolean feeling;
     private final List<Runnable> onFelt = new ArrayList<Runnable>();
@@ -121,6 +123,7 @@ public final class Beacon extends Service implements LocationListener {
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         stirSensor = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
         weight = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        compass = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         look = new Awake(power, "look");
         post = new Awake(power, "send");
@@ -323,35 +326,70 @@ public final class Beacon extends Service implements LocationListener {
 
     /**
      * On some phones the motion sensor is slow, or misses things. So now and then,
-     * whenever the phone is awake anyway, Parea looks which way is down: a phone
-     * that nobody has touched lies exactly as before. That costs next to nothing.
+     * whenever the phone is awake anyway, Parea looks which way is down and which
+     * way is north: a phone that nobody has touched lies exactly as before. From
+     * one table to another only north is different. That costs next to nothing.
      */
     private void feel(Runnable then) {
         if (weight == null) { motion.touched = true; if (then != null) then.run(); return; }
         if (then != null) onFelt.add(then);
         if (feeling) return;
         feeling = true;
+        downs = norths = 0;
         touch.least(3000);
         hand.postDelayed(numb, 2000);
-        sensors.registerListener(scales, weight, SensorManager.SENSOR_DELAY_NORMAL, hand);
+        sensors.registerListener(scales, weight, SensorManager.SENSOR_DELAY_UI, hand);
+        if (compass != null) sensors.registerListener(scales, compass, SensorManager.SENSOR_DELAY_UI, hand);
     }
 
     private final SensorEventListener scales = new SensorEventListener() {
-        @Override public void onSensorChanged(SensorEvent e) { if (feeling) felt(new float[] { e.values[0], e.values[1], e.values[2] }); }
+        @Override public void onSensorChanged(SensorEvent e) {
+            boolean north = e.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD;
+            int n = north ? norths : downs;
+            if (!feeling || n >= 5) return;
+            for (int i = 0; i < 3; i++) felt[north ? i + 3 : i][n] = e.values[i];
+            if (north) norths++; else downs++;
+            if (downs == 5 && (norths == 5 || compass == null)) enough();
+        }
         @Override public void onAccuracyChanged(Sensor s, int accuracy) { }
     };
-    private final Runnable numb = new Runnable() { @Override public void run() { if (feeling) felt(null); } };   // it doesn't answer: then nobody knows
 
-    private void felt(float[] how) {
+    /** One of the two doesn't answer. Without north it has to do; without down nobody knows. */
+    private final Runnable numb = new Runnable() {
+        @Override public void run() {
+            if (!feeling) return;
+            if (compass != null && norths == 0 && downs > 0 && ++mute >= 3) compass = null;   // there is none that works
+            enough();
+        }
+    };
+
+    /** The middle one of so many numbers: a single odd one makes no difference. NaN if there are none. */
+    private static float middle(float[] all, int n) {
+        if (n == 0) return Float.NaN;
+        float[] row = java.util.Arrays.copyOf(all, n);
+        java.util.Arrays.sort(row);
+        return row[n / 2];
+    }
+
+    private void enough() {
         feeling = false;
         hand.removeCallbacks(numb);
         sensors.unregisterListener(scales);
         feltAt = up();
-        lies = how;
-        if (how == null || pose == null || Math.abs(how[0] - pose[0]) + Math.abs(how[1] - pose[1]) + Math.abs(how[2] - pose[2]) > 0.9f) motion.touched = true;
+        lies = downs == 0 ? null : new float[6];
+        for (int i = 0; lies != null && i < 6; i++) lies[i] = middle(felt[i], i < 3 ? downs : plugged ? 0 : norths);   // a charger pulls at the compass
+        if (lies == null || pose == null || apart(lies, pose)) motion.touched = true;
+        else if (Float.isNaN(pose[3])) pose = lies;
         List<Runnable> all = new ArrayList<Runnable>(onFelt);
         onFelt.clear();
         for (Runnable r : all) r.run();
+    }
+
+    /** By more than what a phone that nobody touches says from one time to the next. What isn't known makes no difference. */
+    private static boolean apart(float[] a, float[] b) {
+        float tilt = 0, turn = 0;
+        for (int i = 0; i < 3; i++) { tilt += Math.abs(a[i] - b[i]); turn += (a[i + 3] - b[i + 3]) * (a[i + 3] - b[i + 3]); }
+        return tilt > 0.6f || turn > 15 * 15;                                    // three or four degrees; a tenth of a turn
     }
 
     /** It is where Parea thinks it is, and lies like this. */
@@ -464,12 +502,15 @@ public final class Beacon extends Service implements LocationListener {
         boolean agrees = !motion.moving && motion.fresh && motion.holds();
         if (agrees && glanceUntil > 0) { glanceUntil = 0; hand.removeCallbacks(nothing); tuned = ""; listen(); }
         if (agrees && (was || motion.touched)) { feel(known); keep(); }
-        if (was != motion.moving) { listen(); keep(); }
+        if (was != motion.moving) { listen(); keep(); if (motion.hunch) hand.postDelayed(brief, Motion.SOON + 1000); }
         if (!motion.sure || !motion.fresh) return;
         long then = System.currentTimeMillis() - Math.max(0, age(l));                                   // when it was measured, not when we heard of it
         if (worth || asked || told != null) { asked = false; report(then); check(); }
         else if (live()) whisper(then);
     }
+
+    /** Nothing has touched it, and no satellite answers either: that was enough of a look. */
+    private final Runnable brief = new Runnable() { @Override public void run() { if (motion.rest(up())) listen(); } };
 
     /** What it knows about this place, for after a restart. */
     private void keep() {

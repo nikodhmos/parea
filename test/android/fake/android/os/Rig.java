@@ -101,7 +101,9 @@ public final class Rig {
     public static volatile android.hardware.TriggerEventListener motion;
     /** How the phone lies, as its accelerometer feels it. null: there is none that works. */
     public static volatile float[] pose = { 0.1f, 0.2f, 9.8f };
-    public static volatile android.hardware.SensorEventListener scales;
+    /** Which way its compass feels the earth's field, in microtesla. null: it doesn't answer. Or the phone has none at all. */
+    public static volatile float[] north = { 20f, 12f, -39f };
+    public static volatile boolean noCompass;
     public static volatile android.net.ConnectivityManager.NetworkCallback net;
     public static volatile android.net.Network wifi;
 

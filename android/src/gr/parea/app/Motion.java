@@ -16,6 +16,7 @@ final class Motion {
     static final long LATER = 6 * 3600000L;    // a place that wifi was wrong about is not looked into again before that
     static final long SOON = 75000L;           // wifi has to insist for this long on a place in another part of town
     static final long SURE = 3 * 60000L;       // and for this long on one just around the corner
+    static final long LONG = 60 * 60000L;      // and for this long, if nothing has touched the phone and no satellite answers
     static final int FAR = 600;                // metres: where the one ends and the other begins
 
     /** A spot where the phone stands or stood, and what wifi says there. */
@@ -42,6 +43,9 @@ final class Motion {
             usualLat = usual == 1 ? la : usualLat + (la - usualLat) * k;
             usualLon = usual == 1 ? lo : usualLon + (lo - usualLon) * k;
         }
+
+        /** Wifi has another name for it, not far off, and no satellite has said that the phone is there: so it means this spot. */
+        void called(double la, double lo) { usualLat = la; usualLon = lo; usual = 3; }
 
         /** Has wifi been wrong about that place before, not long ago? */
         boolean lied(double la, double lo, float a, long now) {
@@ -90,8 +94,9 @@ final class Motion {
     private final double[] strayLat = new double[3], strayLon = new double[3];
     private int strays;                        // places in a row that wifi has named while it looked, all of them new
     private double oddLat, oddLon;             // the last place it named at rest that was not the base
-    private long oddAt;
+    private long oddAt, oddFrom;
     private int odd;                           // how many times in a row
+    boolean hunch;                             // it looks although nothing has touched it: satellites may say that it is elsewhere, wifi alone may not
     private double sayLat, sayLon, lastLat, lastLon;   // the place that wifi keeps naming just now, and its last words
     private float sayAcc;
     private int says;
@@ -126,7 +131,9 @@ final class Motion {
     private boolean atBase(double la, double lo, float a, boolean sky, long now) {
         if (base.fits(la, lo, a, sky)) {
             if (!sky && sure && !touched && !moving) base.getUsed(la, lo);
-            if (odd > 0) { base.lie(oddLat, oddLon, oddAt); odd = 0; }           // so that was wrong
+            if (odd > 0 && sky && base.usual < 3 && metres(oddLat, oddLon, base.lat, base.lon) <= 120) base.called(oddLat, oddLon);
+            else if (odd > 0) base.lie(oddLat, oddLon, oddAt);                   // so that was wrong
+            odd = 0;
             if (near++ == 0) nearAt = now;
             away = strays = says = 0;
             sure = true;
@@ -155,11 +162,17 @@ final class Motion {
         if (a > 300 && off <= 2 * a + 500) return false;                         // the next cell tower: that says nothing about the street
         if (moving) return (touched && stray(la, lo, a, now)) || insists(off, now);   // satellites are being asked already
         boolean still = sure && !touched;                                        // nothing has moved it since it knew where it was
-        if (still && off <= 120 && base.usual < 3) { base.getUsed(la, lo); stand(); return true; }   // so that is what wifi calls this spot
+        if (still && off <= 120 && base.usual < 3 && odd > 0) { base.called(la, lo); odd = 0; stand(); return true; }
         if (odd > 0 && metres(la, lo, oddLat, oddLon) >= Math.max(150, a)) odd = 0;
+        if (odd == 0) oddFrom = now;
         oddLat = la; oddLon = lo; oddAt = now;
-        boolean home = before != null && before.fits(la, lo, a, false);
-        if (++odd < (home ? 1 : still ? 6 : base.lied(la, lo, a, now) ? 2 : 1)) return false;   // not worth a look yet
+        boolean home = before != null && before.fits(la, lo, a, false), lie = base.lied(la, lo, a, now);
+        if (++odd < (home ? 1 : still ? 6 : lie ? 2 : 1) || (still && !home && now - oddFrom < LONG)) {   // not worth a look yet
+            if (!still || lie || odd != 1 || a > 100) return false;
+            stir(now);                                                           // but perhaps it just lies as it did somewhere else. The sky will tell
+            hunch = true;
+            return false;
+        }
         doubt(now);
         stir(now);
         listen(la, lo, a, now);
@@ -185,6 +198,7 @@ final class Motion {
      * has been wrong about that very place before.
      */
     private boolean insists(double off, long now) {
+        if (hunch && !touched) return false;
         boolean lie = base.lied(sayLat, sayLon, sayAcc, now) || (before != null && before.lied(sayLat, sayLon, sayAcc, now));
         long need = !touched || anchored || lie ? REST - 20000 : off >= FAR ? SOON : SURE;
         if (says < 4 || sayAcc > 60 || now - sayAt < need || now - skyAt < need || (off <= 120 && base.usual < 3)) return false;
@@ -265,7 +279,8 @@ final class Motion {
 
     /** Satellites can go off. */
     private void settle() {
-        moving = false;
+        if (hunch && odd > 0 && standing()) base.lie(oddLat, oddLon, oddAt);     // no satellite has confirmed it: one look is enough
+        moving = hunch = false;
         near = away = 0;
         if (standing() && here > 0) base.learn(hereLat, hereLon, Math.min(here, 0.12), hereAcc);
         if (!standing() && next.weight > 0) { base = next; next = new Base(); left = false; before = null; }
@@ -274,8 +289,8 @@ final class Motion {
 
     /** Standing around for a while, or nothing found for as long? Then GPS can go off. True if that just changed. */
     boolean rest(long now) {
-        if (!moving || now - spotAt < REST) return false;
-        boolean there = feels && holds();                                        // nothing has moved it since it knew where it was, however little it can see from there
+        if (!moving || now - spotAt < (hunch && skyAt < spotAt ? SOON : REST)) return false;
+        boolean there = (feels || hunch) && holds();                             // nothing has moved it since it knew where it was, however little it can see from there
         settle();
         if (now - heardAt >= REST && !there) {                                   // it gave up looking, which is not the same as standing still
             doubt(now);
@@ -288,7 +303,7 @@ final class Motion {
     }
 
     /** Look around properly: at the start, or because a friend is asking. */
-    void stir(long now) { if (!moving) strays = says = 0; moving = true; spotAt = now; near = away = 0; here = hereLat = hereLon = 0; }
+    void stir(long now) { if (!moving) strays = says = 0; moving = true; hunch = false; spotAt = now; near = away = 0; here = hereLat = hereLon = 0; }
 
     /** The phone has moved, or nobody was looking for a while: the last position may be wrong until there is a new one. */
     void doubt(long now) { if (sure || doubtAt == 0) doubtAt = now; sure = false; }

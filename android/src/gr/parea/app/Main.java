@@ -18,6 +18,7 @@ import android.view.WindowManager;
 import android.webkit.DownloadListener;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -42,13 +43,20 @@ public final class Main extends Activity {
 
     private WebView web;
     private volatile boolean trusted;                                           // is our own server's page showing?
-    private boolean resumed, beginAfter;
+    private boolean resumed, beginAfter, blank;                                 // blank: the page is gone, and comes back when somebody looks
     private ValueCallback<Uri[]> picking;
     private GeolocationPermissions.Callback asking;
     private String askingFor;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        window();
+        Note.channels(this);
+        route(getIntent(), true);
+    }
+
+    /** An empty page, ready to show something. */
+    private void window() {
         web = new WebView(this);
         web.setBackgroundColor(getResources().getColor(R.color.ground, getTheme()));
         setContentView(web);
@@ -64,8 +72,9 @@ public final class Main extends Activity {
         web.setDownloadListener(new DownloadListener() {                        // a new version of this app: the browser fetches it
             @Override public void onDownloadStart(String url, String agent, String disposition, String type, long size) { outside(url); }
         });
-        Note.channels(this);
-        route(getIntent(), true);
+        // What draws the page is a process of its own, and a big one. While nobody looks Android may have its memory back:
+        // the part that shares the position needs none of it, and is less likely to be stopped then.
+        if (Build.VERSION.SDK_INT >= 26) try { WebView.class.getMethod("setRendererPriorityPolicy", int.class, boolean.class).invoke(web, 1, true); } catch (Exception e) { /* it keeps its memory */ }
     }
 
     @Override protected void onNewIntent(Intent i) {
@@ -78,6 +87,7 @@ public final class Main extends Activity {
         super.onResume();
         web.onResume();
         resumed = true;
+        if (blank) { blank = false; route(new Intent(), true); }
         front = trusted;
         if (Call.state != Call.OFF) Note.mine(this);
         Beacon.seen(this);
@@ -149,6 +159,22 @@ public final class Main extends Activity {
     }
 
     private final class Pages extends WebViewClient {
+        /**
+         * Android has taken the page's memory back, or the page has crashed. Without
+         * an answer the whole app would be stopped along with it, and with the app
+         * the position that friends see.
+         */
+        public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail why) {
+            if (v != web) return true;
+            trusted = front = false;
+            if (picking != null) { picking.onReceiveValue(null); picking = null; }
+            asking = null;
+            window();                                                           // the old one is not on the screen any more
+            v.destroy();
+            if (resumed) route(new Intent(), true); else blank = true;
+            return true;
+        }
+
         @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
             if (ours(url) || url.startsWith(DEMO) || url.startsWith("file:///android_asset/")) return false;
             if (url.startsWith("https://") || url.startsWith("tel:")) outside(url);
@@ -243,7 +269,7 @@ public final class Main extends Activity {
                 Beacon b = Beacon.self;
                 return new JSONObject().put("v", 7).put("crash", Store.crash(c)).put("app", code()).put("mock", Beacon.faked()).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
                         .put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none").put("exact", Store.exact(c))
-                        .put("battery", Store.unlimited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null)
+                        .put("battery", Store.unlimited(c)).put("limited", Store.limited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null)
                         .put("gapFrom", Store.box(c).getLong("gapFrom", 0)).put("gapTo", Store.box(c).getLong("gapTo", 0))
                         .put("sosOff", Store.box(c).getLong("sosOff", 0)).toString();
             } catch (JSONException e) { return "{}"; }

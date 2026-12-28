@@ -212,6 +212,7 @@ export class Group extends DurableObject {
     this.set('keys', JSON.stringify(keys));
     this.set('origin', origin);
     this.set('created', Date.now());
+    if (num(who.lasts, 1, 60)) this.set('ends', Date.now() + who.lasts * DAY);
     const session = await this.admit(who, 1);
     await this.plan();
     return session;
@@ -499,7 +500,7 @@ export class Group extends DurableObject {
 
   self(m, session) {
     return {
-      id: m.id, admin: !!m.admin, mode: m.mode, resume: m.resume || 0, back: m.back || null,
+      id: m.id, admin: !!m.admin, mode: m.mode, resume: m.resume || 0, back: m.back || null, sharp: m.prefs.sharp || 0,
       prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false, days: m.prefs.days || 0, buzz: m.prefs.buzz !== false, drive: !!m.prefs.drive, mutes: m.prefs.mutes || [] },
       watches: [...this.watches.values()].filter((w) => w.mid === m.id).map((w) => this.tellable(w)), watched: [...this.watches.values()].filter((w) => w.of === m.id).map((w) => this.tellable(w)),   // 0: not asked yet, so it is one day
       share: m.prefs.share?.until > Date.now() ? m.prefs.share.until : 0, guard: m.prefs.guard || null,
@@ -529,7 +530,14 @@ export class Group extends DurableObject {
   }
 
   about() {
-    return { id: this.meta.gid, name: this.meta.name, code: this.meta.gid + this.meta.secret };
+    return { id: this.meta.gid, name: this.meta.name, code: this.meta.gid + this.meta.secret, ...(+this.meta.ends && { ends: +this.meta.ends }) };
+  }
+
+  /** A group that was made for a while is over: whoever is there hears it, and then nothing of it is left. */
+  close() {
+    for (const m of this.members.values()) for (const ws of this.ctx.getWebSockets(m.id)) { say(ws, { t: 'out', ended: true }); shut(ws, 4001, 'gone'); }
+    for (const ws of this.ctx.getWebSockets('bg')) shut(ws, 4001, 'gone');
+    return true;
   }
 
   // ───────────── locations ─────────────
@@ -1154,9 +1162,10 @@ export class Group extends DurableObject {
   }
 
   async plan() {
-    const now = Date.now(), at = [now + 6 * HOUR];
+    const now = Date.now(), at = [now + 6 * HOUR, ...(+this.meta.ends ? [+this.meta.ends] : [])];
     for (const m of this.members.values()) {
       if (m.mode === 'paused' && m.resume) at.push(m.resume);
+      if (m.prefs.sharp && !m.sos) at.push(m.prefs.sharp);
       if (m.sos) at.push(m.sos + SOS_ENDS + 1000, m.undo?.next || Infinity);
       if (m.due) at.push((m.due.at || m.due.ts) + this.dwell(m) + 1000);
       at.push(this.hushed(m) + 1000);
@@ -1182,7 +1191,14 @@ export class Group extends DurableObject {
 
   /** Timed pauses end, old data goes. True when the whole group has been idle for too long. */
   sweep(now = Date.now()) {
+    if (+this.meta.ends && +this.meta.ends <= now) return this.close();
     for (const m of this.members.values()) {
+      if (m.prefs.sharp <= now && !m.sos) {                               // that was for a while, and the while is over
+        delete m.prefs.sharp;
+        if (m.mode === 'approx') { this.blank(m); m.mode = 'precise'; }
+        this.save(m);
+        this.retell(m);
+      }
       if (m.mode === 'paused' && m.resume && m.resume <= now) {
         Object.assign(m, { mode: m.back || 'precise', back: null, resume: 0 });
         this.save(m);
@@ -1403,6 +1419,8 @@ const ACTIONS = {
     m.prefs.chose = at;
     // A timed pause that is already over when it gets here only means: seen again.
     let { mode } = d;
+    if (mode === 'approx' && num(d.until, now + 1, now + 7 * DAY)) m.prefs.sharp = d.until; else delete m.prefs.sharp;   // roughly, and exactly again from then on
+    if (mode === 'approx' && num(d.until, 1, now)) mode = 'precise';
     if (mode === 'paused' && num(d.until, 1, now)) mode = (u.mode === 'paused' ? u.back : u.mode) || 'precise';
     const back = ['precise', 'approx'].includes(d.back) ? d.back : u.mode === 'paused' ? u.back : u.mode, resume = mode === 'paused' && num(d.until, now, now + 7 * DAY) ? d.until : 0;
     if (waits) {                                                         // being found comes first: the choice waits for "I'm OK"
@@ -1415,7 +1433,8 @@ const ACTIONS = {
       g.blank(m);
     } else if (mode === m.mode) {
       g.save(m);
-      return g.tell(m.id, { t: 'me', me: g.self(m) });
+      g.tell(m.id, { t: 'me', me: g.self(m) });
+      return g.plan();
     } else if (mode === 'approx') g.blur(m);
     else {
       if (m.mode === 'approx') g.blank(m);                               // wait for a real position

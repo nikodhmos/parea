@@ -165,7 +165,7 @@ class Room {
       drill: () => { if (d.soon) toast(t('drillSoon'), { ic: 'clock' }); else ui.drill = { ...(ui.drill?.ts === d.ts && ui.drill), ...d, gid: this.seat.gid }; },
       ticket: () => gotTicket(this, d),
       oops: () => toast(t(d.why === 'places' ? 'placesFull' : 'notYours'), { ic: 'info', ms: 6000 }),
-      out: () => { leaveLocally(this); toast(t('removed', { g: this.group.name }), { ms: 6000 }); },
+      out: () => { leaveLocally(this); toast(t(d.ended ? 'lastsOver' : 'removed', { g: this.group.name }), { ms: 6000 }); },
     }[d.t];
     if (!on) return;
     on();
@@ -309,7 +309,7 @@ function confirmed(r) {
   if (!q || !r.me) return;
   const was = JSON.stringify(q), now = r.me.after || r.me;
   if (q.mode && r.me.chose > q.mode.at + r.skew + 1500) delete q.mode;     // chosen again since then, on another device
-  if (q.mode && now.mode === q.mode.mode && (q.mode.mode !== 'paused' || Math.abs((now.resume || 0) - (q.mode.until || 0)) < 2000)) delete q.mode;
+  if (q.mode && now.mode === q.mode.mode && (q.mode.mode === 'precise' || Math.abs((q.mode.mode === 'paused' ? now.resume || 0 : r.me.sharp || 0) - (q.mode.until || 0)) < 2000)) delete q.mode;
   if (q.sos && !!r.me.sos === q.sos.on) {
     if (q.sos.on) { if (saved.sosSound) morse(1); else navigator.vibrate?.(200); }
     delete q.sos;
@@ -538,7 +538,7 @@ const links = () => [...rooms.values()].filter((r) => r.seat.link && !r.seat.dem
     const me = r.me?.after || r.me || {}, wait = chosen(r), how = calling(r) && APP < 3 ? 'precise' : !r.seat.bg ? 'paused' : me.fake ? 'hand' : sharing(r);
     // Then three more: what they have chosen and the server doesn't know yet. If this page is closed before there is a signal, the app passes it on. And last, whether it measures how they drive.
     const drive = APP >= 7 && r.seat.bg && r.me?.prefs.drive, later_ = wait ? [wait.at, wait.mode, wait.until || 0] : drive ? [0, '', 0] : [];
-    return [r.seat.link, how, (how === 'paused' && r.seat.bg && (wait ? wait.until : me.resume)) || 0, (wait ? me.mode : me.back) === 'approx' ? 'approx' : 'precise', ...later_, ...(drive ? ['drive'] : [])].join('\t');
+    return [r.seat.link, how, (how === 'paused' && r.seat.bg ? wait ? wait.until : me.resume : how === 'approx' ? wait ? wait.until : r.me?.sharp : 0) || 0, (wait ? me.mode : me.back) === 'approx' ? 'approx' : 'precise', ...later_, ...(drive ? ['drive'] : [])].join('\t');
   }).join('\n');
 let told = '';
 
@@ -831,6 +831,7 @@ function away(r) {
     if (s.exact === false) return no(t('lackExact'), 'nativeAsk', t('nbAllow'), 'location');
     if (s.loc !== 'always') return no(t('lackAlways'), 'nativeAsk', t('nbAllow'), 'always');
     if (!s.battery) return no(t('lackBattery'), 'nativeAsk', t('nbAllow'), 'battery');
+    if (s.limited) return no(t('lackLimited'), 'nativeAsk', t('setupOpen'), 'app');
     if (!s.alerts) return no(t('lackAlerts'), 'nativeAsk', t('nbAllow'), 'alerts');
     if (s.gapTo > Date.now() - DAY && s.gapTo > (saved.later.gap || 0)) return no(t('gapNote', { a: when(s.gapFrom, Date.now()), b: when(s.gapTo, Date.now()) }), 'gap', t('gapFix'));
     return { yes: t('awayYes') };
@@ -862,7 +863,7 @@ function peopleTab(r) {
   const mode = shows(r), waits = hanging(r, 'mode'), off = r.seat.share === false && !r.seat.demo && !bgOn(r), hand = r.me?.fake;
   const line = off ? t('viewOnly') : calling(r) ? t(vague() ? 'sosVague' : 'sharingSos') : hand ? t('byHand') : waits ? t(mode === 'paused' ? 'pausePending' : 'modePending')
     : mode === 'paused' ? (r.me?.resume ? t('pausedUntil', { t: when(r.me.resume, r.now) }) : t('sharingPaused'))
-      : geo.state === 'looking' && !r.mine?.loc ? t('noGps') : mode === 'approx' ? t('sharingRough') : t(vague() ? 'sharingVague' : 'sharingExact');
+      : geo.state === 'looking' && !r.mine?.loc ? t('noGps') : mode === 'approx' ? (r.me?.sharp ? t('sharingRoughTo', { t: when(r.me.sharp, r.now) }) : t('sharingRough')) : t(vague() ? 'sharingVague' : 'sharingExact');
   return html`${nextStep(r)}
     <div class="rows">
       ${r.mine && html`<div class="person self" data-k="self"><button class="hit" data-do="person" data-id="${r.seat.mid}">${face(r.mine, mode === 'paused' ? 'off' : '')}<span class="txt"><b>${t('you')}</b><span class="sub">${line}</span></span></button>
@@ -1008,8 +1009,9 @@ function welcome() {
     <div class="crowd">${ui.peek.members.slice(0, 7).map((m) => face(m, 'sm'))}<span>${ui.peek.members.map((m) => m.name).slice(0, 4).join(', ')}${ui.peek.members.length > 4 ? ` +${ui.peek.members.length - 4}` : ''}</span></div>${inApp}
     <div class="photo">${face(ui.peek, 'mid')}<p><b>${t('claimAs', { g: ui.peek.group, n: ui.peek.name })}</b> ${t(HAND() ? 'claimSee' : 'claimView')}</p></div>
     ${HAND() && html`<p class="promise">${icon('shield')}<span>${promise(ui.peek.days)}</span></p>`}<p class="hint">${t('claimNot')}</p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('join')}</button></form>`;
+  const lasts = ui.step === 'create' && html`<h2>${t('lasts')}</h2>${pick('lasts', String(ui.lasts || 0), [['0', t('lastsEver')], ['1', t('lastsDay')], ['7', t('lastsWeek')]])}${ui.lasts > 0 && html`<p class="hint">${t('lastsWhy')}</p>`}`;
   if (ui.step === 'create') return html`<form class="step" data-form="create">${top}<h1>${t('start')}</h1>
-    ${whoForm(html`<label>${t('groupName')}<input id="groupName" maxlength="30" autocomplete="off" placeholder="${t('groupHint')}"></label>`)}<p class="promise">${icon('shield')}<span>${promise(5)}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('create')}</button></form>`;
+    ${whoForm(html`<label>${t('groupName')}<input id="groupName" maxlength="30" autocomplete="off" placeholder="${t('groupHint')}"></label>`)}${lasts}<p class="promise">${icon('shield')}<span>${promise(5)}</span></p>${err}<button class="btn main wide" ${ui.busy ? 'disabled' : ''}>${ui.busy ? t('connecting') : t('create')}</button></form>`;
   return html`<div class="hello"><h1>Parea</h1><p>${t('lead')}</p>${inApp}${err}
     <button class="btn main wide" data-do="create">${t('start')}</button><button class="btn wide" data-do="haveCode">${t('haveInvite')}</button>
     <button class="btn wide quiet" data-do="demo">${t('tryDemo')}</button>
@@ -1245,7 +1247,7 @@ function pads() {
 const head = (title) => html`<header><h2>${title}</h2><button class="round flat" data-do="close" aria-label="${t('close')}">${icon('close')}</button></header>`;
 const toggle = (on, act, v, label, why) => html`<button class="toggle" role="switch" aria-checked="${String(!!on)}" data-do="${act}" data-v="${v}"><span class="txt"><b>${label}</b>${why && html`<span class="sub">${why}</span>`}</span><i></i></button>`;
 const item = (ic, label, sub, act, v = '') => html`<button class="item" data-do="${act}" data-v="${v}">${icon(ic)}<span class="txt"><b>${label}</b>${sub && html`<span class="sub">${sub}</span>`}</span>${icon('right', 'go')}</button>`;
-const pick = (act, now, opts) => html`<div class="pick" role="radiogroup">${opts.map(([v, label]) => html`<button role="radio" aria-checked="${String(v === now)}" class="${v === now ? 'on' : ''}" data-do="${act}" data-v="${v}">${label}</button>`)}</div>`;
+const pick = (act, now, opts) => html`<div class="pick" role="radiogroup">${opts.map(([v, label]) => html`<button type="button" role="radio" aria-checked="${String(v === now)}" class="${v === now ? 'on' : ''}" data-do="${act}" data-v="${v}">${label}</button>`)}</div>`;
 
 function qr(text) {
   const q = qrcode(0, 'M');
@@ -1272,12 +1274,13 @@ const DIALOG = {
       <p class="hint">${t('inviteWhy')}</p>${r.me?.admin && html`<button class="btn wide quiet" data-do="recode">${icon('refresh')}${t('newCode')}</button>`}`;
   },
 
-  groups: () => html`${head(t('groups'))}<div class="rows">${[...rooms.values()].map((r) => html`<button class="person${r === room() ? ' now' : ''}" data-do="goGroup" data-id="${r.seat.gid}"><span class="faces">${[...r.members.values()].slice(0, 3).map((m) => face(m, 'sm'))}</span><span class="txt"><b>${r.group.name}</b><span class="sub">${r.members.size === 1 ? t('member1') : t('members', { n: r.members.size })}</span></span>${talk.count(talk.unread(r, saved.read[r.seat.gid]))}${r === room() && icon('check')}</button>`)}</div>
+  groups: () => html`${head(t('groups'))}<div class="rows">${[...rooms.values()].map((r) => html`<button class="person${r === room() ? ' now' : ''}" data-do="goGroup" data-id="${r.seat.gid}"><span class="faces">${[...r.members.values()].slice(0, 3).map((m) => face(m, 'sm'))}</span><span class="txt"><b>${r.group.name}</b><span class="sub">${r.members.size === 1 ? t('member1') : t('members', { n: r.members.size })}${r.group.ends && ` · ${t('lastsTo', { t: when(r.group.ends, r.now) })}`}</span></span>${talk.count(talk.unread(r, saved.read[r.seat.gid]))}${r === room() && icon('check')}</button>`)}</div>
     <div class="row two"><button class="btn" data-do="create">${icon('plus')}${t('newGroup')}</button><button class="btn" data-do="haveCode">${icon('link')}${t('joinOther')}</button></div>`,
 
   mode: (r) => {
     const m = sharing(r), opt = (v, ic, a, b) => html`<button class="item opt${m === v ? ' on' : ''}" role="radio" aria-checked="${String(m === v)}" data-do="setMode" data-v="${v}">${icon(ic)}<span class="txt"><b>${a}</b><span class="sub">${b}</span></span>${m === v && icon('check', 'go')}</button>`;
-    return html`${head(t('shareTitle'))}${calling(r) && html`<p>${t('afterSos')}</p>`}<div class="list" role="radiogroup">${opt('precise', 'exact', t('mExact'), t('mExactWhy'))}${opt('approx', 'rough', t('mRough'), t(r.me?.ot && !r.me.line ? 'mRoughOt' : 'mRoughWhy'))}
+    return html`${head(t('shareTitle'))}${calling(r) && html`<p>${t('afterSos')}</p>`}<div class="list" role="radiogroup">${opt('precise', 'exact', t('mExact'), t('mExactWhy'))}${opt('approx', 'rough', t('mRough'), m === 'approx' && r.me?.sharp ? t('sharingRoughTo', { t: when(r.me.sharp, r.now) }) : t(r.me?.ot && !r.me.line ? 'mRoughOt' : 'mRoughWhy'))}
+      ${m === 'approx' && html`<div class="pauses">${btn(t('p1h'), 'roughly', '', '1')}${btn(t('pTomorrow'), 'roughly', '', 'am')}${btn(t('noLimit'), 'roughly', '', '0')}</div>`}
       <div class="item opt${m === 'paused' ? ' on' : ''}">${icon('pause')}<span class="txt"><b>${t('mPause')}</b><span class="sub">${m !== 'paused' ? t(r.me?.ot && !r.me.line ? 'mPauseOt' : 'mPauseWhy') : hanging(r, 'mode') ? t('pausePending') : (r.me.after || r.me).resume ? t('pausedUntil', { t: when((r.me.after || r.me).resume, r.now) }) : t('sharingPaused')}</span></span>${m === 'paused' && icon('check', 'go')}</div>
       <div class="pauses">${btn(t('p1h'), 'pause', '', '1')}${btn(t('pTomorrow'), 'pause', '', 'am')}${btn(t('pOff'), 'pause', '', '0')}</div></div>
       <h3>${t('history')}</h3>${pick('keep', r.me?.prefs.route === false ? '0' : String(r.me?.prefs.days || 1), [['0', t('keep0')], ['1', t('keep1')], ['5', t('keep5')]])}<p class="hint">${t('keepWhy')}</p>
@@ -1381,7 +1384,7 @@ const DIALOG = {
   background(r) {
     if (NATIVE) {
       const s = phone(), need = (ok, ic, a, b, what) => html`<div class="item">${icon(ok ? 'check' : ic, ok ? 'ok' : '')}<span class="txt"><b>${a}</b>${!ok && html`<span class="sub">${b}</span>`}</span>${!ok && btn(t('nbAllow'), 'nativeAsk', '', what)}</div>`;
-      return html`${head(t('bgTitle'))}<p>${t('nbWhy')}</p><div class="list">${need(s.loc !== 'none' && s.exact !== false, 'locate', t('nbLoc'), t('nbLocWhy'), 'location')}${need(s.alerts, 'bell', t('nbAlerts'), t('nbAlertsWhy'), 'alerts')}${need(s.loc === 'always', 'pin', t('nbAlways'), t('nbAlwaysWhy'), 'always')}${need(s.battery, 'battery', t('nbBattery'), t('nbBatteryWhy'), 'battery')}</div>
+      return html`${head(t('bgTitle'))}<p>${t('nbWhy')}</p><div class="list">${need(s.loc !== 'none' && s.exact !== false, 'locate', t('nbLoc'), t('nbLocWhy'), 'location')}${need(s.alerts, 'bell', t('nbAlerts'), t('nbAlertsWhy'), 'alerts')}${need(s.loc === 'always', 'pin', t('nbAlways'), t('nbAlwaysWhy'), 'always')}${need(s.battery, 'battery', t('nbBattery'), t('nbBatteryWhy'), 'battery')}${s.limited && need(false, 'info', t('lackLimited'), t('limitedWhy'), 'app')}</div>
         ${saved.seats.length > 1 && html`<p class="hint">${t('nbOnly', { g: r.group.name })}</p>`}${bgOn(r) ? html`<p class="good">${icon('check')}${t('nbIsOn')}</p>` : ''}<button class="btn wide ${bgOn(r) ? '' : 'main'}" data-do="bgSwitch" ${s.loc === 'none' ? 'disabled' : ''}>${t(bgOn(r) ? 'nbStop' : 'nbStart')}</button><p class="hint">${t('bgPause')}</p>${oem(s.maker)}`;
     }
     const step = (n, title, why, act) => html`<li><b>${title}</b>${why && html`<p>${why}</p>`}${act}</li>`;
@@ -1555,11 +1558,14 @@ const ACT = {
     setTimeout(() => geo.push(true, r), 150);
     later();
   },
-  pause: (d) => {
+  pause: (d) => ACT.forWhile('paused', d.v),
+  roughly: (d) => ACT.forWhile('approx', d.v),
+  /** An hour, until the morning, or until they say otherwise. */
+  forWhile: (mode, v) => {
     const r = room(), am = new Date(r.now);
     am.setHours(8, 0, 0, 0);
     if (am <= r.now) am.setDate(am.getDate() + 1);
-    must(r, 'mode', { mode: 'paused', until: d.v === '1' ? r.now + HOUR : d.v === 'am' ? +am : 0 });
+    must(r, 'mode', { mode, until: v === '1' ? r.now + HOUR : v === 'am' ? +am : 0 });
     hold(); geo.sync();
     later();
   },
@@ -1630,9 +1636,10 @@ const ACT = {
   create: async () => {
     closeAll();
     const shut = !member() && (await call('/api/groups')).open === false;
-    Object.assign(ui, shut ? { step: 'hello', err: 'members_only' } : { step: 'create', err: '', peek: null });
+    Object.assign(ui, shut ? { step: 'hello', err: 'members_only' } : { step: 'create', err: '', peek: null, lasts: 0 });
     later();
   },
+  lasts: ({ v }) => { keepName(); ui.lasts = +v; later(); },
   haveCode: () => { closeAll(); Object.assign(ui, { step: 'code', err: '', code: null, peek: null, digits: '', byLink: false }); later(); setTimeout(() => $('#pin')?.focus(), 60); },
   codeKind: () => { Object.assign(ui, { byLink: !ui.byLink, err: '', digits: '', code: '' }); later(); setTimeout(() => $(ui.byLink ? '#code' : '#pin')?.focus(), 60); },
   stepBack: () => { Object.assign(ui, { step: ui.step === 'join' ? 'code' : rooms.size ? null : 'hello', err: '', busy: false }); later(); },
@@ -1794,7 +1801,7 @@ document.addEventListener('submit', async (e) => {
   if (ui.busy) return;
   Object.assign(ui, { busy: true, err: '' });
   later();
-  const r = what === 'join' ? await call('/api/join', { code: ui.code, days: 5, ...who }) : await call('/api/groups', { group: val('#groupName') || 'Parea', days: 5, seat: member(), ...who });
+  const r = what === 'join' ? await call('/api/join', { code: ui.code, days: 5, ...who }) : await call('/api/groups', { group: val('#groupName') || 'Parea', days: 5, lasts: ui.lasts || 0, seat: member(), ...who });
   ui.busy = false;
   if (r.error) { ui.err = r.error; return later(); }
   rooms.get('DEMO22')?.live.close();

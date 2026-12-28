@@ -280,3 +280,45 @@ test('an answer written in the notice arrives like any other message, and an SOS
   await nikos.report({ _type: 'sos', on: false });
   assert.equal(anna.sees(nikos).crash, undefined);
 });
+
+test('"roughly, for an hour": friends see it roughly until then and exactly afterwards, also with an SOS in between', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await sit(cloud, nikos, HOME, 3);
+  await nikos.say('mode', { mode: 'approx', until: clock() + HOUR });
+  assert.deepEqual([anna.sees(nikos).mode, nikos.me.sharp], ['approx', clock() + HOUR]);
+  await sit(cloud, nikos, HOME, 50);
+  assert.equal(anna.sees(nikos).loc.acc, 1000);
+  await sit(cloud, nikos, HOME, 14);
+  assert.deepEqual([anna.sees(nikos).mode, anna.sees(nikos).loc.acc < 50, nikos.me.sharp], ['precise', true, 0]);
+  // Without a limit it stays, and one that was chosen without a signal and is over by now changes nothing.
+  await nikos.say('mode', { mode: 'approx', until: 0 });
+  await sit(cloud, nikos, HOME, 90);
+  assert.equal(anna.sees(nikos).mode, 'approx');
+  await nikos.say('mode', { mode: 'approx', until: clock() + 30 * MIN });
+  await cloud.pass(10 * MIN);
+  await nikos.say('sos', { on: true });
+  await cloud.pass(40 * MIN);
+  assert.equal(anna.sees(nikos).mode, 'precise', 'the SOS shows it anyway');
+  await nikos.say('sos', { on: false });
+  await cloud.pass(MIN);
+  assert.equal(anna.sees(nikos).mode, 'precise', 'and the half hour is over');
+  await nikos.say('mode', { mode: 'approx', until: clock() + 30 * MIN });
+  await nikos.say('mode', { mode: 'paused', until: 0 });
+  await cloud.pass(HOUR);
+  assert.equal(anna.sees(nikos).mode, 'paused', 'a later choice counts, not the clock of the one before');
+});
+
+test('a group for a day: everybody is out when it is over, and nothing of it is left', async () => {
+  const cloud = new Cloud(), [anna] = await crew(cloud, 'Άννα'), seat = { gid: anna.seat.gid, mid: anna.id, token: anna.seat.token };
+  const made = (await cloud.fetch('/api/groups', { body: { group: 'Εκδρομή', name: 'Άννα', lasts: 1, seat } })).body;
+  assert.ok(made.gid, JSON.stringify(made));
+  const g = cloud.group(made.gid);
+  assert.ok(Math.abs(g.about().ends - clock() - DAY) < MIN);
+  await cloud.pass(23 * HOUR);
+  assert.equal(cloud.group(made.gid).members.size, 1);
+  await cloud.pass(2 * HOUR);
+  assert.equal(cloud.group(made.gid).exists, false);
+  await anna.open();
+  assert.equal(anna.state.members.length, 1, 'and the other one stays');
+  assert.equal(anna.state.group.ends, undefined);
+});

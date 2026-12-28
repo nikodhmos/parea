@@ -28,6 +28,6 @@ final class Link {
 
     private static long number(String[] p, int i) { try { return p.length > i ? Long.parseLong(p[i]) : 0; } catch (NumberFormatException e) { return 0; } }
 
-    /** What this group may know at this moment. A timed pause ends by itself. */
-    String now(long t) { return "paused".equals(how) && until > 0 && until <= t ? back : how; }
+    /** What this group may know at this moment. A timed pause ends by itself, and so does "roughly, for an hour". */
+    String now(long t) { return until <= 0 || until > t ? how : "paused".equals(how) ? back : "approx".equals(how) ? "precise" : how; }
 }

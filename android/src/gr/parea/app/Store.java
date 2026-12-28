@@ -132,6 +132,16 @@ final class Store {
         return ((PowerManager) c.getSystemService(Context.POWER_SERVICE)).isIgnoringBatteryOptimizations(c.getPackageName());
     }
 
+    /** Has its owner, or Android by itself, restricted what the app may do in the background? */
+    static boolean limited(Context c) {
+        if (Build.VERSION.SDK_INT < 28) return false;
+        try {
+            Object a = c.getSystemService(Context.ACTIVITY_SERVICE), u = c.getSystemService("usagestats");
+            if ((Boolean) a.getClass().getMethod("isBackgroundRestricted").invoke(a)) return true;
+            return (Integer) u.getClass().getMethod("getAppStandbyBucket").invoke(u) >= 45;      // "restricted": it may hardly ever wake up
+        } catch (Exception e) { return false; }
+    }
+
     /** Is the battery saver on, and of the kind that hides the position whenever the screen is off? */
     static boolean saver(Context c) {
         PowerManager p = (PowerManager) c.getSystemService(Context.POWER_SERVICE);

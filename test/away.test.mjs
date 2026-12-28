@@ -82,7 +82,7 @@ test('a second group, on a phone that already reports to the first: only the que
 test('Android has taken something away again: the line says what, and its button leads to the right page', need, async () => {
   const { cloud, net } = await world(), [, b] = await crew(cloud, 'Άννα', 'Νίκος'), p = await open(net, { storage: seatOf(b, { bg: true }), native: true });
   assert.ok(await has(p, '.away', /Σε βλέπουν και με κλειστή εφαρμογή/));
-  for (const [state, text, ask] of [[{ battery: false }, /μπαταρία/, 'battery'], [{ battery: true, loc: 'while' }, /«Πάντα»/, 'always'], [{ loc: 'while', exact: false }, /«Ακριβής τοποθεσία»/, 'location'], [{ loc: 'none', exact: false, on: false }, /δεν σε βλέπει κανείς/, 'location'], [{ loc: 'always', exact: true, on: true, alerts: false }, /SOS/, 'alerts']]) {
+  for (const [state, text, ask] of [[{ battery: false }, /μπαταρία/, 'battery'], [{ battery: true, limited: true }, /περιορίζει/, 'app'], [{ limited: false, loc: 'while' }, /«Πάντα»/, 'always'], [{ loc: 'while', exact: false }, /«Ακριβής τοποθεσία»/, 'location'], [{ loc: 'none', exact: false, on: false }, /δεν σε βλέπει κανείς/, 'location'], [{ loc: 'always', exact: true, on: true, alerts: false }, /SOS/, 'alerts']]) {
     await allow(p, state);
     assert.ok(await has(p, '.away', text), `${JSON.stringify(state)}: ${await p.text('.away')}`);
     await p.locator('.away .btn').click();

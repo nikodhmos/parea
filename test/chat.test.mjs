@@ -241,6 +241,29 @@ test('where I parked: the end of the last trip by car, and not where I have walk
   assert.deepEqual(p.errors, []);
 });
 
+test('"roughly" for an hour, and a group for a week, both with a tap', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(b), native: { v: 7, limited: true } });
+  assert.ok(await until(() => a.sees(b).loc));
+  await p.locator('.self .chip').click();
+  assert.equal(await p.locator('dialog [data-do=roughly]').count(), 0, 'only once it is chosen');
+  await p.locator('dialog [data-do=setMode][data-v=approx]').click();
+  await p.locator('dialog [data-do=roughly][data-v="1"]').click();
+  assert.ok(await has(p, '.self', /μόνο περίπου, ως τις \d\d:\d\d/), await p.text('.self'));
+  assert.deepEqual((await p.saved()).todo, {}, 'and the server has it');
+  await p.locator('dialog [data-do=close]').click();
+  await p.locator('.pill').click();
+  await p.locator('dialog [data-do=create]').click();
+  await p.locator('#whoName').fill('Νίκος'); await p.locator('#groupName').fill('Εκδρομή');
+  await p.locator('[data-do=lasts][data-v="7"]').click();
+  assert.equal(await p.locator('#groupName').inputValue(), 'Εκδρομή', 'what has been typed stays');
+  await p.locator('form .main').click();
+  assert.ok(await has(p, '.pill', /Εκδρομή/, 8000), await p.text('body'));
+  await p.locator('.pill').click();
+  assert.ok(await has(p, 'dialog', /Εκδρομή\s*1 άτομο · ως \d\d:\d\d/), await p.text('dialog'));
+  assert.deepEqual(p.errors, []);
+});
+
 // ───────── without a screen ─────────
 
 /** A map tile with nothing but towns in it, as the map service makes them. */

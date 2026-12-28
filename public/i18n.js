@@ -108,7 +108,7 @@ const EN = {
   // with the app closed
   awayYes: 'Friends see you with the app closed too', awayNo: 'Friends see you only while Parea is open', awayHow: 'How',
   lackLoc: 'Location isn’t allowed: nobody sees you', lackExact: '“Precise location” is off: friends see you only roughly', lackOn: 'Sharing in the background has stopped', bgAgain: 'Start it',
-  lackAlways: 'Location “all the time” is missing: it won’t start by itself', lackBattery: 'Battery limits are on: Android may stop it', lackAlerts: 'Alerts are off: an SOS can’t ring here',
+  lackAlways: 'Location “all the time” is missing: it won’t start by itself', lackBattery: 'Battery limits are on: Android may stop it', lackLimited: 'Android restricts Parea in the background', limitedWhy: 'In the app’s settings, under Battery, choose “Unrestricted”.', lackAlerts: 'Alerts are off: an SOS can’t ring here',
   lackMove: 'OwnTracks isn’t on “Move”: friends see you hours late',
   lackOtAlways: 'OwnTracks may see your location only while it is open: “Always” is missing', lackOt: 'OwnTracks has stopped. Last signal {t}', gapNote: 'Android had stopped Parea from {a} to {b}', gapFix: 'What helps',
   setupTitle: 'With the app closed too', setupStep: 'Step {n} of {m}', setupSkip: 'Skip', setupNot: 'Not now', setupMaker: 'One more thing on {m} phones', setupDid: 'Done that', setupOpen: 'Settings',
@@ -143,6 +143,9 @@ const EN = {
   lvEnds: 'Ends at', lvOver: 'This link has ended. Ask for a new one.', lvPaused: '{n} has paused sharing for now.', lvNone: 'There is no position yet.', lvAsk: 'What is Parea?',
   park: 'Where I parked', parkNone: 'There is no trip by car in your history.', parkOff: 'Your history is switched off, so this isn’t known.', parkOn: 'You are still on the way.', parkAt: 'Parked at {t}', car: 'Car',
   crash: 'Crash detection (trial)', crashWhy: 'After a hard impact and a stop in a car, this phone sounds for 60 seconds. If you don’t press “I’m OK”, an SOS goes to your friends, and to nobody else. It hasn’t been tried in a real crash, so don’t rely on it.', sosCrash: 'Their phone felt a hard crash in a car, and nobody answered.',
+  // roughly for a while, and a group for a while
+  sharingRoughTo: 'Friends see roughly where you are, until {t}', noLimit: 'No limit',
+  lasts: 'How long does the group last?', lastsEver: 'For good', lastsDay: 'One day', lastsWeek: 'One week', lastsWhy: 'After that the group deletes itself, with everything in it.', lastsTo: 'until {t}', lastsOver: '“{g}” was a group for a while, and it is over.',
   // history
   steps: 'about {n} steps', savePlace: 'Save as a place',
 };
@@ -233,7 +236,7 @@ const EL = {
   // with the app closed
   awayYes: 'Σε βλέπουν και με κλειστή εφαρμογή', awayNo: 'Σε βλέπουν μόνο όσο είναι ανοιχτό το Parea', awayHow: 'Πώς',
   lackLoc: 'Δεν επιτρέπεται η τοποθεσία: δεν σε βλέπει κανείς', lackExact: 'Λείπει η «Ακριβής τοποθεσία»: σε βλέπουν μόνο περίπου', lackOn: 'Το παρασκήνιο σταμάτησε', bgAgain: 'Ξεκίνα',
-  lackAlways: 'Λείπει η τοποθεσία «Πάντα»: δεν ξεκινάει μόνο του', lackBattery: 'Λείπει η εξαίρεση μπαταρίας: το Android μπορεί να το κλείσει', lackAlerts: 'Είναι κλειστές οι ειδοποιήσεις: δεν χτυπάει SOS εδώ',
+  lackAlways: 'Λείπει η τοποθεσία «Πάντα»: δεν ξεκινάει μόνο του', lackBattery: 'Λείπει η εξαίρεση μπαταρίας: το Android μπορεί να το κλείσει', lackLimited: 'Το Android περιορίζει το Parea στο παρασκήνιο', limitedWhy: 'Στις ρυθμίσεις της εφαρμογής, στη «Μπαταρία», διάλεξε «Χωρίς περιορισμούς».', lackAlerts: 'Είναι κλειστές οι ειδοποιήσεις: δεν χτυπάει SOS εδώ',
   lackMove: 'Το OwnTracks δεν είναι στο «Move»: σε βλέπουν ώρες πίσω',
   lackOtAlways: 'Το OwnTracks βλέπει τη θέση σου μόνο όσο είναι ανοιχτό: λείπει το «Πάντα»', lackOt: 'Το OwnTracks σταμάτησε. Τελευταίο σήμα {t}', gapNote: 'Το Android είχε σταματήσει το Parea από τις {a} έως τις {b}', gapFix: 'Τι βοηθάει',
   setupTitle: 'Και με κλειστή εφαρμογή', setupStep: 'Βήμα {n} από {m}', setupSkip: 'Παράλειψη', setupNot: 'Όχι τώρα', setupMaker: 'Κάτι ακόμα για κινητά {m}', setupDid: 'Το έκανα', setupOpen: 'Ρυθμίσεις',
@@ -263,6 +266,8 @@ const EL = {
   lvEnds: 'Λήγει στις', lvOver: 'Αυτό το link έληξε. Ζήτα καινούργιο.', lvPaused: '{n}: έχει κάνει παύση στη θέση.', lvNone: 'Δεν υπάρχει ακόμα θέση.', lvAsk: 'Τι είναι το Parea;',
   park: 'Πού πάρκαρα', parkNone: 'Δεν υπάρχει διαδρομή με αμάξι στο ιστορικό σου.', parkOff: 'Το ιστορικό σου είναι κλειστό, οπότε δεν το ξέρω.', parkOn: 'Είσαι ακόμα στον δρόμο.', parkAt: 'Πάρκαρες στις {t}', car: 'Αμάξι',
   crash: 'Ανίχνευση ατυχήματος (δοκιμαστικό)', crashWhy: 'Αν στο αμάξι γίνει δυνατό χτύπημα και σταματήσεις, το κινητό χτυπάει 60 δευτερόλεπτα. Αν δεν πατήσεις «Είμαι καλά», φεύγει SOS στους φίλους σου, και πουθενά αλλού. Δεν έχει δοκιμαστεί σε αληθινό ατύχημα, οπότε μη βασίζεσαι σε αυτό.', sosCrash: 'Το κινητό ένιωσε δυνατή σύγκρουση στο αμάξι και δεν απάντησε κανείς.',
+  sharingRoughTo: 'Σε βλέπουν μόνο περίπου, ως τις {t}', noLimit: 'Χωρίς όριο',
+  lasts: 'Πόσο θα κρατήσει η παρέα;', lastsEver: 'Για πάντα', lastsDay: 'Μία μέρα', lastsWeek: 'Μία εβδομάδα', lastsWhy: 'Μετά σβήνεται μόνη της, με όλα όσα έχει μέσα.', lastsTo: 'ως {t}', lastsOver: 'Η «{g}» ήταν προσωρινή παρέα και τελείωσε.',
   steps: 'περίπου {n} βήματα', savePlace: 'Αποθήκευση ως μέρος',
 };
 

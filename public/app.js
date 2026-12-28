@@ -1146,14 +1146,14 @@ function guardNote(r) {
 /** What has really happened with my SOS so far. Never "sent" on a guess. */
 function sosNote(r) {
   const q = todo(r).sos, mine = r.mine;
-  const note = (k, lines, act, label, more) => html`<div class="note sos" data-k="sos-me" data-now="${k}">${icon('sos')}<span>${lines.map((x) => html`<span>${x}</span>`)}${more && html`<button class="each" data-do="ready">${t('sosEach')}</button>`}</span><button data-do="${act}">${label}</button></div>`;
+  const note = (k, lines, act, label, more) => html`<div class="note sos ${more ? 'full' : ''}" data-k="sos-me" data-now="${k}">${icon('sos')}<span>${lines.map((x) => html`<span>${x}</span>`)}</span>${more ? html`<div class="do"><button data-do="ready">${t('sosEach')}</button><button data-do="${act}">${label}</button></div>` : html`<button data-do="${act}">${label}</button>`}</div>`;
   if (q?.on) return note('waiting', [hanging(r, 'sos') && Date.now() - q.at > 1200 ? t('sosOffline') : t('sosSending')], 'sosDrop', t('cancel'));
   if (q && r.me?.sos) return note('ending', [t('sosEnding')], 'sosEnd', t('sosEnd'));
   if (!(r.me?.sos || (r.seat.demo && mine?.sos))) return '';
   const all = r.seat.demo ? others(r).map((m) => ({ m, how: 'sent' })) : roll(r), who = (...how) => all.filter((x) => how.includes(x.how)), names = (l, why) => l.map((x) => (why ? `${x.m.name} (${x.why})` : x.m.name)).join(', '), saw = who('saw'), rings = who('rings'), shown = who('shown'), sent = who('sent'), no = who('no');
   const l = mine?.loc, seen = !l ? t('sosBlind') : mine.lost || r.now - l.ts > 2 * MIN ? t({ off: 'sosOldOff', saver: 'sosOldSaver', mock: 'sosOldMock' }[mine.lost] || 'sosOld', { t: since(l.ts, r.now) }) : t(vague() ? 'sosVague' : 'sosSee');
   return note('on', [!all.length ? t('sosAlone') : saw.length ? t('sosSaw', { n: names(saw) }) : rings.length + shown.length ? t('sosUnseen') : t('sosNobody'), rings.length ? t('sosRings', { n: names(rings) }) : '', shown.length ? t('sosShown', { n: names(shown) }) : '',
-    sent.length && saw.length + rings.length + shown.length + no.length ? t('sosWait', { n: names(sent) }) : '', no.length ? t('reachNot', { n: names(no, true) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'), all.length > 0 && !r.seat.demo);
+    sent.length && saw.length + rings.length + shown.length + no.length ? t('sosWait', { n: names(sent) }) : '', no.length ? t('reachNot', { n: names(no, no.length === 1) }) : '', all.length ? seen : ''].filter(Boolean), 'sosEnd', t('sosEnd'), all.length > 0 && !r.seat.demo);
 }
 
 function drawMap(r, dark) {
@@ -1377,7 +1377,7 @@ const DIALOG = {
       <div class="list">${item('edit', t('profile'), '', 'profile')}${item('exact', t('shareTitle'), t(sharing(r) === 'paused' ? 'paused' : sharing(r) === 'approx' ? 'rough' : 'exact'), 'mode')}${PHONE && !r.seat.demo && item('background', t('bgRow'), bgLine(r), 'background')}${r.me?.mayfake && !r.seat.demo && item('hand', t('handTitle'), r.me.fake ? t('handOn') : '', 'hand')}</div>
       <h3>${t('alerts')}</h3><div class="list">${p === 'app' ? toggle(phone().alerts, 'nativeAsk', 'alerts', t('alertsName'), t(phone().alerts ? 'alertsOn' : 'alertsOff'))
         : toggle(p === 'on', p === 'on' ? 'alertsOff' : 'alertsOn', '', t('alertsName'), { blocked: t('alertsBlocked'), ios: t('alertsIos'), no: t('alertsNo') }[p] || t(p === 'on' ? 'alertsOn' : 'alertsOff'))}
-        ${toggle(r.me?.prefs.places, 'pref', 'places', t('aPlaces'))}${toggle(r.me?.prefs.checkins, 'pref', 'checkins', t('aCheckins'), t('aSos'))}${toggle(r.me?.prefs.buzz !== false, 'pref', 'buzz', t('buzzPref'), t('buzzPrefWhy'))}${!r.seat.demo && item('check', t('readyTitle'), lacks(thisPhone())[0]?.a || t('readyOk'), 'ready')}${toggle(saved.sosSound, 'sosSound', '', t('sosSound'), t('sosSoundWhy'))}${APP >= 2 && !r.seat.demo && item('sos', t('pinTitle'), t('pinWhy'), 'pinSos')}</div>
+        ${toggle(r.me?.prefs.places, 'pref', 'places', t('aPlaces'))}${toggle(r.me?.prefs.checkins, 'pref', 'checkins', t('aCheckins'), t('aSos'))}${toggle(r.me?.prefs.buzz !== false, 'pref', 'buzz', t('buzzPref'), t('buzzPrefWhy'))}${!r.seat.demo && item(lacks(thisPhone()).length ? 'info' : 'check', t('readyTitle'), lacks(thisPhone())[0]?.a || t('readyOk'), 'ready')}${toggle(saved.sosSound, 'sosSound', '', t('sosSound'), t('sosSoundWhy'))}${APP >= 2 && !r.seat.demo && item('sos', t('pinTitle'), t('pinWhy'), 'pinSos')}</div>
       <h3>${t('theme')}</h3>${pick('theme', saved.theme, [['auto', t('auto')], ['light', t('light')], ['dark', t('dark')]])}
       <h3>${t('language')}</h3>${pick('lang', getLang(), [['el', 'Ελληνικά'], ['en', 'English']])}
       <div class="list">${APP >= 7 && !r.seat.demo && toggle(r.me?.prefs.drive, 'driving', '', t('drPref'), t('drPrefWhy'))}${APP >= 7 && !r.seat.demo && toggle(phone().crash, 'crash', '', t('crash'), t('crashWhy'))}${toggle(saved.awake, 'awake', '', t('awake'), t('awakeWhy'))}${canInstall() && item('download', t('install'), '', 'install')}${!r.seat.demo && item('device', t('otherDevice'), '', 'other')}${!r.seat.demo && [...rooms.values()].some((x) => x.me?.devices > 1 || (x.me?.ot && !x.seat.link && !x.seat.own)) && item('out', t('alone'), t('aloneWhy'), 'alone')}</div>
@@ -1426,7 +1426,7 @@ const DIALOG = {
     const now = steps.findIndex((x) => !x.ok && !skip[x.k]), x = steps[now], n = now < 0 ? ui.steps : now + 1;
     const top = html`${head(t('setupTitle'))}${ui.steps > 1 && html`<p class="hint">${t('setupStep', { n, m: ui.steps })}</p>`}`;
     if (!x) return html`${top}<h3>${t('setupLast', { g: r.group.name })}</h3><p>${t('setupLastWhy')}</p><div class="row two"><button class="btn" data-do="setupNot">${t('setupNot')}</button><button class="btn main" data-do="setupYes" ${s.loc === 'none' ? 'disabled' : ''}>${t('setupYes')}</button></div>`;
-    return html`${top}<div class="step">${icon(x.ic)}<div><h3>${x.a}</h3><p>${x.b}</p></div></div>${x.k === 'maker' && html`<ol class="steps small">${t(`oem${maker}`).split(' | ').map((l) => html`<li>${l}</li>`)}</ol>`}
+    return html`${top}<div class="permit">${icon(x.ic)}<div><h3>${x.a}</h3><p>${x.b}</p></div></div>${x.k === 'maker' && html`<ol class="steps small">${t(`oem${maker}`).split(' | ').map((l) => html`<li>${l}</li>`)}</ol>`}
       <div class="row two"><button class="btn" data-do="setupSkip" data-v="${x.k}">${t(x.k === 'maker' ? 'setupDid' : 'setupSkip')}</button><button class="btn main" data-do="nativeAsk" data-v="${x.k === 'maker' ? 'app' : x.k}">${t(x.k === 'maker' ? 'setupOpen' : 'nbAllow')}</button></div>
       <button class="btn wide quiet" data-do="setupNot">${t('setupNot')}</button>`;
   },
@@ -1834,7 +1834,7 @@ document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const what = e.target.dataset.form, val = (id) => (e.target.querySelector(id)?.value || '').trim();
   if (what === 'claim') return claim();
-  if (what === 'code') return look(ui.byLink ? val('#code') : ui.digits || '');
+  if (what === 'code') return ui.byLink || (ui.digits || '').length === 4 ? look(ui.byLink ? val('#code') : ui.digits) : $('#pin')?.focus();
   if (what === 'emoji') { const v = val('#emojiText'); if (v && !/[\p{L}]/u.test(v)) ACT.emoji({ v, id: ui.emojiTo }, e.target); return; }
   if (what === 'guard') { room().say({ t: 'guard', min: ui.guard, note: val('#guardNote') }); return e.target.closest('dialog').close(); }
   if (what === 'say') return ACT.say({ v: val('#sayText') }, e.target);

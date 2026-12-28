@@ -87,3 +87,38 @@ test('the street somebody is on: its name, or "near" when it could as well be th
   assert.match(await p.text('.facts'), /Ακρίβεια\s*±10 μ\./);
   assert.deepEqual(p.errors, []);
 });
+
+test('whoever is outside the map has a small face on its edge, on the right side, and a tap goes there', need, async () => {
+  const { cloud, net } = await world(), [a, b, c] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await b.say('loc', at(39.40, 22.94, { spd: 0 })); await c.say('loc', at(39.3602, 22.9402, { spd: 0 }));
+  const p = await open(net, { storage: seatOf(a), at: [39.36, 22.94], script: () => { window.__test = 1; }, tiles: {} });
+  assert.ok(await until(() => p.evaluate(() => !!window.__map), 15e3), 'there is a map');
+  const edges = () => p.evaluate(() => [...document.querySelectorAll('.edge')].map((e) => ({ who: e.getAttribute('aria-label'), top: e.getBoundingClientRect().top, a: parseFloat(e.style.getPropertyValue('--a')) })));
+  await wait(900);
+  assert.deepEqual(await edges(), [], 'to begin with everybody is on it');
+  await p.evaluate(() => __map.map.jumpTo({ center: [22.94, 39.36], zoom: 15 }));
+  assert.ok(await until(async () => (await edges()).length === 1), JSON.stringify(await edges()));
+  const [e] = await edges();
+  assert.equal(e.who, 'Νίκος');
+  assert.ok(Math.abs(e.a) < 6, `he is north, and it points to ${e.a}`);
+  assert.ok(e.top > 60 && e.top < 140, `under the buttons at the top: ${e.top}`);
+  await p.locator('.edge').click();
+  assert.ok(await until(async () => /Νίκος/.test(await p.text('.who h2'))));
+  assert.ok(await until(async () => (await edges()).every((x) => x.who !== 'Νίκος')), 'the map has gone there');
+  assert.ok((await edges()).some((x) => Math.abs(Math.abs(x.a) - 180) < 8), 'and now the others are in the south');
+  assert.deepEqual(p.errors, []);
+});
+
+test('the beam under my own face turns with the phone, and is gone when nobody looks', need, async () => {
+  const { cloud, net } = await world(), [a] = await crew(cloud, 'Άννα', 'Νίκος'), agent = 'Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36';
+  const p = await open(net, { agent, storage: seatOf(a), at: [39.36, 22.94], script: () => { window.__test = 1; }, tiles: {} });
+  assert.ok(await until(() => p.locator('.mk.me').count(), 15e3), 'there is a map with me on it');
+  const point = (alpha) => p.evaluate(async (al) => { for (let i = 0; i < 40; i++) { dispatchEvent(Object.assign(new Event('deviceorientationabsolute'), { alpha: al, beta: 40, gamma: 0, absolute: true })); await new Promise((f) => setTimeout(f, 70)); } }, alpha);
+  const turned = () => p.evaluate(() => parseFloat(document.querySelector('.mk.me.aim')?.style.getPropertyValue('--turn')));
+  assert.ok(Number.isNaN(await turned()), 'nothing is known yet');
+  await point(270);
+  assert.ok(await until(async () => Math.abs(await turned() - 90) < 3), `east: ${await turned()}`);
+  await point(10);
+  assert.ok(await until(async () => Math.abs(await turned() - 350) < 4), `and the short way round to the north: ${await turned()}`);
+  assert.deepEqual(p.errors, []);
+});

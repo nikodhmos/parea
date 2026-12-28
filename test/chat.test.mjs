@@ -59,11 +59,11 @@ test('written without a connection: it says so, and goes out later, also if the 
   await p.locator('#chatText').fill('χωρίς σήμα');
   await p.locator('#chatText').press('Enter');
   assert.ok(await until(() => p.locator('.said.wait').count()));
-  const when = clock();
+  const when = clock(), kept = await p.saved();
+  await p.context().close();
   await cloud.pass(20 * MIN);
-  await p.clock.runFor(20 * MIN);
-  net.mend?.();
-  await p.reload();
+  net.mend();
+  await open(net, { storage: kept });
   assert.ok(await until(() => a.log.some((d) => d.t === 'chat' && d.e.text === 'χωρίς σήμα'), 15e3), 'it went out');
   const e = a.log.find((d) => d.t === 'chat').e;
   assert.ok(Math.abs(e.ts - when) < MIN, `with the time when it was written, not ${Math.round((e.ts - when) / MIN)} minutes later`);
@@ -164,12 +164,12 @@ test('driving: switched on only in the app that can measure it, and a week of it
 test('a stop in the history becomes a place', need, async () => {
   const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
   for (let i = 0; i < 12; i++) { await b.say('loc', at(...HOME, { spd: 0 })); await cloud.pass(MIN); }
-  await stroll(cloud, b, HOME, [HOME[0] + 0.006, HOME[1]], 40);
+  await stroll(cloud, b, HOME, [HOME[0] + 0.006, HOME[1]], 5);
   for (let i = 0; i < 6; i++) { await b.say('loc', at(HOME[0] + 0.006, HOME[1], { spd: 0 })); await cloud.pass(MIN); }
   const p = await open(net, { storage: seatOf(a) });
   await p.locator(`.person[data-id="${b.id}"]`).click();
   await p.locator('[data-do=history]').click();
-  assert.ok(await has(p, '#panel', /Περπάτημα[\s\S]*περίπου [\d.]+ βήματα/), await p.text('#panel'));
+  assert.ok(await has(p, '#panel', /Με τα πόδια, 660 μ\.\s*περίπου 870 βήματα/), await p.text('#panel'));
   await p.locator('.stop button[data-do=stopAt]').last().click();
   await p.locator('[data-do=saveStop]').click();
   await p.locator('#placeName').fill('Το σπίτι του');
@@ -188,7 +188,7 @@ function placesTile(z, tx, ty, list) {
     const x = Math.round((((p.lon + 180) / 360) * n - tx) * 4096), la = (p.lat * Math.PI) / 180, y = Math.round((((1 - Math.asinh(Math.tan(la)) / Math.PI) / 2) * n - ty) * 4096);
     return field(2, [...field(2, [0, 1, 2].flatMap((k) => [...v(k), ...v(i * 3 + k)])), ...v(3 * 8), 1, ...field(4, [...v(9), ...v(zig(x)), ...v(zig(y))])]);
   });
-  return new Uint8Array(field(3, [...v(15 * 8), 2, ...field(1, str('place')), ...features, ...keys.flatMap((k) => field(3, str(k))), ...vals.flatMap((s) => field(4, field(1, str(s)))), ...v(5 * 8), ...v(4096)]));
+  return Buffer.from(field(3, [...v(15 * 8), 2, ...field(1, str('place')), ...features, ...keys.flatMap((k) => field(3, str(k))), ...vals.flatMap((s) => field(4, field(1, str(s)))), ...v(5 * 8), ...v(4096)]));
 }
 const PLATI = [40.645, 22.53], TOWNS = [{ kind: 'town', name: 'Πλατύ', en: 'Platy', lat: 40.6464, lon: 22.5264 }, { kind: 'village', name: 'Κορυφή', en: 'Koryfi', lat: 40.6093, lon: 22.4982 }, { kind: 'city', name: 'Θεσσαλονίκη', en: 'Thessaloniki', lat: 40.6401, lon: 22.9444 }];
 

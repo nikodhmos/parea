@@ -109,6 +109,7 @@ class Room {
         if (this.seat.name !== d.group.name) { this.seat.name = d.group.name; keep(); }
         confirmed(this);
         if (!this.seat.demo) this.arrived();
+        if (ui.goal?.g === this.seat.gid) { const { chat, p } = ui.goal; ui.goal = null; if (chat) ACT.chat({ id: chat }); else if (this.members.has(p) && p !== this.seat.mid) ACT.person({ id: p }); }
         setTimeout(offer, 900);
         for (const m of this.out) this.utter(m);
         if (this === room()) retrace(this, true);
@@ -649,6 +650,8 @@ async function address() {
     keep();
     later();
     const p = q.get('p');
+    // Opened from a notice, and nothing is known yet of who is in the group: then as soon as it is.
+    if (!room().members.size) ui.goal = { g, chat: q.get('c'), p };
     if (q.has('c')) return ACT.chat({ id: q.get('c') });
     if (p && room().members.has(p) && p !== room().seat.mid) { if (room().members.get(p).sos) room().saw(p); ACT.person({ id: p }); }
   }
@@ -739,7 +742,8 @@ function status(r, m, brief) {
   const from = m.since && now - m.since > 5 * MIN ? when(m.since, now) : '';
   if (p) return { text: from ? `${p.name} · ${t('since', { t: from })}` : p.name, ic: p.icon };
   if (l.spd > 2.2 && now - l.ts < 2 * MIN) return { text: t('moving', { s: fast(l.spd) }), ic: 'go' };
-  if (s) return { text: spotOf(r, m), ic: 'pin' };
+  const spot = spotOf(r, m);
+  if (spot) return { text: !s && from ? `${spot} · ${t('since', { t: from })}` : spot, ic: 'pin' };
   if (from) return { text: t('hereSince', { t: from }), ic: 'pin' };
   const me = here(r);
   return { text: me && m.id !== r.seat.mid ? t('away', { d: far(dist(me, l)) }) : t('updated', { t: ago(l.ts, now) }), ic: 'pin' };

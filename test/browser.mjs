@@ -23,8 +23,8 @@ export async function start({ map = false } = {}) {
 export async function stop() { clearInterval(beat); await chrome?.close(); }
 
 /** A pretend Cloudflare with the web app on it. Alarms go off by themselves here. */
-export async function world() {
-  const cloud = new Cloud(), net = await network(cloud, PUBLIC);
+export async function world(vars) {
+  const cloud = new Cloud(vars), net = await network(cloud, PUBLIC);
   clearInterval(beat);
   beat = setInterval(() => cloud.pass(0), 100);
   return { cloud, net };
@@ -40,15 +40,19 @@ export const bridge = (state = {}) => `{
 }`;
 
 /** One phone with the web app open. `native` makes it the Android app, `storage` what it remembers from before, `tiles` a map service: {'14/9236/6240': bytes}, or none answers. */
-export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9, script, motion = false, tiles, size = [390, 844] } = {}) {
-  const c = context || await chrome.newContext({ viewport: { width: size[0], height: size[1] }, isMobile: true, hasTouch: true, locale: lang, timezoneId: 'Europe/Athens', serviceWorkers: sw ? 'allow' : 'block', reducedMotion: motion ? 'no-preference' : 'reduce', ...(agent && { userAgent: agent }),
+export async function open(net, { native, storage, at = [39.36, 22.94], lang = 'el-GR', path = '/', permissions = ['geolocation'], agent, sw = false, context, acc = 9, script, motion = false, tiles, photos, size = [390, 844], dots } = {}) {
+  const c = context || await chrome.newContext({ viewport: { width: size[0], height: size[1] }, isMobile: true, hasTouch: true, ...(dots && { deviceScaleFactor: dots }), locale: lang, timezoneId: 'Europe/Athens', serviceWorkers: sw ? 'allow' : 'block', reducedMotion: motion ? 'no-preference' : 'reduce', ...(agent && { userAgent: agent }),
     ...(at && { geolocation: { latitude: at[0], longitude: at[1], accuracy: acc }, permissions }) });
   await c.route(/openfreemap\.org|openstreetmap\.org/, (r) => {
     const url = r.request().url(), body = tiles?.[url.match(/tiles\/(\d+\/\d+\/\d+)$/)?.[1]], open = { 'Access-Control-Allow-Origin': '*' };
     if (tiles && /planet$/.test(url)) return r.fulfill({ json: { tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/tiles/{z}/{x}/{y}'], minzoom: 0, maxzoom: 14 }, headers: open });
     return body ? r.fulfill({ body, contentType: 'application/x-protobuf', headers: open }) : tiles && /tiles\/\d/.test(url) ? r.fulfill({ status: 204, headers: open }) : r.abort();
   });
+  // Pictures from above: `photos` answers with one, or with what went wrong. What was asked for is in `page.photos`.
+  const asked = [];
+  await c.route(/arcgis\.com/, (r) => { asked.push(r.request().url()); return photos ? r.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, ...photos(r.request().url()) }) : r.abort(); });
   const page = await c.newPage();
+  page.photos = asked;
   await page.clock.install({ time: clock() });
   if (script) await page.addInitScript(script);
   if (native) await page.addInitScript(bridge(native === true ? {} : native));

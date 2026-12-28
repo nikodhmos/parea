@@ -534,7 +534,7 @@ export class Group extends DurableObject {
       members: [...this.members.values()].map((x) => this.view(x)),
       places: [...this.places.values()],
       events: this.latest(m, "type != 'chat'"), chat: this.latest(m, "type = 'chat'"),
-      vapid: parse(this.meta.keys).pub,
+      vapid: parse(this.meta.keys).pub, sky: this.env.IMAGERY_KEY || '',      // for pictures from above; a browser can't hide it, so it is good for maps on this address only
     };
   }
 

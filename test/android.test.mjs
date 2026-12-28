@@ -354,17 +354,33 @@ const wifi = (p, [la, lo], acc = 40) => p.do(`at ${la.toFixed(6)} ${lo.toFixed(6
 const drift = (s) => step(9 * Math.sin(s / 7), 9 * Math.cos(s / 5));
 const asked = async (p) => (await p.ask('asked', /^ASKED/));
 
-test('at rest: wifi that names another street makes the phone look, longer if somebody has touched it, but nobody is told that it went there', need, async () => {
+test('at rest: wifi that names another street makes the phone look, but nobody is told that it went there', need, async () => {
   const { net, p } = await pocket();
   await p.walk(5 * MIN, drift);
   await p.pass(3 * MIN);
   assert.doesNotMatch(await asked(p), /gps/, 'at rest');
+  const n = net.sent.length, ghost = step(310, 120);
+  await wifi(p, ghost);
+  await p.pass(1000);
+  assert.match(await asked(p), /gps/, 'it does look whether that is true');
+  await p.walk(70e3, drift, { every: 5e3 });
+  assert.doesNotMatch(await asked(p), /gps/, 'satellites say it is not, and that is that');
+  for (let i = 0; i < 3; i++) { await p.pass(10 * MIN); await p.do('tick'); await wifi(p, step(312, 118)); await p.pass(2000); assert.doesNotMatch(await asked(p), /gps/, 'the same mistake again is no reason to look again'); }
+  const far = told(net, n).filter((d) => metres(d, HOME) > 40);
+  assert.deepEqual(far, [], 'a position from the wrong street was sent');
+  assert.ok(told(net, n).length >= 3, 'but it goes on saying that it is there');
+});
+
+test('at rest, wifi names another street and no satellite answers: one short look, whatever wifi goes on to say. If somebody has touched it, it looks properly', need, async () => {
+  const { net, p } = await pocket();
+  await p.walk(5 * MIN, drift);
+  await p.pass(3 * MIN);
   const n = net.sent.length, ghost = step(310, 120), other = step(-240, 260);
   await wifi(p, ghost);
   await p.pass(1000);
   assert.match(await asked(p), /gps/, 'it lies there as before, so wifi must be wrong; but satellites may say so');
   for (let i = 0; i < 28; i++) { await p.pass(5e3, 5e3); await wifi(p, ghost); }
-  assert.doesNotMatch(await asked(p), /gps/, 'none answers, and nothing has touched it: that was enough, whatever wifi says');
+  assert.doesNotMatch(await asked(p), /gps/, 'none answers, and nothing has touched it: that was enough');
   for (let i = 0; i < 3; i++) { await p.pass(10 * MIN); await p.do('tick'); await wifi(p, ghost); await p.pass(2000); assert.doesNotMatch(await asked(p), /gps/, 'and once is enough'); }
   await wifi(p, HOME);
   await p.do('pose 0 6 7');
@@ -372,11 +388,11 @@ test('at rest: wifi that names another street makes the phone look, longer if so
   await wifi(p, other);
   await p.pass(1000);
   assert.match(await asked(p), /gps/, 'somebody has touched it: it does look whether that is true');
+  await p.pass(2 * MIN, 5e3);
+  assert.match(await asked(p), /gps/, 'and goes on for longer');
   await p.walk(70e3, drift, { every: 5e3 });
   assert.doesNotMatch(await asked(p), /gps/, 'satellites say it is not, and that is that');
-  for (let i = 0; i < 3; i++) { await p.pass(10 * MIN); await p.do('tick'); await wifi(p, step(-238, 262)); await p.pass(2000); assert.doesNotMatch(await asked(p), /gps/, 'the same mistake again is no reason to look again'); }
-  const far = told(net, n).filter((d) => metres(d, HOME) > 40);
-  assert.deepEqual(far, [], 'a position from the wrong street was sent');
+  assert.deepEqual(told(net, n).filter((d) => metres(d, HOME) > 40), [], 'a position from the wrong street was sent');
   assert.ok(told(net, n).length >= 3, 'but it goes on saying that it is there');
 });
 

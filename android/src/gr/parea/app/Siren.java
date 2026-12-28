@@ -27,7 +27,8 @@ final class Siren {
     private static MediaPlayer player;
     private static int what;                               // of these three it is about just now, also while it has to be quiet
     private static Uri sound;
-    private static boolean once;
+    private static boolean once, ears;                     // a single time; and with headphones or the like connected
+    private static long retry;                             // it wouldn't play: not again before then
     private static long until, waits;                      // until when it sounds; and until when an SOS would, that came in the middle of a more important question
     private static Context app;
 
@@ -62,9 +63,11 @@ final class Siren {
         if (what > kind && kind == SOS && !single) waits = end;
         if (what > kind || (single && what != 0)) return;
         if (what == SOS && kind == SOS && !once) { until = Math.max(until, end); return; }   // it is sounding already
-        stop(c);
+        waits = kind == CRASH && what == SOS && !once ? until : 0;               // it goes on after the question
+        if (what != 0) { what = 0; silence(); }
         app = c.getApplicationContext();
         what = kind;
+        retry = 0;
         sound = uri;
         once = single;
         until = end;
@@ -85,7 +88,7 @@ final class Siren {
             if (talking) Note.shake(app, new long[] { 0, 600, 200 });
         } else {
             louder(app);
-            if (player == null) start();
+            if (player == null) { if (SystemClock.elapsedRealtime() >= retry) start(); } else if (!ears && worn(app)) protect(player);      // somebody has just put something in their ears
         }
         hand.postDelayed(again, 1000);
     }
@@ -101,12 +104,14 @@ final class Siren {
             p.setWakeMode(app, PowerManager.PARTIAL_WAKE_LOCK);
             p.setDataSource(app, sound);
             p.setLooping(!once);
-            if (worn(app) && !aloud(p)) p.setVolume(0.3f, 0.3f);
+            ears = false;
+            if (worn(app)) protect(p);
             p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() { @Override public void onCompletion(MediaPlayer x) { over(x); } });
             p.prepare();
             p.start();
         } catch (Exception e) {
             silence();
+            retry = SystemClock.elapsedRealtime() + 8000;
             Note.sound(app, sound);
         }
         if (what == SOS && !once) Note.sounds(app);
@@ -125,7 +130,12 @@ final class Siren {
         return false;
     }
 
-    /** Out of the phone's own speaker. As loud as this is, it could do harm in an ear. False on phones that can't choose. */
+    /** As loud as this is, it could do harm in an ear: so it comes out of the phone's own speaker, or more softly on phones that can't choose. */
+    private static void protect(MediaPlayer p) {
+        ears = true;
+        try { if (!aloud(p)) p.setVolume(0.3f, 0.3f); } catch (RuntimeException e) { /* it has just ended */ }
+    }
+
     private static boolean aloud(MediaPlayer p) {
         if (Build.VERSION.SDK_INT < 28) return false;
         try {

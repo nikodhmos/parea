@@ -282,6 +282,10 @@ test('headphones: out of the phone\'s own speaker, or more softly on a phone tha
   await sos();
   await p.pass(SEC, SEC);
   assert.doesNotMatch(p.seen(/^SIREN loop/)[0], / out=| soft/, 'without headphones nothing is changed');
+  await p.do('out 1 2 4');                                                 // put on while it sounds, perhaps to hear better what is going on
+  await p.pass(3 * SEC, SEC);
+  assert.deepEqual(p.seen(/^OUT/), ['OUT 2']);
+  assert.equal(p.seen(/^SIREN loop/).length, 1);
 });
 
 test('music waits while it sounds, and goes on afterwards', need, async () => {
@@ -372,6 +376,21 @@ test('somebody is looking for this phone, and then there is an SOS: "found it" d
   assert.match(p.seen(/^SOUND/).at(-1), /sos/);
   await p.do(`press buzz-${anna.id}:2|Το βρήκα`);
   await p.pass(2 * SEC, SEC);
+  assert.ok(sounds(p));
+  await p.do(`press ${tag}:2|Σταμάτα τον ήχο`);
+  assert.ok(!sounds(p));
+});
+
+test('a possible crash while a friend\'s SOS sounds: the question comes first, and then the SOS goes on', need, async () => {
+  const { p, tag, sos } = await pocket();
+  await sos();
+  await p.pass(2 * SEC, SEC);
+  await p.do('ask');
+  await p.pass(2 * SEC, SEC);
+  assert.match(p.seen(/^SOUND/).at(-1), /ring/);
+  await p.do('ok');
+  await p.pass(2 * SEC, SEC);
+  assert.match(p.seen(/^SOUND/).at(-1), /sos/);
   assert.ok(sounds(p));
   await p.do(`press ${tag}:2|Σταμάτα τον ήχο`);
   assert.ok(!sounds(p));

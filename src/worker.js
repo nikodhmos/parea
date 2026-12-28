@@ -6,7 +6,7 @@ export { Group, Hub };
 
 const CODE = /^[2-9A-HJKMNP-TV-Z]{12}([2-9A-HJKMNP-TV-Z]{4})?$/;       // the group, and its secret: 6 letters at first, 10 since version 2.2
 const GID = /^[2-9A-HJKMNP-TV-Z]{6}$/;
-const STATUS = { badcode: 404, badticket: 404, full: 409, crowded: 409, locked: 429, members_only: 403 };
+const STATUS = { badcode: 404, badticket: 404, full: 409, crowded: 409, locked: 429, members_only: 403, over: 404 };
 
 const json = (o, status = o.error ? STATUS[o.error] || 400 : 200, more) =>
   new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...more } });
@@ -100,6 +100,10 @@ export default {
         return CODE.test(code) ? json(await group(env, code.slice(0, 6)).join(code.slice(6), d, await caller(req))) : json({ error: 'badcode' });
       }
       if (path === '/api/got') return json(GID.test(d.g || '') ? await group(env, d.g).receipt(d) : { error: 'nothing' });   // an alert was shown
+      if (path === '/api/see') {                                         // a link for somebody outside the group
+        const k = String(d.key || '');
+        return GID.test(k.slice(0, 6)) && /^[\w-]{30}$/.test(k) ? json(await group(env, k.slice(0, 6)).glimpse(k.slice(6))) : json({ error: 'over' });
+      }
       if (path === '/api/claim') {
         const t = String(d.ticket || '');
         return GID.test(t.slice(0, 6)) && t.length === 30 ? json(await group(env, t.slice(0, 6)).claim(t.slice(6), d.look === true, await caller(req))) : json({ error: 'badticket' });

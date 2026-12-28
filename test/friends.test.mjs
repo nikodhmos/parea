@@ -6,6 +6,7 @@ import { Cloud, crew, at, stroll, clock, MIN, HOUR, DAY } from './cloud.mjs';
 const HOME = [39.36, 22.94], SCHOOL = [39.37, 22.95];
 const chat = (p) => { const s = p.state.chat.map((e) => e.text).reverse(); return [...s, ...p.log.filter((d) => d.t === 'chat').map((d) => d.e.text)]; };
 const events = (p, type) => p.log.filter((d) => d.t === 'event' && d.e.type === type).map((d) => d.e);
+const rings = (p) => p.heard.filter((d) => d.title).map((d) => d.type);
 async function sit(cloud, p, [lat, lon], min = 5) { for (let i = 0; i < min; i++) { await p.say('loc', at(lat, lon, { spd: 0 })); await cloud.pass(MIN); } }
 /** The next time it is so late in Athens. */
 const next = (hhmm) => { for (let ts = Math.ceil(clock() / MIN) * MIN + MIN; ; ts += MIN) if (new Date(ts).toLocaleTimeString('en-GB', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit' }) === hhmm) return ts; };
@@ -191,4 +192,91 @@ test('a group from before version 2.5 has all of this at once, and loses nothing
   cloud.sleep(gid);
   await anna.open();
   assert.equal(anna.state.me.watches.length, 1, 'and it is still there after the group has slept');
+});
+
+test('"keep an eye on me": all is well in time and nobody is bothered; no word, and friends are told, with a reminder first', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.listen(); await nikos.close();
+  await anna.link(); await anna.listen();
+  await anna.say('guard', { min: 30, note: 'Γυρίζω με τα πόδια', n: 'g1' });
+  await anna.say('guard', { min: 30, note: 'Γυρίζω με τα πόδια', n: 'g1' });
+  assert.equal(anna.me.guard.until, clock() + 30 * MIN);
+  await cloud.pass(20 * MIN);
+  await anna.say('guard', { on: false, n: 'g2' });
+  await cloud.pass(20 * MIN);
+  assert.deepEqual([rings(nikos), rings(anna)], [[], []], 'she was home in time');
+  await anna.say('guard', { min: 30, n: 'g3' });
+  await anna.say('guard', { more: 15, n: 'g4' });
+  await anna.close();
+  await cloud.pass(42 * MIN);
+  assert.deepEqual([rings(nikos), rings(anna)], [[], []]);
+  await cloud.pass(1.5 * MIN);
+  assert.deepEqual([rings(anna), rings(nikos)], [['soon'], []], 'first she is reminded');
+  await cloud.pass(2 * MIN);
+  assert.deepEqual(rings(nikos), ['unsafe']);
+  await nikos.open();
+  assert.ok(nikos.sees(anna).guard.over);
+  await cloud.pass(HOUR);
+  assert.deepEqual(rings(nikos), ['unsafe'], 'once');
+  await anna.open(); await anna.say('guard', { on: false, n: 'g5' });
+  assert.equal(nikos.sees(anna).guard, undefined);
+  assert.equal(nikos.log.filter((d) => d.t === 'event' && d.e.type === 'fine').length, 1);
+  // Written without a signal, and by now it would have been over.
+  await anna.say('guard', { min: 15, n: 'g6', age: 40 * MIN });
+  assert.equal(anna.me.guard, undefined);
+});
+
+test('a link for somebody outside the group: one person, nothing about the others, and it ends by itself or at once', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), see = async (url) => (await cloud.fetch('/api/see', { body: { key: url.split('#')[1] } })).body;
+  await sit(cloud, anna, HOME, 2); await sit(cloud, nikos, SCHOOL, 1);
+  await anna.say('share', { min: 60 });
+  const { url, until } = anna.last('shared');
+  assert.match(url, /^https:\/\/[^/]+\/live#\w{6}[\w-]{24}$/);
+  const seen = await see(url);
+  assert.deepEqual([seen.name, seen.until, seen.loc.lat, seen.loc.bat], ['Άννα', until, HOME[0], null]);
+  assert.ok(!JSON.stringify(seen).includes('Νίκος') && !JSON.stringify(seen).includes(nikos.id) && !JSON.stringify(seen).includes(anna.id));
+  assert.ok(!nikos.log.some((d) => JSON.stringify(d).includes('"share"')), 'nor does the group hear of it');
+  assert.equal((await see(url.slice(0, -1) + (url.endsWith('x') ? 'y' : 'x'))).error, 'over');
+  await anna.say('mode', { mode: 'approx' });
+  assert.ok(Math.abs((await see(url)).loc.lat - HOME[0]) > 1e-4 || (await see(url)).loc.acc === 1000, 'as rough as for friends');
+  await anna.say('mode', { mode: 'paused', until: 0 });
+  assert.equal((await see(url)).loc, null);
+  await anna.say('mode', { mode: 'precise' });
+  await cloud.pass(61 * MIN);
+  assert.deepEqual([(await see(url)).error, anna.me.share], ['over', undefined]);
+  await anna.say('share', { min: 60 });
+  const again = anna.last('shared').url;
+  assert.notEqual(again, url);
+  await anna.say('share', {});
+  assert.equal((await see(again)).error, 'over');
+});
+
+test('somebody lands after a flight: said once, and neither a wrong position nor a fast car is a flight', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), landed = () => events(anna, 'landed').map((e) => e.km), SKG = [40.52, 22.97], ATH = [37.94, 23.95];
+  await sit(cloud, nikos, SKG, 5);
+  await cloud.pass(55 * MIN);                                               // phone switched to flight mode
+  await sit(cloud, nikos, ATH, 6);
+  assert.equal(landed().length, 1); assert.ok(Math.abs(landed()[0] - 299) < 12, `${landed()}`);
+  // One position from the other end of the country, and back again.
+  await cloud.pass(40 * MIN);
+  await nikos.say('loc', at(...SKG, { spd: 0 })); await cloud.pass(30e3);
+  await sit(cloud, nikos, ATH, 8);
+  assert.equal(landed().length, 1, 'that was a mistake');
+  await stroll(cloud, nikos, ATH, [ATH[0] + 0.12, ATH[1]], 160);
+  await sit(cloud, nikos, [ATH[0] + 0.12, ATH[1]], 5);
+  assert.equal(landed().length, 1);
+});
+
+test('an answer written in the notice arrives like any other message, and an SOS after a crash says what it is', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.listen(); await nikos.close();
+  await anna.link(); await anna.listen(); await anna.close();
+  await nikos.report({ _type: 'chat', text: 'έρχομαι', to: anna.id, n: 'r1', age: 3 }); await nikos.report({ _type: 'chat', text: 'έρχομαι', to: anna.id, n: 'r1', age: 9 });
+  assert.deepEqual(anna.heard.filter((d) => d.type === 'chat').map((d) => [d.title, d.body]), [['Νίκος', 'έρχομαι']]);
+  await nikos.report({ _type: 'sos', on: true, crash: 1, lat: HOME[0], lon: HOME[1], acc: 9, tst: clock() / 1000 });
+  assert.match(anna.heard.filter((d) => d.type === 'sos').at(-1).body, /σύγκρουση/);
+  await anna.open();
+  assert.equal(anna.sees(nikos).crash, 1);
+  await nikos.report({ _type: 'sos', on: false });
+  assert.equal(anna.sees(nikos).crash, undefined);
 });

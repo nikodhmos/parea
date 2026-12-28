@@ -491,7 +491,7 @@ export class Group extends DurableObject {
   }
 
   card(m) {
-    return { id: m.id, name: m.name, color: m.color, photo: m.photo, ...(m.prefs.phone && { phone: m.prefs.phone }), ...(m.prefs.drive && { drive: 1 }), admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: this.reports(m), days: this.days(m), ...(m.ot && !m.line && m.pinged && (m.prefs.move === 1 ? { move: 1 } : { slow: 1 })) };   // OwnTracks: all the time, or in a mode that says nothing for hours
+    return { id: m.id, name: m.name, color: m.color, photo: m.photo, ...(m.prefs.phone && { phone: m.prefs.phone }), ...(m.prefs.drive && { drive: 1 }), ...(m.prefs.guard && { guard: m.prefs.guard }), ...(m.sos && m.undo?.crash && { crash: 1 }), admin: !!m.admin, joined: m.joined, mode: m.mode, sos: m.sos || 0, bg: this.reports(m), days: this.days(m), ...(m.ot && !m.line && m.pinged && (m.prefs.move === 1 ? { move: 1 } : { slow: 1 })) };   // OwnTracks: all the time, or in a mode that says nothing for hours
   }
 
   /** For how many days somebody's route is kept. 0: not at all. */
@@ -502,6 +502,7 @@ export class Group extends DurableObject {
       id: m.id, admin: !!m.admin, mode: m.mode, resume: m.resume || 0, back: m.back || null,
       prefs: { places: m.prefs.places !== false, checkins: m.prefs.checkins !== false, route: m.prefs.route !== false, days: m.prefs.days || 0, buzz: m.prefs.buzz !== false, drive: !!m.prefs.drive, mutes: m.prefs.mutes || [] },
       watches: [...this.watches.values()].filter((w) => w.mid === m.id).map((w) => this.tellable(w)), watched: [...this.watches.values()].filter((w) => w.of === m.id).map((w) => this.tellable(w)),   // 0: not asked yet, so it is one day
+      ...(m.prefs.share?.until > Date.now() && { share: m.prefs.share.until }), ...(m.prefs.guard && { guard: m.prefs.guard }),
       ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, ...(m.ot && !m.line && { phone: { always: m.prefs.always === undefined ? null : !!m.prefs.always, exact: !m.prefs.vague, tuned: !!m.prefs.tuned } }), owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
       devices: [...this.sessions.values()].filter((s) => s.mid === m.id).length, chose: m.prefs.chose || 0,   // when they last said how they share
       sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [],   // where the SOS has rung, and who has really seen it
@@ -584,6 +585,7 @@ export class Group extends DurableObject {
       }
       s.hurry = !!m.sos;
       turned = this.settle(m, s, fix, from, own, !prev);
+      if (prev) this.fly(m, prev, fix);
     }
 
     const { loc } = m, same = prev && prev.lat === loc.lat && prev.lon === loc.lon && prev.mv === loc.mv && before === m.place;
@@ -619,6 +621,23 @@ export class Group extends DurableObject {
     else if (turned) m.spot = { lat: m.loc.lat, lon: m.loc.lon, ts: s.at.since, off: m.spot?.off || null, ...(m.place && m.spot?.in && { in: m.spot.in, wide: m.spot.wide }) };
     this.fence(m, { quiet: first || (same && s.at.since === s.first), calm: !out.go && from !== 'rare', hunch: !!s.hunch, never });
     return turned;
+  }
+
+  /**
+   * On a plane a phone is mostly silent, and then somewhere else altogether.
+   * Nothing else is that fast. It has landed once it stays around for two minutes.
+   */
+  fly(m, prev, fix) {
+    if (fix.acc > 200) return;
+    const { air } = m.prefs, from = air || { lat: prev.lat, lon: prev.lon, ts: prev.ts }, last = air?.last || from, d = dist(last, fix), v = d / Math.max(1, (fix.ts - last.ts) / 1000);
+    if (d > 10e3 && v > 75 && v < 320 && fix.ts - last.ts > 20e3) m.prefs.air = { ...from, last: { lat: fix.lat, lon: fix.lon, ts: fix.ts } };
+    else if (!air || (d < 30e3 && fix.ts - last.ts < 2 * MIN)) return;
+    else {
+      const far = dist(air, fix);
+      delete m.prefs.air;
+      if (d < 30e3 && far > 150e3) this.happen('landed', m, { km: Math.round(far / 1000) });
+    }
+    this.save(m);
   }
 
   /** Does the app in the background report for them? Then a page that is open on the same phone, or on a computer, has little to add. */
@@ -820,7 +839,7 @@ export class Group extends DurableObject {
     if (data.to) for (const x of [m.id, data.to]) this.tell(x, news);
     else this.cast(news);
     const late = Date.now() - ts;
-    if (type === 'battery' || type === 'watch' || late > (type === 'checkin' || type === 'chat' ? 12 * HOUR : 15 * MIN)) return;
+    if (['battery', 'watch', 'guard', 'fine'].includes(type) || late > (type === 'checkin' || type === 'chat' ? 12 * HOUR : 15 * MIN)) return;
     this.alert(type, m, late > 3 * MIN ? { ...data, late: Math.round(late / MIN) } : data, data.to);
   }
 
@@ -852,14 +871,14 @@ export class Group extends DurableObject {
   message(type, from, to, data) {
     const kind = type.startsWith('lapsed') ? 'safe' : type;               // it takes the place of the SOS alert, as "is OK" does
     return {
-      ...words(to.lang, type, from.name, type === 'chat' ? { ...data, group: this.meta.name } : data), type: kind, ts: type === 'sos' ? from.sos : data.at || Date.now(),
+      ...words(to.lang, type, from.name, type === 'chat' ? { ...data, group: this.meta.name } : type === 'sos' ? { ...data, crash: from.undo?.crash } : data), type: kind, ts: type === 'sos' ? from.sos : data.at || Date.now(),
       tag: type === 'chat' ? `chat-${data.to ? from.id : this.meta.gid}` : `${kind}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}${type === 'chat' ? `&c=${data.to ? from.id : 'all'}` : ''}`,
       ...((type === 'sos' || type === 'drill') && { of: from.id }),
     };
   }
 
   alert(type, from, data, only, not = []) {
-    const pref = { arrive: 'places', leave: 'places', checkin: 'checkins', emoji: 'checkins', chat: 'checkins' }[type];
+    const pref = { arrive: 'places', leave: 'places', landed: 'places', checkin: 'checkins', emoji: 'checkins', chat: 'checkins' }[type];
     const watching = this.ctx.getWebSockets('app').map((ws) => ws.deserializeAttachment()).filter((a) => a?.visible);
     const jobs = [];
     let reached = 0;
@@ -974,7 +993,7 @@ export class Group extends DurableObject {
   served(mid, tag) { this.sql.exec("DELETE FROM waiting WHERE mid = ? AND json_extract(msg, '$.tag') = ?", mid, tag); }
 
   async deliver(hash, session, message) {
-    const urgent = ['sos', 'safe', 'nudge', 'drill', 'buzz', 'late', 'still'].includes(message.type), sos = message.type === 'sos';
+    const urgent = ['sos', 'safe', 'nudge', 'drill', 'buzz', 'late', 'still', 'unsafe', 'soon'].includes(message.type), sos = message.type === 'sos';
     // A phone that is off gets it when it comes on, but never an SOS that has ended: "is OK" takes its place there.
     const status = await sendPush(session.push, message, { keys: parse(this.meta.keys), contact: this.meta.origin, urgent, ...(sos && { ttl: SOS_ENDS / 1000 }), ...(['drill', 'shut', 'buzz'].includes(message.type) && { ttl: 120 }), ...(message.tag.match(/^(sos|safe)-/) && { topic: message.tag.replace(/^safe-/, 'sos-') }) });
     if (status === 404 || status === 410) {
@@ -1063,6 +1082,38 @@ export class Group extends DurableObject {
     this.watch(w);
   }
 
+  /** Somebody has asked their friends to keep an eye on them, and said until when. A little before that they are reminded, and then friends are told. */
+  guarded(m, now) {
+    const { guard } = m.prefs;
+    if (!guard || guard.over || guard.until - 2 * MIN > now) return;
+    if (guard.until > now) {
+      if (guard.warned) return;
+      m.prefs.guard = { ...guard, warned: 1 };
+      this.alert('soon', m, {}, m.id);
+    } else {
+      m.prefs.guard = { ...guard, over: now };
+      this.happen('unsafe', m, { until: guard.until, ...(guard.note && { note: guard.note }) });
+    }
+    this.save(m);
+    this.retell(m);
+  }
+
+  /** Something about somebody has changed that friends can see, and they themselves. */
+  retell(m) {
+    this.cast({ t: 'member', m: this.view(m) });
+    this.tell(m.id, { t: 'me', me: this.self(m) });
+  }
+
+  /** What somebody outside the group sees through a link that one of us has sent them: this one person, and only until then. */
+  async glimpse(token) {
+    const hash = await sha(token), now = Date.now(), m = this.exists && [...this.members.values()].find((x) => x.prefs.share?.hash === hash && x.prefs.share.until > now);
+    if (!m) return { error: 'over' };
+    const key = 'glimpse ' + m.id;
+    if (now - (this.asked.get(key) || 0) > 50e3) { this.asked.set(key, now); this.liven({ type: 'watch', ms: 75000 }, { only: m.id }); }
+    const { name, color, photo, mode, loc, fake, lost, since } = this.view(m);
+    return { now, until: m.prefs.share.until, name, color, photo, mode, fake, lost, since, loc: loc && { ...loc, bat: null, chg: null } };   // the battery is nobody else's business
+  }
+
   /** How somebody has been driving during the last week, as their phone has measured it. */
   drives(of) {
     return this.sql.exec('SELECT ts, data FROM drives WHERE mid = ? AND ts > ? ORDER BY ts DESC LIMIT 100', of.id, Date.now() - 7 * DAY).toArray().map((r) => ({ ts: r.ts, ...parse(r.data) }));
@@ -1113,6 +1164,10 @@ export class Group extends DurableObject {
       if (t) at.push(Math.max(t + (this.days(m) || 1) * DAY, now + 10 * MIN));   // in batches, at most ten minutes late
     }
     for (const w of this.watches.values()) at.push(this.watchDue(w, now));
+    for (const { prefs: { guard, share } } of this.members.values()) {
+      if (guard && !guard.over) at.push(guard.warned ? guard.until : guard.until - 2 * MIN);
+      if (share) at.push(share.until + 1000);
+    }
     const e = this.sql.exec('SELECT ts FROM events ORDER BY id LIMIT 1').toArray()[0]?.ts;
     if (e) at.push(Math.max(e + KEEP_EVENTS, now + 10 * MIN));
     const due = Math.max(now + 1000, Math.min(...at));
@@ -1145,6 +1200,8 @@ export class Group extends DurableObject {
         this.save(m);
       }
       this.trim(m, now - (this.days(m) || 1) * DAY);
+      this.guarded(m, now);
+      if (m.prefs.share?.until <= now) { delete m.prefs.share; this.save(m); this.tell(m.id, { t: 'me', me: this.self(m) }); }
       if (m.loc && now - m.loc.ts > KEEP_EVENTS) {
         this.blank(m);
         this.save(m);
@@ -1214,7 +1271,7 @@ export class Group extends DurableObject {
     const kind = body?._type;
     if (kind === 'sos') {                                                // the SOS button outside the app
       const old = !body.on && body.since && body.since !== m.sos;        // an "I'm OK" about the one before this
-      if ('on' in body && !old) await ACTIONS.sos(this, m, { on: !!body.on, loc: num(body.lat, -90, 90) ? { lat: body.lat, lon: body.lon, acc: body.acc, ts: body.tst ? body.tst * 1000 + off : Date.now() } : null });
+      if ('on' in body && !old) await ACTIONS.sos(this, m, { on: !!body.on, crash: !!body.crash, loc: num(body.lat, -90, 90) ? { lat: body.lat, lon: body.lon, acc: body.acc, ts: body.tst ? body.tst * 1000 + off : Date.now() } : null });
       return this.receipts(m);
     }
     if (kind === 'mode') {                                               // chosen without a signal, and the app was closed before there was one
@@ -1222,6 +1279,7 @@ export class Group extends DurableObject {
       return [];
     }
     if (kind === 'rang') { this.rang(m.id, this.members.get(body.of), body.ts); return []; }
+    if (kind === 'chat') { ACTIONS.chat(this, m, { text: body.text, to: body.to, n: body.n, age: num(body.age, 0, 1e7) ? body.age * 1000 : 0 }); return []; }   // the answer to a notice
     if (kind === 'drive') {                                              // the Android app, after a trip, if its owner wants friends to see that
       const f = num(body.from, 1e12, Date.now() + HOUR), whole = (v, hi) => (num(v, 0, hi) ? Math.round(v) : 0);
       if (m.prefs.drive && f && num(body.km, 0.2, 3000)) {
@@ -1422,11 +1480,12 @@ const ACTIONS = {
       Object.assign(at, raw);
       Object.assign(m.loc, { lat: +raw.lat.toFixed(6), lon: +raw.lon.toFixed(6) });
     }
+    if (d.crash) m.undo.crash = 1;
     if (d.loc) g.locate(m, d.loc, false, true);
     g.save(m);
     g.cast({ t: 'member', m: g.view(m) });
     g.tell(m.id, { t: 'me', me: g.self(m) });
-    g.happen('sos', m);
+    g.happen('sos', m, d.crash ? { crash: 1 } : {});
     g.inform(m);
     await g.plan();
     g.liven({ type: 'watch', ms: 20 * MIN }, { only: m.id });
@@ -1460,6 +1519,42 @@ const ACTIONS = {
     const text = line(d.text, 500), to = d.to && g.members.get(d.to), n = line(d.n, 24);
     if (!text || (d.to && (!to || to === m))) return;
     g.once(m, n, () => g.happen('chat', m, { text, ...(to && { to: to.id, toName: to.name }), ...(n && { n }) }, written(d)));
+  },
+
+  /** "Keep an eye on me": whoever starts this says that all is well before then, or else their friends are told. */
+  guard(g, m, d) {
+    const n = line(d.n, 24), { guard } = m.prefs, now = Date.now();
+    g.once(m, n, () => {
+      if (num(d.min, 5, 720)) {
+        const until = written(d) + d.min * MIN, note = line(d.note, 80);
+        if (until <= now) return;                                          // written without a signal, and that was longer ago
+        m.prefs.guard = { until, ...(note && { note }) };
+        g.happen('guard', m, { until, ...(note && { note }), ...(n && { n }) });
+      } else if (guard && num(d.more, 5, 120)) {
+        m.prefs.guard = { until: Math.max(now, guard.until) + d.more * MIN, ...(guard.note && { note: guard.note }) };
+        g.happen('guard', m, { until: m.prefs.guard.until, more: 1, ...(n && { n }) });
+      } else if (guard && d.on === false) {
+        delete m.prefs.guard;
+        g.happen('fine', m, n ? { n } : {});
+        if (guard.over) g.alert('fine', m, {});                            // they have been alarmed, so they have to hear this
+      } else return;
+      g.save(m);
+      g.retell(m);
+    });
+    return g.plan();
+  },
+
+  /** A link for somebody who isn't in the group. It shows where I am, nothing about anybody else, and stops working by itself. */
+  async share(g, m, d, ws) {
+    delete m.prefs.share;
+    if (num(d.min, 5, 720)) {
+      const key = randomKey(18), until = Date.now() + d.min * MIN;
+      m.prefs.share = { hash: await sha(key), until };
+      say(ws, { t: 'shared', url: `${g.meta.origin}/live#${g.meta.gid}${key}`, until });
+    }
+    g.save(m);
+    g.tell(m.id, { t: 'me', me: g.self(m) });
+    return g.plan();
   },
 
   /** Whose arrivals somebody doesn't want to hear about. */

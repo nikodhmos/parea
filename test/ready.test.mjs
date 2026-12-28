@@ -188,3 +188,20 @@ test('nothing is shared in the background: the app gets a link all the same, onl
   assert.equal(m().pinged, 0);
   assert.deepEqual(p.errors, []);
 });
+
+test('what my own phone sounds when my SOS has gone out doesn\'t depend on how loud music is: in the Android app it is an alarm too', need, async () => {
+  const { cloud, net } = await world(), [nikos] = await crew(cloud, 'Νίκος', 'Άννα');
+  for (const v of [7, 6]) {
+    const p = await app(cloud, net, nikos, { v, app: v }, { bg: true, link: 'x' });
+    await p.evaluate(() => { window.__gain = 0; const real = AudioParam.prototype.linearRampToValueAtTime; AudioParam.prototype.linearRampToValueAtTime = function f(x, t) { __gain = Math.max(__gain, x); return real.call(this, x, t); }; });
+    await p.click('[data-do=sos]');
+    const box = await p.locator('#hold').boundingBox();
+    await p.mouse.move(box.x + 50, box.y + 30); await p.mouse.down();
+    assert.ok(await until(async () => { await p.clock.runFor(200); return nikos.me?.sos || cloud.group(nikos.seat.gid).members.get(nikos.id).sos; }));
+    await p.mouse.up();
+    assert.ok(await until(async () => (await said(p, 'ring')).length), `version ${v}`);
+    assert.deepEqual([await said(p, 'ring'), await p.evaluate(() => __gain)], [[[true]], 0], 'the page itself stays silent, because that would be as loud as music is');
+    await p.context().close();
+    await nikos.open(); await nikos.say('sos', { on: false }); await nikos.close();
+  }
+});

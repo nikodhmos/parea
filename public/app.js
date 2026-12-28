@@ -33,6 +33,8 @@ const APP = NATIVE ? phone().v || 1 : 0;                           // which vers
  * for it as well only matters if the phone hasn't heard of that SOS.
  */
 const alarm = (once, ms = 75e3) => { const n = once ? 1 : Math.ceil(ms / 3740); if (APP >= 7 && !once) NATIVE.sound(ms); else if (APP >= 6) NATIVE.ring(once); morse(n, APP >= 6 ? 0 : 0.5); };
+/** My own SOS has gone out. In the Android app this is an alarm as well: from the page it would be as quiet as music is just now. */
+const sent = (loud) => (APP >= 6 ? alarm(true) : morse(1, loud));
 /** It would make no sound here, so nobody is told that it does: whoever carries this phone has asked not to be disturbed. */
 const mute = () => APP >= 7 && !!phone().dnd;
 /** Is there any SOS left on this screen that nobody has done something about? Then the sound goes on. */
@@ -336,7 +338,7 @@ function confirmed(r) {
   if (q.mode && r.me.chose > q.mode.at + r.skew + 1500) delete q.mode;     // chosen again since then, on another device
   if (q.mode && now.mode === q.mode.mode && (q.mode.mode === 'precise' || Math.abs((q.mode.mode === 'paused' ? now.resume || 0 : r.me.sharp || 0) - (q.mode.until || 0)) < 2000)) delete q.mode;
   if (q.sos && !!r.me.sos === q.sos.on) {
-    if (q.sos.on) { if (saved.sosSound) morse(1); else navigator.vibrate?.(200); }
+    if (q.sos.on) { if (saved.sosSound) sent(); else navigator.vibrate?.(200); }
     delete q.sos;
   }
   if (!q.mode && !q.sos) delete saved.todo[r.seat.gid];
@@ -1630,7 +1632,7 @@ const ACT = {
   drillNow: () => { const r = room(); if (connected(r)) r.send({ t: 'drill' }); else toast(t('reachOffline'), { ic: 'offline', ms: 5000 }); },
   sosEnd: () => { for (const r of rooms.values()) if (calling(r) || r === room()) must(r, 'sos', { on: false }); if (APP >= 2) NATIVE.sos('', false); still(); },
   sosDrop: () => { const r = room(); must(r, 'sos', { on: false }); if (APP >= 2) NATIVE.sos('', false); if (!r.me?.sos && !connected(r)) { delete saved.todo[r.seat.gid].sos; keep(); } later(); },
-  sosSound: () => { saved.sosSound = !saved.sosSound; keep(); later(); if (APP >= 2) NATIVE.quiet(!saved.sosSound); if (saved.sosSound) morse(1, 0.3); },
+  sosSound: () => { saved.sosSound = !saved.sosSound; keep(); later(); if (APP >= 2) NATIVE.quiet(!saved.sosSound); if (saved.sosSound) sent(0.3); },
   pinSos: () => { if (phone().pin) NATIVE.pin(); else toast(t('pinHow'), { ic: 'sos', ms: 9000 }); },
 
   /** Showing myself somewhere I choose. Only the owner of the app, and whoever they allow. */
@@ -1770,7 +1772,7 @@ function sendSos() {
   must(r, 'sos', { on: true });
   if (APP >= 2 && runs() && r.seat.link) NATIVE.sos(r.seat.link, true);   // goes on trying with the app closed
   geo.now(true);
-  if (r.seat.demo && saved.sosSound) morse(1);
+  if (r.seat.demo && saved.sosSound) sent();
 }
 
 /** Where the car was left: the first spot after the last stretch by car. Whoever walks on from there has not parked where they are now. */

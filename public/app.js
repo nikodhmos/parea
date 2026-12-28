@@ -53,7 +53,7 @@ const KEY = 'parea.1';
 if (location.hostname === 'app.parea.invalid') {                  // the demo inside the Android app has no server
   window.mapWorker = URL.createObjectURL(await (await fetch('/vendor/maplibre-worker.js')).blob());
 }
-const saved = { lang: null, theme: 'auto', awake: false, geo: false, who: { name: '', color: 'blue', photo: null }, seats: [], at: null, later: {}, todo: {}, out: {}, rang: [], leaving: [], sosSound: true, owner: null, read: {} };
+const saved = { lang: null, theme: 'auto', awake: false, photo: true, geo: false, who: { name: '', color: 'blue', photo: null }, seats: [], at: null, later: {}, todo: {}, out: {}, rang: [], leaving: [], sosSound: true, owner: null, read: {} };
 try { Object.assign(saved, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* private mode */ }
 if ('bg' in saved) { for (const s of saved.seats) s.bg ??= saved.bg; delete saved.bg; }                          // there used to be one switch for all groups
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch { /* private mode */ } };
@@ -113,7 +113,7 @@ class Room {
         this.skew = d.now - Date.now();
         ui.latest = Math.max(d.apk || 0, LATEST);
         if (d.web > WEB) { ui.web = d.web; setTimeout(renew, 1200); }
-        Object.assign(this, { group: d.group, me: d.me, places: d.places, events: d.events, chat: d.chat || [], vapid: d.vapid });
+        Object.assign(this, { group: d.group, me: d.me, places: d.places, events: d.events, chat: d.chat || [], vapid: d.vapid, sky: d.sky });
         this.members = new Map(d.members.map((m) => [m.id, m]));
         this.asked = 0;
         if (this.seat.name !== d.group.name) { this.seat.name = d.group.name; keep(); }
@@ -1383,7 +1383,7 @@ const DIALOG = {
         ${toggle(r.me?.prefs.places, 'pref', 'places', t('aPlaces'))}${toggle(r.me?.prefs.checkins, 'pref', 'checkins', t('aCheckins'), t('aSos'))}${toggle(r.me?.prefs.buzz !== false, 'pref', 'buzz', t('buzzPref'), t('buzzPrefWhy'))}${!r.seat.demo && item(lacks(thisPhone()).length ? 'info' : 'check', t('readyTitle'), lacks(thisPhone())[0]?.a || t('readyOk'), 'ready')}${toggle(saved.sosSound, 'sosSound', '', t('sosSound'), t('sosSoundWhy'))}${APP >= 2 && !r.seat.demo && item('sos', t('pinTitle'), t('pinWhy'), 'pinSos')}</div>
       <h3>${t('theme')}</h3>${pick('theme', saved.theme, [['auto', t('auto')], ['light', t('light')], ['dark', t('dark')]])}
       <h3>${t('language')}</h3>${pick('lang', getLang(), [['el', 'Ελληνικά'], ['en', 'English']])}
-      <div class="list">${APP >= 7 && !r.seat.demo && toggle(r.me?.prefs.drive, 'driving', '', t('drPref'), t('drPrefWhy'))}${APP >= 7 && !r.seat.demo && toggle(phone().crash, 'crash', '', t('crash'), t('crashWhy'))}${toggle(saved.awake, 'awake', '', t('awake'), t('awakeWhy'))}${canInstall() && item('download', t('install'), '', 'install')}${!r.seat.demo && item('device', t('otherDevice'), '', 'other')}${!r.seat.demo && [...rooms.values()].some((x) => x.me?.devices > 1 || (x.me?.ot && !x.seat.link && !x.seat.own)) && item('out', t('alone'), t('aloneWhy'), 'alone')}</div>
+      <div class="list">${APP >= 7 && !r.seat.demo && toggle(r.me?.prefs.drive, 'driving', '', t('drPref'), t('drPrefWhy'))}${APP >= 7 && !r.seat.demo && toggle(phone().crash, 'crash', '', t('crash'), t('crashWhy'))}${toggle(saved.awake, 'awake', '', t('awake'), t('awakeWhy'))}${r.sky && toggle(saved.photo, 'photoMap', '', t('photoMap'), t('photoMapWhy'))}${canInstall() && item('download', t('install'), '', 'install')}${!r.seat.demo && item('device', t('otherDevice'), '', 'other')}${!r.seat.demo && [...rooms.values()].some((x) => x.me?.devices > 1 || (x.me?.ot && !x.seat.link && !x.seat.own)) && item('out', t('alone'), t('aloneWhy'), 'alone')}</div>
       <h3>${r.group.name}</h3><div class="list">${r.me?.admin && item('edit', t('rename'), '', 'rename')}${!r.seat.demo && item('out', t('leave'), '', 'leave')}</div>
       <details><summary>${t('privacy')}</summary><p>${t('privacyText')}</p></details>`;
   },
@@ -1711,7 +1711,7 @@ const ACT = {
   rename: () => open('rename'),
   theme: (d) => { saved.theme = d.v; keep(); later(); },
   lang: (d) => { saved.lang = d.v; setLang(d.v); keep(); for (const r of rooms.values()) if (!r.seat.demo) r.send({ t: 'me', lang: d.v }); later(); },
-  photo: () => { saved.photo = !saved.photo; keep(); later(); },
+  photoMap: () => { saved.photo = !saved.photo; keep(); later(); },
   awake: () => { saved.awake = !saved.awake; keep(); awake(); later(); },
   install: async () => { if (IOS) return open('installIos'); installer?.prompt(); installer = null; later(); },
   /** A phone is lost: everything but this one is signed out, in every group. */

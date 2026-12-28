@@ -168,6 +168,7 @@ public final class Beacon extends Service implements LocationListener {
         motion.doubt(up());
         deaf = !Note.rings(this);
         Note.running(this);
+        Siren.back(this);                                                        // stopped in the middle of an alarm
         Boot.arm(this);
         Boot.pulse(this);
         hand.postDelayed(minute, MINUTE);

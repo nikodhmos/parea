@@ -1,0 +1,17 @@
+package android.media;
+
+public class MediaPlayer {
+    public interface OnCompletionListener { void onCompletion(MediaPlayer p); }
+    private String what; private boolean loop, gone; private OnCompletionListener done;
+    public void setAudioAttributes(AudioAttributes a) { }
+    public void setWakeMode(android.content.Context c, int m) { }
+    public void setDataSource(android.content.Context c, android.net.Uri u) { what = "" + u; }
+    public void setLooping(boolean on) { loop = on; }
+    public void setOnCompletionListener(OnCompletionListener l) { done = l; }
+    public void prepare() { }
+    public void start() {
+        android.os.Rig.say("SIREN " + (loop ? "loop" : "once") + " volume=" + AudioManager.alarm);
+        if (!loop) new android.os.Handler().postDelayed(() -> { if (!gone) done.onCompletion(this); }, 4000);
+    }
+    public void release() { gone = true; android.os.Rig.say("SIREN off"); }
+}

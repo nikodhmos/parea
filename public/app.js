@@ -8,7 +8,7 @@ import { daysOf, story, bar, lines, dayName } from './history.js';
 import * as streets from './streets.js';
 import { around, choose } from './roads.js';
 import { demoRoom } from './demo.js';
-import { morse, hush, burst } from './fx.js';
+import { morse, hush as still, burst } from './fx.js';
 import { crop } from './photo.js';
 import { LATEST } from './version.js';
 import { WEB, TUNED } from './web.js';
@@ -23,6 +23,9 @@ const IN_APP = /FBAN|FBAV|Instagram|Line\/|Viber|TikTok|musical_ly|Snapchat/i.te
 const NATIVE = window.Native;                                    // present inside our Android app
 const phone = () => { try { return JSON.parse(NATIVE.state()); } catch { return {}; } };
 const APP = NATIVE ? phone().v || 1 : 0;                           // which version of the Android app this is
+/** A friend's SOS. A page is only as loud as music is on that phone; the Android app rings like an alarm clock. */
+const alarm = (once) => { if (APP >= 6) { NATIVE.ring(once); morse(once ? 1 : 16, 0); } else morse(once ? 1 : 16); };
+const hush = () => { still(); if (APP >= 6) NATIVE.hush(); };
 const PHONE = !!NATIVE || ANDROID || IOS;
 const HAND = () => matchMedia('(pointer: coarse)').matches;            // something people carry with them, not a computer on a desk
 const COLORS = ['blue', 'sky', 'teal', 'green', 'lime', 'amber', 'orange', 'rose', 'magenta', 'violet', 'brown', 'slate'];
@@ -183,7 +186,7 @@ class Room {
     if (e.type === 'drill') {                                      // a test: it rings here too, once, and says what it is
       if (document.hidden || this.now - e.ts > MIN) return;
       this.send({ t: 'got', of: e.mid, drill: e.at });
-      morse(1);
+      alarm(true);
       return toast(t('drillFrom', { n: e.name }), { ic: 'sos', ms: 8000 });
     }
     const old = this.now - e.ts;
@@ -222,7 +225,7 @@ class Room {
     saved.rang = [...saved.rang.slice(-20), id];
     saved.at = this.seat.gid;
     keep();
-    const sound = () => { if (!document.hidden) morse(16); }, again = setInterval(sound, 150e3);   // until somebody does something about it
+    const sound = () => { if (!document.hidden) alarm(false); }, again = setInterval(sound, 150e3);   // until somebody does something about it
     sound();
     const d = dialog(() => {
       const x = this.members.get(mid) || m;
@@ -1631,7 +1634,7 @@ setInterval(renew, 20e3);
 document.addEventListener('visibilitychange', () => {
   renew();
   for (const r of rooms.values()) { r.send({ t: 'seen', on: !document.hidden }); if (!document.hidden) { r.live.check(true); insist(r); r.alarm?.sound(); for (const m of r.members.values()) if (m.sos && m.id !== r.seat.mid) r.ring(m.id); } }
-  if (!document.hidden) { geo.now(); awake(); later(); } else hush();
+  if (!document.hidden) { geo.now(); awake(); later(); } else still();
 });
 addEventListener('online', () => { for (const r of rooms.values()) r.live.check(true); });
 addEventListener('offline', () => { for (const r of rooms.values()) r.live.check(true); later(); });

@@ -81,6 +81,8 @@ public class Phone {
                 break;
             }
             case "pose": { if (x.equals("none")) { Rig.pose = null; break; } String[] p = x.split(" "); Rig.pose = new float[] { Float.parseFloat(p[0]), Float.parseFloat(p[1]), Float.parseFloat(p[2]) }; break; }
+            case "dnd": Rig.dnd = x.equals("on"); break;
+            case "volume": if (!x.isEmpty()) android.media.AudioManager.alarm = Integer.parseInt(x); Rig.say("VOLUME " + android.media.AudioManager.alarm); break;
             case "compass": { if (x.equals("absent")) { Rig.noCompass = true; break; } if (x.equals("none")) { Rig.north = null; break; } String[] p = x.split(" "); Rig.north = new float[] { Float.parseFloat(p[0]), Float.parseFloat(p[1]), Float.parseFloat(p[2]) }; break; }
             case "wifi": {                                                        // in the reach of a router it knows, or out of it
                 android.net.Network old = Rig.wifi; Rig.wifi = x.equals("on") ? new android.net.Network(true) : null;

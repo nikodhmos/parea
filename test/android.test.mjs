@@ -344,6 +344,41 @@ test('drill: a test sounds like the real thing, but once and without the red scr
   assert.ok(!p.seen(/^NOTIFY sos-/).length);
 });
 
+test('the alarm volume is at nothing: an SOS and a test ring as loud as the phone can, and then the volume is as it was', need, async () => {
+  const { anna, p } = await pocket();
+  await p.do('volume 0');
+  await anna.say('drill');
+  await p.pass(1000);
+  assert.deepEqual(p.seen(/^SIREN/), ['SIREN once volume=15']);
+  await p.pass(6000);
+  assert.equal(await p.ask('volume', /^VOLUME/), 'VOLUME 0');
+  const n = p.mark();
+  await anna.say('sos', { on: true });
+  await p.pass(3000);
+  assert.deepEqual(p.seen(/^SIREN/, n), ['SIREN loop volume=15']);
+  await anna.say('sos', { on: false });
+  await p.pass(3000);
+  assert.equal(p.seen(/^SIREN/, n).at(-1), 'SIREN off');
+  assert.equal(await p.ask('volume', /^VOLUME/), 'VOLUME 0');
+});
+
+test('"Do not disturb": no sound, the notice is there, and nobody is told that it rang', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.do('dnd on');
+  await anna.say('drill');
+  await p.pass(2000);
+  assert.deepEqual([p.seen(/^SIREN/), p.seen(/^NOTIFY drill-/).length], [[], 1]);
+  assert.ok(!anna.last('drill').got.includes(nikos.id));
+});
+
+test('notices are switched off: the SOS sounds all the same', need, async () => {
+  const { anna, p } = await pocket();
+  await p.do('alerts false');
+  await anna.say('sos', { on: true });
+  await p.pass(3000);
+  assert.match(p.seen(/^SIREN/)[0], /loop volume=15/);
+});
+
 // ───────────── standing still ─────────────
 
 const step = (x, y) => [HOME[0] + y / 110540, HOME[1] + x / 86091];

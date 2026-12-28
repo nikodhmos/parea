@@ -241,7 +241,7 @@ public final class Main extends Activity {
             Context c = Main.this;
             try {
                 Beacon b = Beacon.self;
-                return new JSONObject().put("v", 5).put("app", code()).put("mock", Beacon.faked()).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
+                return new JSONObject().put("v", 6).put("app", code()).put("mock", Beacon.faked()).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
                         .put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none").put("exact", Store.exact(c))
                         .put("battery", Store.unlimited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null)
                         .put("gapFrom", Store.box(c).getLong("gapFrom", 0)).put("gapTo", Store.box(c).getLong("gapTo", 0))
@@ -315,6 +315,10 @@ public final class Main extends Activity {
 
         /** No sound from this phone when its owner sends an SOS. */
         @JavascriptInterface public void quiet(boolean on) { if (trusted) Store.box(Main.this).edit().putBoolean("quiet", on).apply(); }
+
+        /** A friend's SOS while this page is open: as loud as with the app closed. */
+        @JavascriptInterface public void ring(boolean once) { if (trusted) Siren.ring(Main.this, once); }
+        @JavascriptInterface public void hush() { if (trusted) Siren.stop(Main.this); }
 
         /** Offer to put the red button on the home screen. */
         @JavascriptInterface public void pin() {

@@ -23,7 +23,7 @@ final class Note {
 
     /** S O S: three short, three long, three short. In milliseconds: pause, buzz, pause, buzz … */
     static final long[] MORSE = { 0, 110, 110, 110, 110, 110, 330, 330, 110, 330, 110, 330, 330, 110, 110, 110, 110, 110 };
-    private static final String QUIET = "share", NEWS = "news", ALARM = "sos2", MINE = "mine";
+    private static final String QUIET = "share", NEWS = "news", ALARM = "sos3", MINE = "mine";
 
     static NotificationManager manager(Context c) { return (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE); }
 
@@ -44,12 +44,12 @@ final class Note {
             NotificationChannel sos = new NotificationChannel(ALARM, c.getString(R.string.ch_sos), 4);
             sos.enableVibration(true);
             sos.setVibrationPattern(MORSE);
-            sos.setSound(morse(c), asAlarm());
+            sos.setSound(null, null);                                                                       // Siren makes it: a notice may have none on a phone that is silent
             NotificationChannel mine = new NotificationChannel(MINE, c.getString(R.string.ch_mine), 4);
             mine.setSound(null, null);                                                                      // it makes its own sound, or none
             java.lang.reflect.Method add = NotificationManager.class.getMethod("createNotificationChannel", NotificationChannel.class);
             for (NotificationChannel ch : new NotificationChannel[] { share, news, sos, mine }) add.invoke(manager(c), ch);
-            NotificationManager.class.getMethod("deleteNotificationChannel", String.class).invoke(manager(c), "sos");   // the one with the ordinary alarm sound
+            NotificationManager.class.getMethod("deleteNotificationChannel", String.class).invoke(manager(c), "sos2");   // the one that made the sound itself
         } catch (Exception e) { /* an Android without channels */ }
     }
 
@@ -149,7 +149,7 @@ final class Note {
     }
 
     /** Can a friend's SOS ring on this phone? */
-    static boolean rings(Context c) { return open(c, ALARM); }
+    static boolean rings(Context c) { return open(c, ALARM) && !Siren.unwanted(c); }
 
     /** Shows an alert from the server. True if it is really on the screen. `link` is the group it came from. */
     static boolean alert(Context c, JSONObject d, String link) {
@@ -160,6 +160,7 @@ final class Note {
         if ("safe".equals(type)) {                                               // over: nothing may go on ringing
             String was = tag.replaceFirst("^safe-", "sos-");
             ringing.remove(was);
+            if (ringing.isEmpty()) Siren.stop(c);
             manager(c).cancel(was, 2);
             Sos.close(was);
         }
@@ -176,9 +177,10 @@ final class Note {
             b.setFullScreenIntent(PendingIntent.getActivity(c, tag.hashCode() + 1, about(Sos.alarm(c, title, body, url), tag, link, d), FLAGS), true);
         }
         if (Build.VERSION.SDK_INT < 26) {
-            if (sos || drill) b.setSound(morse(c), asAlarm()).setVibrate(MORSE);
+            if (sos || drill) b.setVibrate(MORSE);
             else b.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)).setVibrate(new long[] { 0, 120, 60, 120 });
         }
+        if (sos || drill) Siren.ring(c, drill);                                  // also if notices are switched off
         Notification n = b.build();
         if (sos) n.flags |= Notification.FLAG_INSISTENT;                         // over and over, until somebody looks
         try {
@@ -186,7 +188,7 @@ final class Note {
             manager(c).notify(tag, 2, n);
         } catch (RuntimeException e) { return false; }
         if (sos) ringing.put(tag, n);
-        return open(c, channel);
+        return sos || drill ? rings(c) : open(c, channel);
     }
 
     /** After a broken connection the server sends again what may have got lost. What did arrive makes no second sound. */
@@ -204,6 +206,7 @@ final class Note {
     /** Stop the sound but leave the notice, so it can still be tapped. Not `seen` yet? Then it says so, and rings again in a while. */
     static void hush(Context c, String tag, boolean seen) {
         Notification was = ringing.remove(tag);
+        if (ringing.isEmpty()) Siren.stop(c);
         if (was == null && !seen) return;
         NotificationManager m = manager(c);
         m.cancel(tag, 2);

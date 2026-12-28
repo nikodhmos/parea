@@ -104,6 +104,8 @@ public final class Rig {
     /** Which way its compass feels the earth's field, in microtesla. null: it doesn't answer. Or the phone has none at all. */
     public static volatile float[] north = { 20f, 12f, -39f };
     public static volatile boolean noCompass;
+    /** "Do not disturb" is on. */
+    public static volatile boolean dnd;
     public static volatile android.net.ConnectivityManager.NetworkCallback net;
     public static volatile android.net.Network wifi;
 

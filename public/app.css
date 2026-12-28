@@ -210,7 +210,7 @@ dialog[open] { animation: rise .26s cubic-bezier(.2, .8, .3, 1) } @keyframes ris
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important } .hold.down::before { transition: transform 1.5s linear !important } }
 
 .away { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 2px 2px 10px 60px; border-top: 0 !important; margin-top: -8px; font-size: 14px; line-height: 1.35; color: var(--good) } .away .i { flex: none; width: 17px; height: 17px } .away > span { flex: 1 } .away.lack { color: var(--ink) } .away.lack .i { color: var(--hot) } .away .btn { flex: none; min-height: 38px; padding: 0 14px; font-size: 14px }
-.step { display: flex; gap: 14px; margin-top: 12px } .step > .i { flex: none; width: 26px; height: 26px; margin-top: 2px } .step h3 { margin: 0 } .step p { margin-top: 4px; color: var(--soft) }
+.permit { display: flex; gap: 14px; margin-top: 12px } .permit > .i { flex: none; width: 26px; height: 26px; margin-top: 2px } .permit h3 { margin: 0 } .permit p { margin-top: 4px; color: var(--soft) }
 
 /* messages */
 .count { display: inline-grid; place-items: center; flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--bad); color: #fff; font-size: 12px; font-weight: 700; font-style: normal; line-height: 1; font-variant-numeric: tabular-nums } #tabs .count { position: absolute; top: 2px; right: 3px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px }
@@ -237,4 +237,4 @@ dialog[open] { animation: rise .26s cubic-bezier(.2, .8, .3, 1) } @keyframes ris
 .mk.aim > .in::after { content: ''; position: absolute; z-index: -1; left: 50%; bottom: -108px; width: 216px; height: 216px; margin-left: -108px; transform: rotate(var(--turn, 0deg)); background: conic-gradient(from -27deg, transparent, var(--c) 27deg, transparent 54deg); -webkit-mask: radial-gradient(closest-side, #000 40%, transparent); mask: radial-gradient(closest-side, #000 40%, transparent); opacity: .62; pointer-events: none }
 
 /* who can hear an SOS */
-.item .i.no { color: var(--bad) } .item .face.sm { flex: none } .note .each { display: block; margin: 8px 0 2px } .box .list + .btn.wide, .box .hint + .btn.wide { margin-top: 12px }
+.pick + p, .pick + .hint { margin-top: 11px } .step h2 + .pick { margin-top: 10px } .item .i.no { color: var(--bad) } .item .face.sm { flex: none } .note.full { flex-wrap: wrap; row-gap: 9px; padding: 11px 14px 12px } .note.full > span { flex: 1; min-width: 0; max-height: max(84px, calc(50vh - 205px)); overflow-y: auto } .note.full .do { flex: 1 0 100%; display: flex; gap: 8px } .note.full .do button { flex: 1; min-height: 38px; margin: 0; padding: 0 8px } .box .list + .btn.wide, .box .hint + .btn.wide { margin-top: 12px }

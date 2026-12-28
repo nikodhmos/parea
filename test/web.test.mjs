@@ -225,7 +225,8 @@ async function pushes(p) {
   assert.ok(await until(() => ids.length), 'the service worker is there');
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => 1));
   return { push: (d) => cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(p.url()).origin, registrationId: ids[0], data: JSON.stringify(d) }),
-    shown: () => p.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.tag).sort()) };
+    shown: () => p.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.tag).sort()),
+    titles: () => p.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.title).sort()) };
 }
 
 test('33. "I\'m OK" takes the SOS notice away, on an iPhone and on a computer too', need, async () => {
@@ -234,13 +235,24 @@ test('33. "I\'m OK" takes the SOS notice away, on an iPhone and on a computer to
   await s.push({ type: 'sos', tag: sos, title: 'SOS', body: '…', url: '/' });
   assert.ok(await until(async () => (await s.shown()).includes(sos)));
   await s.push({ type: 'safe', tag: safe, title: 'OK', body: '…', url: '/' });
-  assert.ok(await until(async () => (await s.shown()).includes(safe)));
-  assert.deepEqual(await s.shown(), [safe], 'both are there: help is needed, and all is well');
+  assert.ok(await until(async () => (await s.titles()).includes('OK')));
+  assert.deepEqual(await s.titles(), ['OK'], 'both are there: help is needed, and all is well');
   await b.say('sos', { on: true });
   await s.push({ type: 'sos', tag: sos, title: 'SOS', body: '…', url: '/' });
   assert.ok(await until(async () => (await s.shown()).includes(sos)));
   await b.say('sos', { on: false });                                       // with the page open no alert comes
   assert.ok(await until(async () => !(await s.shown()).includes(sos)), 'the page is open and knows that it is over, but the notice stays');
+});
+
+test('an SOS, "I\'m OK" and another SOS come in one after the other, as they do when a phone finds its connection again: the last one stays', need, async () => {
+  const { cloud, net } = await world(), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  const p = await open(net, { storage: seatOf(a), sw: true, permissions: ['geolocation', 'notifications'] }), s = await pushes(p), sos = `sos-${b.id}`, safe = `safe-${b.id}`;
+  await b.say('sos', { on: true });
+  for (let i = 0, ts = clock(); i < 12; i++, ts += 9000) {
+    await Promise.all([s.push({ type: 'sos', tag: sos, title: 'SOS', body: '1', url: '/', ts }), s.push({ type: 'safe', tag: safe, title: 'OK', body: '…', url: '/', ts: ts + 1000 }), s.push({ type: 'sos', tag: sos, title: 'SOS', body: '2', url: '/', ts: ts + 2000 })]);
+    await wait(250);
+    assert.ok((await s.titles()).includes('SOS'), `time ${i + 1}: the second SOS has been taken away`);
+  }
 });
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';

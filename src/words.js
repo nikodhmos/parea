@@ -16,6 +16,10 @@ const WORDS = {
     drill: (n) => [`SOS TEST from ${n}`, 'This is only a test. Nobody needs help.'],
     lapsed: (n) => [`${n}’s SOS ended by itself`, 'Twelve hours have passed and they didn’t press “I’m OK”. Find out how they are.'],
     lapsedMine: () => ['Your SOS ended by itself', 'It has been 12 hours. If you still need help, send it again.'],
+    chat: (n, d) => [d.to ? n : `${n} · ${d.group}`, d.text],
+    buzz: (n) => [`${n} is ringing your phone`, 'So that you can find it.'],
+    late: (n, d) => [`${n} hasn’t arrived`, `${d.place}, by ${d.time}.${d.blind ? ' Their position is old or hidden, so it isn’t certain.' : ''}`],
+    still: (n, d) => [`${n} hasn’t moved for ${d.hours} hours`, d.place ? `Still at ${d.place}.` : 'Tap to see where.'],
     shut: () => ['OwnTracks has stopped', 'Friends can’t see where you are. Open it once, then leave it without swiping it away.'],
   },
   el: {
@@ -30,6 +34,10 @@ const WORDS = {
     drill: (n) => [`ΔΟΚΙΜΗ SOS · ${n}`, 'Είναι μόνο δοκιμή. Δεν χρειάζεται βοήθεια.'],
     lapsed: (n) => [`Το SOS έκλεισε μόνο του · ${n}`, 'Πέρασαν 12 ώρες και δεν πάτησε «Είμαι καλά». Μάθε αν είναι εντάξει.'],
     lapsedMine: () => ['Το SOS σου έκλεισε μόνο του', 'Πέρασαν 12 ώρες. Αν χρειάζεσαι ακόμα βοήθεια, στείλε το ξανά.'],
+    chat: (n, d) => [d.to ? n : `${n} · ${d.group}`, d.text],
+    buzz: (n) => [`${n} χτυπάει το κινητό σου`, 'Για να το βρεις.'],
+    late: (n, d) => [`${n}: δεν έφτασε`, `${d.place}, ως τις ${d.time}.${d.blind ? ' Η θέση είναι παλιά ή κρυμμένη, οπότε δεν είναι σίγουρο.' : ''}`],
+    still: (n, d) => [`${n}: χωρίς κίνηση ${d.hours} ώρες`, d.place ? `Ακόμα εκεί: ${d.place}.` : 'Πάτα για να δεις πού.'],
     shut: () => ['Το OwnTracks σταμάτησε', 'Οι φίλοι δεν βλέπουν πού είσαι. Άνοιξέ το μία φορά, και βγες χωρίς να το κλείσεις.'],
   },
 };

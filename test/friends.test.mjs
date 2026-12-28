@@ -1,0 +1,182 @@
+// What friends can do for each other: write, be told when somebody doesn't arrive or doesn't move, ring a lost phone, see how somebody drives.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Cloud, crew, at, stroll, clock, MIN, HOUR, DAY } from './cloud.mjs';
+
+const HOME = [39.36, 22.94], SCHOOL = [39.37, 22.95];
+const chat = (p) => { const s = p.state.chat.map((e) => e.text).reverse(); return [...s, ...p.log.filter((d) => d.t === 'event' && d.e.type === 'chat').map((d) => d.e.text)]; };
+const events = (p, type) => p.log.filter((d) => d.t === 'event' && d.e.type === type).map((d) => d.e);
+async function sit(cloud, p, [lat, lon], min = 5) { for (let i = 0; i < min; i++) { await p.say('loc', at(lat, lon, { spd: 0 })); await cloud.pass(MIN); } }
+/** The next time it is so late in Athens. */
+const next = (hhmm) => { for (let ts = Math.ceil(clock() / MIN) * MIN + MIN; ; ts += MIN) if (new Date(ts).toLocaleTimeString('en-GB', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit' }) === hhmm) return ts; };
+
+test('words for everybody and words for one: only those two read them, also after opening the app again, and phones ring with the text', async () => {
+  const cloud = new Cloud(), [anna, nikos, maria] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await nikos.link(); await nikos.listen(); await nikos.close();
+  await maria.subscribe(); await maria.close();
+  await anna.say('chat', { text: 'Πάμε για καφέ;', n: 'a1' });
+  await anna.say('chat', { text: 'Πάμε για καφέ;', n: 'a1' });              // the first answer got lost
+  await anna.say('chat', { text: 'Μόνο για σένα', to: nikos.id, n: 'a2' });
+  assert.deepEqual(chat(anna).filter((x, i, l) => l.indexOf(x) === i), ['Πάμε για καφέ;', 'Μόνο για σένα']);
+  await nikos.open(); await maria.open();
+  assert.deepEqual(chat(nikos), ['Πάμε για καφέ;', 'Μόνο για σένα']);
+  assert.deepEqual(chat(maria), ['Πάμε για καφέ;']);
+  assert.ok(![...nikos.state.events, ...maria.state.events].some((e) => e.type === 'chat'), 'not among the arrivals');
+  const rang = nikos.heard.filter((d) => d.type === 'chat');
+  assert.deepEqual(rang.map((d) => [d.title, d.body]), [['Άννα · Παρέα', 'Πάμε για καφέ;'], ['Άννα', 'Μόνο για σένα']]);
+  assert.match(rang[0].url, /&c=all$/);
+  assert.ok(rang[1].url.endsWith(`&c=${anna.id}`));
+  assert.deepEqual(maria.pushed.map((d) => d.body), ['Πάμε για καφέ;'], 'and not what was for somebody else');
+  await maria.say('chat', { text: ' ', to: anna.id }); await maria.say('chat', { text: 'x', to: maria.id }); await maria.say('chat', { text: 'y', to: 'nobody' });
+  assert.equal(events(maria, 'chat').length, 0);
+  await cloud.pass(7 * DAY + 20 * MIN);
+  await anna.open();
+  assert.deepEqual(anna.state.chat, [], 'gone after a week, like the rest');
+});
+
+test('somebody leaves the group: what they wrote goes with them', async () => {
+  const cloud = new Cloud(), [anna, nikos, maria] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await nikos.say('chat', { text: 'σε όλους' }); await maria.say('chat', { text: 'στον Νίκο', to: nikos.id });
+  await cloud.fetch('/api/leave', { body: { g: nikos.seat.gid, m: nikos.id, token: nikos.seat.token } }).catch(() => {});
+  await anna.say('kick', { id: nikos.id });
+  await maria.open();
+  assert.deepEqual(maria.state.chat, []);
+});
+
+test('"tell me if he isn\'t at school by nine": told if not, not told if he is or has been, and he can read that it exists', async () => {
+  const cloud = new Cloud(), [anna, nikos, maria] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await anna.say('place', { name: 'Σχολή', icon: 'school', lat: SCHOOL[0], lon: SCHOOL[1], r: 120 });
+  const place = anna.last('places').list[0].id;
+  await sit(cloud, nikos, HOME);
+  await anna.say('watch', { of: nikos.id, kind: 'late', place, at: next('09:00'), time: '09:00', tz: 'Europe/Athens', days: [0, 1, 2, 3, 4, 5, 6] });
+  assert.equal(anna.me.watches.length, 1);
+  assert.deepEqual([nikos.me.watched[0].byName, nikos.me.watched[0].placeName, nikos.me.watched[0].time], ['Άννα', 'Σχολή', '09:00']);
+  assert.equal(maria.me.watched.length + maria.me.watches.length, 0);
+  assert.equal(events(nikos, 'watch').length, 1); assert.equal(events(maria, 'watch').length, 0);
+  // The first morning he stays in bed.
+  await cloud.pass(next('08:50') - clock()); await sit(cloud, nikos, HOME, 9);
+  assert.equal(events(anna, 'late').length, 0);
+  await cloud.pass(3 * MIN);
+  assert.deepEqual(events(anna, 'late').map((e) => [e.name, e.place, e.time, e.blind]), [['Νίκος', 'Σχολή', '09:00', undefined]]);
+  assert.equal(events(maria, 'late').length, 0);
+  // The second he is there, and leaves again before nine.
+  await cloud.pass(next('08:00') - clock());
+  await stroll(cloud, nikos, HOME, SCHOOL, 40); await sit(cloud, nikos, SCHOOL, 6);
+  await stroll(cloud, nikos, SCHOOL, HOME, 40);
+  await cloud.pass(next('09:00') + 5 * MIN - clock());
+  assert.equal(events(anna, 'late').length, 1, 'he had been there');
+  assert.equal(anna.me.watches[0].at, next('09:00'), 'and tomorrow again');
+  await nikos.say('unwatch', { id: anna.me.watches[0].id });
+  assert.equal(anna.me.watches.length, 1, 'only whoever made it takes it away');
+  await anna.say('unplace', { id: place });
+  assert.deepEqual([anna.me.watches, nikos.me.watched], [[], []], 'without the place it means nothing');
+});
+
+test('"by nine" stays nine when the clocks change, on the days that were chosen, and one without days is for once', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await anna.close(); await nikos.close();
+  await cloud.pass(Date.parse('2027-03-25T12:00:00Z') - clock());            // a Thursday; the clocks change on Sunday the 28th
+  await anna.open(); await nikos.open();
+  await anna.say('place', { name: 'Σχολή', icon: 'school', lat: SCHOOL[0], lon: SCHOOL[1], r: 120 });
+  const place = anna.last('places').list[0].id;
+  await anna.say('watch', { of: nikos.id, kind: 'late', place, at: next('09:00'), time: '09:00', tz: 'Europe/Athens', days: [5, 1] });
+  await anna.say('watch', { of: nikos.id, kind: 'late', place, at: next('10:00'), time: '10:00', tz: 'Europe/Athens', days: [] });
+  await cloud.pass(5 * DAY);
+  const told = events(anna, 'late');
+  assert.deepEqual(told.map((e) => new Date(e.ts).toISOString().slice(0, 13)), ['2027-03-26T07', '2027-03-26T08', '2027-03-29T06']);
+  assert.ok(told.every((e) => e.blind), 'nobody knows where he is, and it says so');
+  assert.equal(anna.me.watches.length, 1);
+  assert.equal(new Date(anna.me.watches[0].at).toISOString(), '2027-04-02T06:00:00.000Z');
+});
+
+test('"tell me if she hasn\'t moved for twelve hours": once, and again only after she has been out', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  await nikos.link(); await nikos.listen(); await nikos.close();
+  const here = async (h) => { for (let i = 0; i < h * 6; i++) { await nikos.report({ _type: 'location', lat: HOME[0], lon: HOME[1], acc: 9, vel: 0, tst: clock() / 1000 }); await cloud.pass(10 * MIN); } };
+  await here(1);
+  await anna.say('watch', { of: nikos.id, kind: 'still', hours: 12 });
+  await anna.say('watch', { of: nikos.id, kind: 'still', hours: 8 });
+  assert.equal(anna.me.watches.length, 1, 'one is enough');
+  await here(10);
+  assert.equal(events(anna, 'still').length, 0);
+  await here(16);
+  assert.deepEqual(events(anna, 'still').map((e) => e.hours), [12], 'said once');
+  await nikos.open();
+  await stroll(cloud, nikos, HOME, [39.364, 22.94], 5);
+  await nikos.close();
+  for (let i = 0; i < 80; i++) { await nikos.report({ _type: 'location', lat: 39.364, lon: 22.94, acc: 9, vel: 0, tst: clock() / 1000 }); await cloud.pass(10 * MIN); }
+  assert.equal(events(anna, 'still').length, 2);
+});
+
+test('a lost phone rings: not more than once a minute, never an hour later, and only if its owner lets others do that', async () => {
+  const cloud = new Cloud(), [anna, nikos, maria] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await nikos.link(); await nikos.listen(); await nikos.close();
+  await anna.say('buzz', { to: nikos.id });
+  assert.deepEqual([anna.last('buzzed').ok, nikos.heard.filter((d) => d.type === 'buzz').length], [true, 1]);
+  await anna.say('buzz', { to: nikos.id });
+  assert.deepEqual([anna.last('buzzed').why, nikos.heard.filter((d) => d.type === 'buzz').length], ['soon', 1]);
+  nikos.line.close();
+  await cloud.pass(2 * MIN);
+  await anna.say('buzz', { to: nikos.id });
+  assert.equal(anna.last('buzzed').ok, false);
+  await cloud.pass(10 * MIN);
+  const n = nikos.heard.length;
+  await nikos.listen();
+  assert.ok(!nikos.heard.slice(n).some((d) => d.type === 'buzz'), 'nobody is looking for it any more');
+  await nikos.open();
+  await nikos.say('me', { prefs: { buzz: false } });
+  await cloud.pass(2 * MIN);
+  await anna.say('buzz', { to: nikos.id });
+  assert.equal(anna.last('buzzed').why, 'off');
+  await nikos.close();
+  await maria.close();
+  await anna.say('buzz', { to: maria.id });
+  assert.equal(anna.last('buzzed').why, 'silent');
+});
+
+test('somebody\'s arrivals can be switched off, only for whoever doesn\'t want them', async () => {
+  const cloud = new Cloud(), [anna, nikos, maria] = await crew(cloud, 'Άννα', 'Νίκος', 'Μαρία');
+  await anna.say('place', { name: 'Σχολή', icon: 'school', lat: SCHOOL[0], lon: SCHOOL[1], r: 120 });
+  for (const p of [anna, maria]) await p.subscribe();
+  await anna.say('mute', { of: nikos.id, on: true });
+  assert.deepEqual(anna.me.prefs.mutes, [nikos.id]);
+  await anna.close(); await maria.close();
+  await sit(cloud, nikos, HOME); await stroll(cloud, nikos, HOME, SCHOOL, 40); await sit(cloud, nikos, SCHOOL, 6);
+  assert.deepEqual([anna.pushed.length, maria.pushed.map((d) => d.title)], [0, ['Νίκος έφτασε']]);
+});
+
+test('a telephone number is there for friends if somebody wants that, and is gone when they take it away', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος');
+  assert.equal('phone' in anna.sees(nikos), false);
+  await nikos.say('me', { phone: '+30 691 234-5678' });
+  assert.equal(anna.sees(nikos).phone, '+306912345678');
+  for (const bad of ['112', '199', 'javascript:1', '']) { await nikos.say('me', { phone: bad }); assert.equal('phone' in anna.sees(nikos), false, bad); }
+});
+
+test('how somebody drives: friends see it only if they want that, and switching it off deletes it', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), trip = { _type: 'drive', from: clock() - HOUR, min: 42, km: 38.27, top: 121.4, fast: 0, hand: 65, brakes: 2, jumps: 1 };
+  await nikos.link(); await nikos.listen();
+  await nikos.report(trip);
+  await anna.say('drives', { of: nikos.id });
+  assert.equal(anna.last('drives'), undefined, 'nobody has said yes');
+  await nikos.say('me', { prefs: { drive: true } });
+  assert.equal(anna.sees(nikos).drive, 1);
+  await nikos.report(trip); await nikos.report(trip); await nikos.report({ ...trip, from: clock() - 3 * HOUR, km: 1e9 });
+  await anna.say('drives', { of: nikos.id });
+  assert.deepEqual(anna.last('drives').list, [{ ts: trip.from, min: 42, km: 38.3, top: 121, fast: 0, hand: 65, brakes: 2, jumps: 1 }]);
+  await nikos.say('me', { prefs: { drive: false } });
+  assert.equal(cloud.sql(anna.seat.gid, 'SELECT COUNT(*) AS n FROM drives')[0].n, 0);
+});
+
+test('a group from before version 2.5 has all of this at once, and loses nothing', async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), gid = anna.seat.gid;
+  await anna.say('checkin', { text: 'από παλιά' });
+  for (const q of ['DROP TABLE watches', 'DROP TABLE drives', "UPDATE meta SET v = '4' WHERE k = 'schema'"]) cloud.sql(gid, q);
+  cloud.sleep(gid);
+  await anna.open(); await nikos.open();
+  assert.ok(anna.state.events.some((e) => e.text === 'από παλιά'));
+  await anna.say('watch', { of: nikos.id, kind: 'still', hours: 8 });
+  cloud.sleep(gid);
+  await anna.open();
+  assert.equal(anna.state.me.watches.length, 1, 'and it is still there after the group has slept');
+});

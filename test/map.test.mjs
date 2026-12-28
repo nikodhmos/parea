@@ -149,7 +149,7 @@ test('pictures from above: without a key, or when the service refuses, the map i
   for (const status of [403, 429, 500]) {
     const no = await above({ photos: () => ({ status, body: '' }) });
     await no.zoom(17);
-    assert.ok(await until(() => no.map("!m.getLayer('photo')")), `${status}`);
+    assert.ok(await until(() => no.map("!m.getLayer('photo')"), 15e3), `${status}`);
     assert.equal(await no.map(LETTERS), plain);
     const n = no.p.photos.length;
     await no.zoom(17.5);

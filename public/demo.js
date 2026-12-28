@@ -59,7 +59,7 @@ export function demoRoom(on) {
   };
   const members = [
     { ...base, id: 'me', name: N.me, color: 'blue', admin: true, loc: place({ ...at(300, 398), bat: 81 }), since: now - 42 * M, bg: false },
-    person('m1', N.maria, 'rose', 57), person('m2', N.kostas, 'amber', 23), person('m3', N.eleni, 'teal', 92),
+    person('m1', N.maria, 'rose', 57), person('m2', N.kostas, 'amber', 23), { ...person('m3', N.eleni, 'teal', 92), drive: 1 },
     person('m4', N.giorgos, 'violet', 38, 26 * M), person('m5', N.niki, 'orange', 71),
   ];
   const nameOf = (id) => members.find((m) => m.id === id).name;
@@ -76,7 +76,10 @@ export function demoRoom(on) {
   });
   const news = events.sort((a, b) => a.ago - b.ago).map(({ ago, ...e }, i) => ({ id: 90 - i, ts: now - ago * M, name: nameOf(e.mid), ...e }));
 
-  const me = { id: 'me', admin: true, mode: 'precise', resume: 0, prefs: { places: true, checkins: true, route: true, days: 5 }, ot: false, line: false, pinged: 0, push: false, sos: 0, rang: [], saw: [] };
+  const me = { id: 'me', admin: true, mode: 'precise', resume: 0, prefs: { places: true, checkins: true, route: true, days: 5, buzz: true, drive: false, mutes: [] }, watches: [], watched: [], ot: false, line: false, pinged: 0, push: false, sos: 0, rang: [], saw: [] };
+  const words = (list) => list.map(([ago, mid, text, to], i) => ({ id: 60 - i, ts: now - ago * M, type: 'chat', mid, name: nameOf(mid), text, ...(to && { to, toName: nameOf(to) }) }));
+  const chat = words(el ? [[7, 'm2', 'Έρχομαι στο στέκι, θέλει κανείς κάτι;'], [11, 'm1', 'Πάρε μου έναν φρέντο 🙏', 'me'], [66, 'm1', 'Είμαι ήδη εδώ, έχει θέσεις έξω'], [71, 'me', 'Πάμε για καφέ μετά τη σχολή;']]
+    : [[7, 'm2', 'On my way to the café, anyone want anything?'], [11, 'm1', 'Get me an iced coffee 🙏', 'me'], [66, 'm1', 'Already here, there are seats outside'], [71, 'me', 'Coffee after class?']]);
   const group = { id: 'DEMO22', name: N.g, code: 'DEMO22DEMO22' };
 
   const timer = setInterval(() => {
@@ -132,7 +135,7 @@ export function demoRoom(on) {
   const mine = members[0], tellMe = () => on({ t: 'me', me: { ...me } });
   return {
     seat: { gid: 'DEMO22', mid: 'me', demo: true }, link: 'on', check() {}, hurry() {}, now() { return true; }, close() { clearInterval(timer); },
-    start() { on({ t: 'state', now: Date.now(), group, me, members, places, events: news, vapid: '' }); },
+    start() { on({ t: 'state', now: Date.now(), group, me, members, places, events: news, chat, vapid: '' }); },
     send(d) {
       const act = {
         checkin: () => say('checkin', 'me', { text: d.text }),
@@ -146,6 +149,16 @@ export function demoRoom(on) {
         place: () => { const i = places.findIndex((p) => p.id === d.id), p = { ...d, id: d.id || 'p' + ++next }; i < 0 ? places.push(p) : (places[i] = p); on({ t: 'places', list: [...places] }); },
         unplace: () => { places.splice(places.findIndex((p) => p.id === d.id), 1); on({ t: 'places', list: [...places] }); },
         nudge: () => on({ t: 'nudged', to: d.to, ok: true }),
+        chat: () => {
+          const write = (mid, text, to) => on({ t: 'chat', e: { id: ++next, ts: Date.now(), type: 'chat', mid, name: nameOf(mid), text, ...(to && { to, toName: nameOf(to) }) } });
+          write('me', d.text, d.to);
+          setTimeout(() => write(d.to || 'm2', (el ? ['Έγινε 👍', 'Τέλεια!', 'Σε πέντε λεπτά', '😂'] : ['Sure 👍', 'Great!', 'In five minutes', '😂'])[next % 4], d.to && 'me'), 1700);
+        },
+        buzz: () => on({ t: 'buzzed', to: d.to, ok: true, why: '' }),
+        mute: () => { me.prefs.mutes = me.prefs.mutes.filter((x) => x !== d.of); if (d.on) me.prefs.mutes.push(d.of); tellMe(); },
+        watch: () => { me.watches = [...me.watches, { id: 'w' + ++next, by: 'me', byName: N.me, of: d.of, name: nameOf(d.of), kind: d.kind, ...(d.kind === 'late' ? { placeName: places.find((p) => p.id === d.place)?.name, time: d.time, at: d.at, days: d.days } : { hours: d.hours }) }]; tellMe(); },
+        unwatch: () => { me.watches = me.watches.filter((w) => w.id !== d.id); tellMe(); },
+        drives: () => on({ t: 'drives', of: d.of, list: [[0.4, 21, 9.4, 87, 0, 0, 1, 0], [19, 34, 27.8, 134, 48, 65, 2, 1], [44, 18, 8.1, 71, 0, 0, 0, 0], [92, 26, 14.6, 96, 0, 20, 0, 1]].map(([h, min, km, top, fast, hand, brakes, jumps]) => ({ ts: now - h * H, min, km, top, fast, hand, brakes, jumps })) }),
         short: () => on({ t: 'short', code: '4821', until: Date.now() + 10 * M }),
         route: () => {
           const all = route(d.of), i = all.findIndex(([ts]) => ts >= d.from), j = all.findLastIndex(([ts]) => ts <= d.to);

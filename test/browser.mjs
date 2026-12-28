@@ -36,7 +36,7 @@ export const bridge = (state = {}) => `{
   window.__state = ${JSON.stringify({ v: 4, app: LATEST, mock: false, on: true, line: true, maker: 'samsung', pin: true, loc: 'always', exact: true, battery: true, alerts: true, server: true, sosOff: 0, ...state })};
   window.__said = said;
   window.Native = { state: () => JSON.stringify(__state) };
-  for (const k of ['begin', 'modes', 'end', 'sos', 'quiet', 'pin', 'ask', 'share', 'copy', 'theme', 'awake', 'connect', 'ring', 'hush']) Native[k] = (...a) => say(k, ...a);
+  for (const k of ['begin', 'modes', 'end', 'sos', 'quiet', 'pin', 'ask', 'share', 'copy', 'theme', 'awake', 'connect', 'ring', 'hush', 'read']) Native[k] = (...a) => say(k, ...a);
 }`;
 
 /** One phone with the web app open. `native` makes it the Android app, `storage` what it remembers from before, `tiles` a map service: {'14/9236/6240': bytes}, or none answers. */

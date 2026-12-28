@@ -23,6 +23,10 @@ export class MapView {
     this.spots = new Map();   // where each person is drawn right now
     this.marks = new Map();   // what is on the map: people, piles of people, places
     this.pad = { top: 0, right: 0, bottom: 0, left: 0 };
+    this.facing = null;       // which way this phone points
+    this.edges = new Map();   // small faces on the border of the map, for whoever is outside it
+    this.rim = document.createElement('div');
+    this.rim.className = 'rim';
     this.dark = dark; this.lang = lang;
     const gl = window.maplibregl;
     gl.setWorkerUrl(window.mapWorker || '/vendor/maplibre-worker.js');
@@ -31,6 +35,7 @@ export class MapView {
       attributionControl: false, dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 120,
       locale: { 'Marker.Title': '' },
     });
+    box.append(this.rim);
     this.map.touchZoomRotate.disableRotation();
     this.map.keyboard.disableRotation();
     this.map.addControl(new gl.AttributionControl({ compact: true }), 'bottom-left');
@@ -94,8 +99,9 @@ export class MapView {
     this.map.setPadding(pad);
   }
 
-  update({ people, places, sel, route, draft }) {
+  update({ people, places, sel, route, draft, edges }) {
     const now = performance.now();
+    this.beyond = !!edges;
     this.places = places; this.sel = sel; this.route = route; this.draft = draft;
     this.people = people.filter((p) => p.lat != null);
     const alive = new Set(this.people.map((p) => p.id));
@@ -175,9 +181,10 @@ export class MapView {
     for (const g of groups) {
       if (g.of.length === 1) {
         const p = g.of[0];
-        const cls = `mk${p.id === this.sel ? ' on' : ''}${p.old ? ' old' : ''}${p.sos ? ' sos' : ''}${p.me ? ' me' : ''}${p.rough ? ' rough' : ''}${p.mv ? ' ride' : ''}`;
+        const cls = `mk${p.id === this.sel ? ' on' : ''}${p.old ? ' old' : ''}${p.sos ? ' sos' : ''}${p.me ? ' me' : ''}${p.me && this.facing !== null && !p.rough ? ' aim' : ''}${p.rough ? ' rough' : ''}${p.mv ? ' ride' : ''}`;
         const say = p.mood ? html`<span class="say big" data-k="mood${p.mood.n}">${p.mood.e}</span>` : g.says ? html`<span class="say" data-k="say">${p.say}</span>` : '';
         this.mark(p.id, this.spots.get(p.id), cls, () => html`${say}${p.mv ? ride(p.mv, face(p), this.spots.get(p.id).west) : face(p)}${p.at && html`<span class="spot">${icon(p.at.icon)}</span>`}<span class="tag">${p.tag || p.name}</span>`, p.name, () => this.on.person(p.id), p.sos ? 9 : p.id === this.sel ? 8 : p.me ? 4 : 5, p.color);
+        if (p.me && this.facing !== null) this.marks.get(p.id).el.style.setProperty('--turn', `${this.facing.toFixed(1)}deg`);
         seen.add(p.id);
       } else {
         const of = g.of, id = 'pile:' + of.map((p) => p.id).sort().join();
@@ -190,7 +197,55 @@ export class MapView {
       }
     }
     for (const [id, k] of this.marks) if (!seen.has(id)) { k.marker.remove(); this.marks.delete(id); }
+    this.outside();
     if (busy) this.later();
+  }
+
+  /** Whoever is outside the part of the map that can be seen: a small face on its border, on the side where they are. A tap goes there. */
+  outside() {
+    const box = this.map.getContainer(), p = this.pad, gap = 26, seen = new Set(), all = [];
+    const L = p.left + gap, R = box.clientWidth - p.right - gap, T = p.top + gap, B = box.clientHeight - p.bottom - gap + 8, x0 = (L + R) / 2, y0 = (T + B) / 2;
+    if (this.beyond && R - L > 80 && B - T > 80) {
+      for (const x of this.people) {
+        const s = this.spots.get(x.id), at = this.map.project([s.lon, s.lat]);
+        if (at.x > L - gap && at.x < R + gap && at.y > T - gap + 40 && at.y < B + gap + 30) continue;
+        const dx = at.x - x0, dy = at.y - 30 - y0, k = Math.min((R - L) / 2 / Math.max(1e-6, Math.abs(dx)), (B - T) / 2 / Math.max(1e-6, Math.abs(dy)));
+        const e = { x: x0 + dx * Math.min(1, k), y: y0 + dy * Math.min(1, k), a: Math.atan2(dx, -dy) * 180 / Math.PI, of: [x] };
+        const g = all.find((q) => Math.hypot(q.x - e.x, q.y - e.y) < 40);
+        if (g) g.of.push(x); else all.push(e);
+      }
+    }
+    for (const e of all) {
+      const id = e.of[0].id, [first] = e.of;
+      seen.add(id);
+      let k = this.edges.get(id);
+      if (!k) {
+        k = { el: document.createElement('button') };
+        k.el.type = 'button';
+        k.el.addEventListener('click', (ev) => { ev.stopPropagation(); k.tap(); });
+        this.rim.append(k.el);
+        this.edges.set(id, k);
+      }
+      k.tap = () => (e.of.length > 1 ? this.on.pile(e.of.map((x) => x.id)) : this.on.person(id));
+      k.el.className = `edge${first.sos ? ' sos' : ''}${first.old ? ' old' : ''}`;
+      k.el.dataset.c = first.color;
+      k.el.style.transform = `translate(${e.x.toFixed(1)}px, ${e.y.toFixed(1)}px)`;
+      k.el.style.setProperty('--a', `${e.a.toFixed(0)}deg`);
+      const label = e.of.map((x) => x.name).join(', ');
+      if (k.label !== label) { k.el.setAttribute('aria-label', label); k.label = label; }
+      const body = html`<i></i>${face(first, 'sm')}${e.of.length > 1 && html`<b>+${e.of.length - 1}</b>`}`;
+      if (k.sig !== body.s) { patch(k.el, body); k.sig = body.s; }
+    }
+    for (const [id, k] of this.edges) if (!seen.has(id)) { k.el.remove(); this.edges.delete(id); }
+  }
+
+  /** Which way this phone points, or null: a beam under my own face. */
+  turn(deg) {
+    const had = this.facing;
+    this.facing = deg;
+    if ((had === null) !== (deg === null)) this.later();
+    const me = deg !== null && this.people.find((p) => p.me);
+    if (me) this.marks.get(me.id)?.el.style.setProperty('--turn', `${deg.toFixed(1)}deg`);
   }
 
   mark(id, at, cls, draw, label, tap, z, color) {

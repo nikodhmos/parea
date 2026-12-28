@@ -1,6 +1,6 @@
 // One person's history: a bar for the whole day, and under it how long they were where.
 import { html, icon } from './ui.js';
-import { t, clock, far, fast, lasted, short, weekday } from './i18n.js';
+import { t, getLang, clock, far, fast, lasted, short, weekday } from './i18n.js';
 import { segments, visits } from './geo.js';
 
 const MIN = 6e4, DAY = 864e5;
@@ -42,13 +42,16 @@ export function bar(list, day, now, wide, on, color) {
 
 const HOW = { walk: 'byWalk', run: 'byRun', bike: 'byBike', car: 'byCar' };
 
+/** About how many steps that was. Nobody has counted them: it is the way, at 76 cm a step, or a metre when running. */
+const paces = (s) => (Math.round(s.m / (s.mv === 'run' ? 1 : 0.76) / 10) * 10).toLocaleString(getLang() === 'el' ? 'el-GR' : 'en-GB');
+
 /** The same in words, the latest first. */
 export function lines(list, on) {
   return html`<ol class="line hist">${list.map((s, i) => [s, i]).reverse().map(([s, i]) => {
     const span = s.open ? t('since', { t: clock(s.start) }) : `${clock(s.start)}–${clock(s.end)}`, long = lasted(s.end - s.start), cls = i === on ? ' on' : '';
     if (s.kind === 'gap') return html`<li class="gap" data-k="${i}"><p>${t('gap')}</p><time>${long}</time></li>`;
-    if (s.kind === 'trip') return html`<li class="trip${cls}" data-k="${i}"><button data-do="stopAt" data-i="${i}"><p>${s.mv && icon(s.mv)}${t(HOW[s.mv] || 'trip', { d: far(s.m) })}${s.top > 4.2 && html`<span>, ${t('top', { s: fast(s.top) })}</span>`}</p><time>${long}</time></button></li>`;
-    return html`<li class="stop${cls}" data-k="${i}"><button data-do="stopAt" data-i="${i}"><p>${s.name ? (s.near ? t('near', { s: s.name }) : s.name) : t(s.open ? 'stopNow' : 'stop')}<small>${span}</small></p><time>${long}</time></button></li>`;
+    if (s.kind === 'trip') return html`<li class="trip${cls}" data-k="${i}"><button data-do="stopAt" data-i="${i}"><p>${s.mv && icon(s.mv)}${t(HOW[s.mv] || 'trip', { d: far(s.m) })}${s.top > 4.2 && html`<span>, ${t('top', { s: fast(s.top) })}</span>`}${(s.mv === 'walk' || s.mv === 'run') && s.m >= 100 && html`<small>${t('steps', { n: paces(s) })}</small>`}</p><time>${long}</time></button></li>`;
+    return html`<li class="stop${cls}" data-k="${i}"><button data-do="stopAt" data-i="${i}"><p>${s.name ? (s.near ? t('near', { s: s.name }) : s.name) : t(s.open ? 'stopNow' : 'stop')}<small>${span}</small></p><time>${long}</time></button>${i === on && !s.place && html`<button class="btn" data-do="saveStop" data-i="${i}">${icon('plus')}${t('savePlace')}</button>`}</li>`;
   })}</ol>`;
 }
 

@@ -95,13 +95,15 @@ export const confirmBox = ({ text, yes, no, danger }) => new Promise((res) => {
 });
 
 let toastTimer;
-export function toast(text, { ic, ms = 3200 } = {}) {
+/** `to`: what a tap on it does, as a button's data. */
+export function toast(text, { ic, ms = 3200, to } = {}) {
   document.querySelector('.toast')?.remove();
   const el = document.createElement('div');
   el.className = 'toast';
   el.setAttribute('role', 'status');
+  if (to) Object.assign(el.dataset, to);
   patch(el, html`${ic && icon(ic)}<span>${text}</span>`);
-  (stack.at(-1) || document.body).append(el);
+  ([...stack].reverse().find((d) => d.open) || document.body).append(el);   // not on a dialog that is just closing: it would go with it
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.remove(), ms);
 }

@@ -1,7 +1,7 @@
 package android.content;
 import java.util.*;
 
-public abstract class Context { public static final int MODE_PRIVATE = 0; public static final String LOCATION_SERVICE = "location", SENSOR_SERVICE = "sensor", POWER_SERVICE = "power", CONNECTIVITY_SERVICE = "connectivity", ALARM_SERVICE = "alarm", NOTIFICATION_SERVICE = "notification", VIBRATOR_SERVICE = "vibrator", AUDIO_SERVICE = "audio", CLIPBOARD_SERVICE = "clipboard", KEYGUARD_SERVICE = "keyguard", JOB_SCHEDULER_SERVICE = "jobscheduler";
+public abstract class Context { public static final int MODE_PRIVATE = 0; public static final String LOCATION_SERVICE = "location", SENSOR_SERVICE = "sensor", POWER_SERVICE = "power", CONNECTIVITY_SERVICE = "connectivity", ALARM_SERVICE = "alarm", NOTIFICATION_SERVICE = "notification", VIBRATOR_SERVICE = "vibrator", AUDIO_SERVICE = "audio", CLIPBOARD_SERVICE = "clipboard", KEYGUARD_SERVICE = "keyguard", ACTIVITY_SERVICE = "activity", JOB_SCHEDULER_SERVICE = "jobscheduler";
   static final Map<String, Object> services = new HashMap<>(); static SharedPreferences prefs; static synchronized SharedPreferences prefs() { return prefs == null ? prefs = new Prefs() : prefs; }
   public Context getApplicationContext() { return android.os.Rig.app; } public String getPackageName() { return "gr.parea.app"; } public java.io.File getFilesDir() { return android.os.Rig.dir; }
   public SharedPreferences getSharedPreferences(String n, int m) { return prefs(); } public final String getString(int id) { return android.os.Rig.text(id); } public final String getString(int id, Object... a) { return String.format(android.os.Rig.text(id), a); }
@@ -9,6 +9,15 @@ public abstract class Context { public static final int MODE_PRIVATE = 0; public
   public int checkSelfPermission(String p) { return android.os.Rig.granted.contains(p) ? 0 : -1; }
   public Intent registerReceiver(BroadcastReceiver r, IntentFilter f) { if (r != null) { android.os.Rig.events = r; return null; } return new Intent().putExtra("level", 64).putExtra("scale", 100).putExtra("plugged", android.os.Rig.plugged ? 1 : 0); }
   public void unregisterReceiver(BroadcastReceiver r) { android.os.Rig.events = null; }
+  /** Google hears that an app wants an address, and answers a moment later. */
+  public void sendBroadcast(Intent i) {
+    if (!"com.google.iid.TOKEN_REQUEST".equals(i.action) || !android.os.Rig.google) return;
+    final Object kid = i.extras.get("kid"); final String token = "tok-" + kid + "-" + (++android.os.Rig.addresses) + ":APA91bExample";
+    android.os.Rig.say("GOOGLE " + kid + " " + token + " " + i.extras.get("sender") + " " + (i.extras.get("app") != null));
+    new android.os.Handler().post(() -> ears("gr.parea.app.Push").onReceive(android.os.Rig.app, new Intent("com.google.android.c2dm.intent.REGISTRATION").putExtra("registration_id", kid + ":" + token)));
+  }
+  /** One of the app's own receivers, as Android makes it when there is something for it. */
+  public static BroadcastReceiver ears(String name) { try { java.lang.reflect.Constructor<?> k = Class.forName(name).getDeclaredConstructor(); k.setAccessible(true); return (BroadcastReceiver) k.newInstance(); } catch (Exception e) { throw new RuntimeException(e); } }
   public ComponentName startService(Intent i) { return startForegroundService(i); }
   public ComponentName startForegroundService(Intent i) { if (android.os.Rig.refuse) { android.os.Rig.say("REFUSED"); throw new IllegalStateException("not from the background"); } android.os.Rig.say("START " + i.cls.getSimpleName()); android.app.Service.launch(i); return null; }
   public boolean stopService(Intent i) { android.app.Service.stop(i.cls); return true; }

@@ -12,8 +12,8 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const real = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Compiles the app for the pretend phone. Returns the class path, or null where Java or the Android library is missing. */
-export function build() {
-  const r = spawnSync('sh', [join(HERE, 'build.sh')], { encoding: 'utf8' });
+export function build(name = 'app') {
+  const r = spawnSync('sh', [join(HERE, 'build.sh'), name], { encoding: 'utf8' });
   if (r.status === 3 || r.status === 127) { console.error(r.stderr); return null; }
   if (r.status) throw new Error(`the Android code does not compile\n${r.stderr}`);
   return r.stdout.trim().split('\n').at(-1);
@@ -36,13 +36,16 @@ export class Phone {
       for (const l of lines) {
         if (l === 'DONE' || l === 'READY') { this.waiting.shift()?.(); continue; }
         this.log.push(l);
+        const g = l.match(/^GOOGLE (\S+) (\S+)/);                             // Google has given it an address, and wakes it up from now on when it is asked to
+        if (g) this.cloud.google.set(g[2], () => { if (!this.gone) { this.woken = (this.woken || 0) + 1; this.do(`woken ${g[1]}`).catch(() => {}); } });
         if (process.env.LOUD || /CRASH|^\s+at |Exception/.test(l)) console.log(`     📱 ${l}`);
       }
     });
     await new Promise((r) => { this.waiting.push(r); });
+    this.gone = false;
   }
   /** Battery out: nothing is said goodbye to. */
-  async off() { this.java.kill('SIGKILL'); await new Promise((r) => { this.java.on('exit', r); }); await real(10); }
+  async off() { this.gone = true; this.java.kill('SIGKILL'); await new Promise((r) => { this.java.on('exit', r); }); await real(10); }
   async bin() { if (this.java.exitCode === null && !this.java.killed) await this.off(); rmSync(this.dir, { recursive: true, force: true }); }
 
   async do(order) { const done = new Promise((r) => { this.waiting.push(r); }); this.java.stdin.write(`${order}\n`); await done; }

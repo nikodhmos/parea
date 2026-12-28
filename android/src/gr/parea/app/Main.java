@@ -267,7 +267,7 @@ public final class Main extends Activity {
             Context c = Main.this;
             try {
                 Beacon b = Beacon.self;
-                return new JSONObject().put("v", 7).put("crash", Store.crash(c)).put("app", code()).put("mock", Beacon.faked()).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
+                return new JSONObject().put("v", 7).put("crash", Store.crash(c)).put("full", Store.full(c)).put("dnd", Siren.unwanted(c)).put("app", code()).put("mock", Beacon.faked()).put("on", b != null).put("line", b != null && b.hears()).put("maker", Build.MANUFACTURER).put("pin", Widget.offered(c))
                         .put("loc", Store.always(c) ? "always" : Store.location(c) ? "while" : "none").put("exact", Store.exact(c))
                         .put("battery", Store.unlimited(c)).put("limited", Store.limited(c)).put("alerts", Store.alerts(c)).put("server", Store.server(c) != null)
                         .put("gapFrom", Store.box(c).getLong("gapFrom", 0)).put("gapTo", Store.box(c).getLong("gapTo", 0))
@@ -325,6 +325,14 @@ public final class Main extends Activity {
             if (b != null) b.sync();
         }
 
+        /** Groups that hear nothing of this phone, but may still ring here for an SOS: one private link per line, a tab, and the server's key. */
+        @JavascriptInterface public void alarms(String lines) {
+            if (!trusted) return;
+            String good = good(lines);
+            Store.box(Main.this).edit().putString("alarms", good).apply();
+            for (String l : good.split("\n")) { String[] p = l.split("\t"); if (p.length == 2) Push.ask(Main.this, p[0], p[1], true); }
+        }
+
         @JavascriptInterface public void end() {
             if (!trusted) return;
             Store.links(Main.this, "");
@@ -343,8 +351,10 @@ public final class Main extends Activity {
         @JavascriptInterface public void quiet(boolean on) { if (trusted) Store.box(Main.this).edit().putBoolean("quiet", on).apply(); }
 
         /** A friend's SOS while this page is open: as loud as with the app closed. */
-        @JavascriptInterface public void ring(boolean once) { if (trusted) Siren.ring(Main.this, once); }
-        @JavascriptInterface public void hush() { if (trusted) Note.found(Main.this); }
+        @JavascriptInterface public void ring(boolean once) { if (trusted) Siren.ring(Main.this, once, once ? 20000 : 5 * 60000); }
+        /** The page fills the screen with this one. */
+        @JavascriptInterface public void shows(String tag) { if (trusted && tag.startsWith("sos-")) Note.shows(Main.this, tag); }
+        @JavascriptInterface public void hush() { if (trusted) Note.seen(Main.this); }
 
         /** A conversation is open on the screen: its notice may go. */
         @JavascriptInterface public void read(String tag) { if (trusted && tag.startsWith("chat-")) Note.read(Main.this, tag); }
@@ -375,7 +385,9 @@ public final class Main extends Activity {
                             if (Build.VERSION.SDK_INT >= 33 && !Store.alerts(Main.this)) requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, ALERTS);
                             else if (Build.VERSION.SDK_INT >= 26) startActivity(new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE", getPackageName()));
                             else appSettings();
-                        } else if ("app".equals(what)) appSettings();
+                        } else if ("full".equals(what)) startActivity(new Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", Uri.parse("package:" + getPackageName())));
+                        else if ("dnd".equals(what)) startActivity(new Intent("android.settings.ZEN_MODE_SETTINGS"));
+                        else if ("app".equals(what)) appSettings();
                         else if ("battery".equals(what)) startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
                     } catch (ActivityNotFoundException e) { appSettings(); }
                 }

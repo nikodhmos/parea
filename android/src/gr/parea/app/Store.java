@@ -107,6 +107,21 @@ final class Store {
         box(c).edit().putString("saw", all.length() > 600 ? all.substring(all.indexOf(' ', all.length() - 600) + 1) : all.trim()).commit();
     }
 
+    /** Groups that this phone reports nothing to, each with a tab and the server's key: they can only ring here for an SOS. */
+    static List<String> alarms(Context c) { return lines(c, "alarms"); }
+
+    /** May an SOS fill the screen of this phone while it is locked? Since Android 14 that can be switched off. */
+    static boolean full(Context c) {
+        if (Build.VERSION.SDK_INT < 34) return true;
+        try { return (Boolean) NotificationManager.class.getMethod("canUseFullScreenIntent").invoke(c.getSystemService(Context.NOTIFICATION_SERVICE)); } catch (Exception e) { return true; }
+    }
+
+    /** What could get in the way of an SOS here, for whoever sends one. */
+    static String lack(Context c) {
+        String s = (Siren.unwanted(c) ? ",dnd" : "") + (unlimited(c) ? "" : ",battery") + (full(c) ? "" : ",full");
+        return s.length() == 0 ? s : s.substring(1);
+    }
+
     /** Should this phone watch out for a crash while it is in a car? */
     static boolean crash(Context c) { return box(c).getBoolean("crash", false); }
 

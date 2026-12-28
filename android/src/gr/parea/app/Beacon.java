@@ -77,6 +77,7 @@ public final class Beacon extends Service implements LocationListener {
     private volatile List<Link> links = new ArrayList<Link>();
     private boolean held, rough, asked;
     private volatile boolean deaf;                         // Android shows none of our notices, so no SOS can ring here
+    private volatile String lack = "";                     // what else could get in the way of one
     private String tuned = "", shown = "", kept;
     private float[] pose, lies;                            // how the phone lay when it last knew where it was, and how it lies now: which way is down, and north
     private final float[][] felt = new float[6][5];        // what the two sensors say just now
@@ -172,6 +173,7 @@ public final class Beacon extends Service implements LocationListener {
         motion.stir(up());
         motion.doubt(up());
         deaf = !Note.rings(this);
+        lack = Store.lack(this);
         Note.running(this);
         Siren.back(this);                                                        // stopped in the middle of an alarm
         Boot.arm(this);
@@ -829,19 +831,11 @@ public final class Beacon extends Service implements LocationListener {
             if ("watch".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) watch(d.optLong("ms", 75000)); } });
             else if ("fix".equals(type)) on(new Runnable() { @Override public void run() { if (exact(link)) fix(); } });
             else if ("calm".equals(type)) Call.over(Beacon.this);
-            else if ("mine".equals(type)) { if (deaf) line.ask(true, off); Call.news(Beacon.this, link, d); }
+            else if ("mine".equals(type)) { if (deaf || lack.length() > 0) line.ask(deaf, off, lack); Call.news(Beacon.this, link, d); }
+            else if ("key".equals(type)) Push.ask(Beacon.this, link, d.optString("key"), d.optBoolean("have"));
             else {
-                boolean sos = "sos".equals(type);
-                if (sos && Note.known(Beacon.this, d, link)) return;
-                boolean shown = Note.alert(Beacon.this, d, link);
-                if (sos) {
-                    // A receipt, but only if it is really on this screen.
-                    if (shown) line.say("{\"_type\":\"got\",\"of\":\"" + d.optString("of").replaceAll("[^\\w-]", "") + "\"}");
-                    final String tag = d.optString("tag");
-                    hand.postDelayed(new Runnable() { @Override public void run() { Note.hush(Beacon.this, tag, false); } }, 75000);   // the server makes it ring again until it is seen
-                } else if ("drill".equals(type)) {
-                    if (shown) line.say("{\"_type\":\"rang\",\"of\":\"" + d.optString("of").replaceAll("[^\\w-]", "") + "\",\"ts\":" + d.optLong("ts") + "}");
-                } else if ("nudge".equals(type)) on(new Runnable() { @Override public void run() { if (!held) wake(); } });   // a friend is asking: look around, even at rest
+                Note.arrived(Beacon.this, d, link, line);
+                if ("nudge".equals(type)) on(new Runnable() { @Override public void run() { if (!held) wake(); } });   // a friend is asking: look around, even at rest
             }
         }
 
@@ -853,7 +847,7 @@ public final class Beacon extends Service implements LocationListener {
             final Wire.Line l = line;
             if (!l.isOpen()) { hurry(); return; }
             final int question = l.ask();
-            new Thread("ask") { @Override public void run() { l.ask(deaf, off); } }.start();   // on a dead line even this may take forever
+            new Thread("ask") { @Override public void run() { l.ask(deaf, off, lack); } }.start();   // on a dead line even this may take forever
             hand.postDelayed(new Runnable() { @Override public void run() { l.giveUp(question); } }, 15000);
         }
         /** The server knew of no line from here when it was asked at that time. */
@@ -885,6 +879,9 @@ public final class Beacon extends Service implements LocationListener {
         try { return ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive(); } catch (RuntimeException e) { return false; }
     }
 
+    /** Google has woken this phone up: our own line may have died in its sleep. */
+    void woken() { wire.least(45000); on(new Runnable() { @Override public void run() { poke(); flush(); } }); }
+
     /** Is at least one line to the server open, so that alerts can come in? */
     boolean hears() { synchronized (ears) { for (Ear e : ears.values()) if (e.line.isOpen()) return true; } return false; }
 
@@ -906,8 +903,10 @@ public final class Beacon extends Service implements LocationListener {
             check(false);
             if (plugged || wifi != null || inUse()) beat();                      // on mobile data only while somebody uses the phone: every word there keeps its radio on for a while
             boolean was = deaf;
+            String had = lack;
             deaf = !Note.rings(Beacon.this);                                     // whoever sends an SOS sees whom it can't reach
-            if (deaf != was) poke();
+            lack = Store.lack(Beacon.this);
+            if (deaf != was || !lack.equals(had)) poke();
             hand.postDelayed(this, MINUTE);
         }
     };

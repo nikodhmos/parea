@@ -111,7 +111,7 @@ test('somebody opens the map and a phone hasn\'t answered for a while: it is wok
   assert.equal(cloud.wakes.length, 1);
   await cloud.pass(6 * MIN);
   await anna.say('look');
-  assert.equal(cloud.wakes.length, 2);
+  assert.deepEqual(cloud.wakes.map((w) => w.urgent), [true, false], 'the second can wait: Google allows only so many urgent ones');
   await nikos.open(); await nikos.say('mode', { mode: 'paused', until: 0 }); await nikos.close();
   await cloud.pass(HOUR);
   await anna.say('look');

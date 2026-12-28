@@ -32,6 +32,7 @@ public final class Boot extends BroadcastReceiver {
             if (b != null) b.pulse();
             return;
         }
+        Siren.back(c);                                                           // switched off in the middle of an alarm: the volume as it was
         look(c);
     }
 

@@ -52,4 +52,5 @@
     <string name="found">Found it</string>
     <string name="crash_count">Was that a crash? SOS in %1$d…</string>
     <string name="crash_why">Press “I’m OK” if all is well. If not, your friends will see where you are.</string>
+    <string name="sounding">A friend’s SOS is sounding</string>
 </resources>

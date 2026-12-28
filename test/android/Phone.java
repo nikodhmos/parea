@@ -87,6 +87,18 @@ public class Phone {
             }
             case "pose": { if (x.equals("none")) { Rig.pose = null; break; } String[] p = x.split(" "); Rig.pose = new float[] { Float.parseFloat(p[0]), Float.parseFloat(p[1]), Float.parseFloat(p[2]) }; break; }
             case "dnd": Rig.dnd = x.equals("on"); break;
+            case "google": Rig.google = x.equals("on"); break;
+            case "woken": {                                                       // Google has a line of its own to every phone. Android starts the app for it, unless somebody has stopped it in the settings
+                BroadcastReceiver r = Context.ears("gr.parea.app.Push"); r.onReceive(c, new Intent("com.google.android.c2dm.intent.RECEIVE").putExtra("subtype", "wp:" + x).putExtra("google.message_id", "1")); break;
+            }
+            case "talk": Rig.talk = Integer.parseInt(x); break;
+            case "out": Rig.outputs.clear(); for (String t : x.split(" ")) Rig.outputs.add(Integer.parseInt(t)); break;
+            case "music": Rig.music = x.equals("on"); break;
+            case "fullscreen": Rig.full = x.equals("on"); break;
+            case "alarms": Store.box(c).edit().putString("alarms", x.replace("\\n", "\n").replace("\\t", "\t")).commit(); for (String l : Store.alarms(c)) { String[] p = l.split("\t"); Push.ask(c, p[0], p[1], true); } break;
+            case "shows": Note.shows(c, x); break;
+            case "seen": Note.seen(c); break;
+            case "lack": Rig.say("LACK " + Store.lack(c)); break;
             case "volume": if (!x.isEmpty()) android.media.AudioManager.alarm = Integer.parseInt(x); Rig.say("VOLUME " + android.media.AudioManager.alarm); break;
             case "compass": { if (x.equals("absent")) { Rig.noCompass = true; break; } if (x.equals("none")) { Rig.north = null; break; } String[] p = x.split(" "); Rig.north = new float[] { Float.parseFloat(p[0]), Float.parseFloat(p[1]), Float.parseFloat(p[2]) }; break; }
             case "wifi": {                                                        // in the reach of a router it knows, or out of it

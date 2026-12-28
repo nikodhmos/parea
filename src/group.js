@@ -99,6 +99,7 @@ export class Group extends DurableObject {
     this.asked = new Map();    // when somebody last asked somebody where they are
     this.roused = new Map();   // when a phone was last woken up through Google
     this.pushedAt = new Map(); // and when a browser last got somebody's SOS
+    this.toldWhom = new Map(); // whom an SOS can't reach, as its sender has last heard it
     this.told = new Map();     // when someone last heard that their background sharing works
     this.past = new Map();     // what an offline phone sends afterwards, while it comes in
     this.cried = new Map();    // when an SOS last went out to somebody
@@ -403,6 +404,15 @@ export class Group extends DurableObject {
     for (const id of sent) this.sql.exec('DELETE FROM waiting WHERE id = ?', id);
     ws.serializeAttachment({ ...a, deaf, off, lack, heard: Date.now() });
     this.hand(m, ws);
+    if (!a.deaf !== !deaf || (a.lack || '') !== (lack || '')) for (const from of this.members.values()) if (from.sos && from !== m) this.obstacles(from);
+  }
+
+  /** Whoever has an SOS on sees whom it can't ring at, and why, as that changes. */
+  obstacles(from) {
+    const now = JSON.stringify([this.reach(from), this.soft(from)]);
+    if (this.toldWhom.get(from.id) === now) return;
+    this.toldWhom.set(from.id, now);
+    this.tell(from.id, { t: 'me', me: this.self(from) });
   }
 
   async byKey(key) {
@@ -510,7 +520,7 @@ export class Group extends DurableObject {
       share: m.prefs.share?.until > Date.now() ? m.prefs.share.until : 0, guard: m.prefs.guard || null,
       ot: !!m.ot, line: !!m.line, pinged: m.pinged || 0, ...(m.ot && !m.line && { phone: { always: m.prefs.always === undefined ? null : !!m.prefs.always, exact: !m.prefs.vague, tuned: !!m.prefs.tuned } }), owner: !!m.owner, mayfake: !!(m.owner || m.mayfake), fake: !!m.fake,
       devices: [...this.sessions.values()].filter((s) => s.mid === m.id).length, chose: m.prefs.chose || 0,   // when they last said how they share
-      sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [],   // where the SOS has rung, and who has really seen it
+      sos: m.sos || 0, rang: (m.sos && m.undo?.got) || [], saw: (m.sos && m.undo?.saw) || [], ...(m.sos && { cant: this.reach(m), soft: this.soft(m) }),   // where the SOS has rung, who has really seen it, and where it can't ring
       after: m.sos && m.undo ? { mode: m.undo.mode || 'precise', resume: m.undo.resume || 0, back: m.undo.back || null, fake: !!m.undo.fake } : null,   // how they will share again once it's over
       ...(m.owner && { granted: [...this.members.values()].filter((x) => x.mayfake).map((x) => x.id) }), ...(session && { push: !!session.push }),
     };
@@ -868,6 +878,7 @@ export class Group extends DurableObject {
     u.next = age < MIN ? now + AGAIN : (u.loud || from.sos) + (age < 30 * MIN ? 150e3 : age < 3 * HOUR ? 10 * MIN : 30 * MIN);
     this.save(from);
     this.alert('sos', from, {}, null, loud ? saw : [...saw, ...u.got]);
+    this.obstacles(from);
   }
 
   /** A phone is there: does it know about every SOS that is on? `fresh`: it has only just come on the line. */
@@ -1400,9 +1411,10 @@ export class Group extends DurableObject {
     // A phone whose line has died is woken up: that is why a position used to be hours old now and then.
     for (const m of this.members.values()) {
       if (!m.prefs.fcm || m.mode !== 'precise' || m.fake || m.id === not || (only && m.id !== only) || now - (m.prefs.woke || 0) < 10 * MIN || now - this.alive(m) < 13 * MIN) continue;
+      const first = (m.prefs.woke || 0) <= this.alive(m);                 // a second try that hasn't helped either can wait for a moment when the phone is awake: Google allows only so many urgent ones, and an SOS needs them
       m.prefs.woke = now;
       this.save(m);
-      this.ctx.waitUntil(this.rouse(m).catch(() => {}));
+      this.ctx.waitUntil(this.rouse(m, { urgent: first }).catch(() => {}));
     }
     for (const ws of this.ctx.getWebSockets('bg')) {
       const a = ws.deserializeAttachment(), m = a && this.members.get(a.mid);

@@ -84,6 +84,8 @@ public final class Rig {
     /** On the charger, and with the screen on; and whoever in the app wants to hear about it. */
     public static volatile boolean plugged, screen;
     public static volatile android.content.BroadcastReceiver events;
+    /** An address from Google for whoever asks. The next one is another. */
+    public static volatile int addresses;
     /** What the battery saver does to positions while the screen is off, as in PowerManager; -1 when it is not on. */
     public static volatile int saver = -1;
     /** Android doesn't let the app start by itself; its list of jobs knows about us. */
@@ -106,6 +108,11 @@ public final class Rig {
     public static volatile boolean noCompass;
     /** "Do not disturb" is on. */
     public static volatile boolean dnd;
+    /** Google's own services are on this phone. An SOS may fill its locked screen. Somebody is listening to music. */
+    public static volatile boolean google = true, full = true, music;
+    /** What the phone does with sound just now, as in AudioManager: 2 is a phone call. And where sound can come out: 1 the ear piece, 2 the speaker, 8 Bluetooth … */
+    public static volatile int talk;
+    public static final List<Integer> outputs = new java.util.concurrent.CopyOnWriteArrayList<>(Arrays.asList(1, 2));
     public static volatile android.net.ConnectivityManager.NetworkCallback net;
     public static volatile android.net.Network wifi;
 

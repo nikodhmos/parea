@@ -160,7 +160,7 @@ final class Wire {
 
         /** "Still there?" The server also takes it as the moment to hand over what we missed. Until it has said something, the line is not {@link #fine}. */
         int ask() { return ++asked; }
-        void ask(boolean deaf, boolean off) { say("{\"_type\":\"alive\"" + (deaf ? ",\"deaf\":true" : "") + (off ? ",\"off\":true" : "") + "}"); }
+        void ask(boolean deaf, boolean off, String lack) { say("{\"_type\":\"alive\"" + (deaf ? ",\"deaf\":true" : "") + (off ? ",\"off\":true" : "") + (lack.length() > 0 ? ",\"lack\":\"" + lack + "\"" : "") + "}"); }
 
         /** Nothing has come in since that question: hang up. The connection has died without a word. */
         void giveUp(int question) { if (answered < question) close(); }

@@ -92,8 +92,9 @@ export class MapView {
     const m = this.map;
     if (!this.photoKey || this.plain || !m.getSource('zones') || m.getSource('photo') || Date.now() - (this.failedAt || 0) < AGAIN) return;
     // Where there is no picture that close it answers 404, and the last one there is gets bigger instead.
+    // A phone's screen has two or three dots for each point: with pictures of the usual size it would show them blown up that much.
     m.addSource('photo', { type: 'raster', tiles: [`https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false&token=${encodeURIComponent(this.photoKey)}`],
-      tileSize: 256, minzoom: 15, maxzoom: 19, attribution: 'Powered by <a href="https://www.esri.com">Esri</a> · Maxar, Earthstar Geographics, and the GIS User Community' });
+      tileSize: devicePixelRatio >= 2 ? 128 : 256, minzoom: 15, maxzoom: 21, attribution: 'Powered by <a href="https://www.esri.com">Esri</a> · Maxar, Earthstar Geographics, and the GIS User Community' });
     m.addLayer({ id: 'photo', type: 'raster', source: 'photo', minzoom: PHOTO[0] - 0.1, paint: { 'raster-opacity': byZoom(0, 1), 'raster-fade-duration': 200 } }, 'zones');
   }
 

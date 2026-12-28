@@ -121,7 +121,7 @@ test('pictures from above: none is asked for from far away, not even where a tap
   assert.match(await p.locator('.maplibregl-ctrl-attrib').textContent(), /Esri/);
   assert.ok(await map("m.getSource('zones').serialize().data.features.some((f) => { const l = f.geometry.coordinates[0].map((x) => x[1]); return Math.abs((Math.max(...l) - Math.min(...l)) * 55270 - 18) < 2; })"), 'the circle of 18 metres shows, though nobody was tapped');
   await zoom(20);
-  assert.ok(p.photos.every((u) => +u.match(/tile\/(\d+)/)[1] <= 19));
+  assert.ok(p.photos.every((u) => +u.match(/tile\/(\d+)/)[1] <= 21));
   await zoom(15);
   assert.doesNotMatch(await p.locator('.maplibregl-ctrl-attrib').textContent(), /Esri/);
   assert.deepEqual(p.errors, []);

@@ -362,6 +362,35 @@ test('the same SOS over the line and through Google: one notice, one sound', nee
   assert.equal(p.seen(new RegExp(`^NOTIFY ${tag}`)).length, 1);
 });
 
+test('somebody is looking for this phone, and then there is an SOS: "found it" doesn\'t stop the SOS', need, async () => {
+  const { anna, nikos, p, tag, sos } = await pocket();
+  await anna.say('buzz', { to: nikos.id });
+  await p.pass(2 * SEC, SEC);
+  assert.match(p.seen(/^SOUND/).at(-1), /ring/);
+  await sos();
+  await p.pass(2 * SEC, SEC);
+  assert.match(p.seen(/^SOUND/).at(-1), /sos/);
+  await p.do(`press buzz-${anna.id}:2|Το βρήκα`);
+  await p.pass(2 * SEC, SEC);
+  assert.ok(sounds(p));
+  await p.do(`press ${tag}:2|Σταμάτα τον ήχο`);
+  assert.ok(!sounds(p));
+});
+
+test('an SOS comes in while the phone asks "are you OK?" after a possible crash: it sounds as soon as that is answered', need, async () => {
+  const { p, sos } = await pocket();
+  await p.do('ask');
+  await p.pass(2 * SEC, SEC);
+  assert.match(p.seen(/^SOUND/).at(-1), /ring/);
+  await sos();
+  await p.pass(3 * SEC, SEC);
+  assert.match(p.seen(/^SOUND/).at(-1), /ring/, 'first the question');
+  await p.do('ok');
+  await p.pass(2 * SEC, SEC);
+  assert.match(p.seen(/^SOUND/).at(-1), /sos/);
+  assert.ok(sounds(p));
+});
+
 test('a second SOS by the same person, after the first was over, sounds again', need, async () => {
   const { p, tag, sos } = await pocket();
   await sos();
@@ -470,6 +499,29 @@ test('somebody who doesn\'t share in the background: an SOS sounds there all the
   await p.pass(30 * MIN);
   assert.equal(p.seen(/^SIREN|^NOTIFY/, n).length, 0);
   assert.equal(net.sent.length - sent, 0, 'and it asks nothing of anybody');
+});
+
+test('the same, with "Do not disturb" on: something keeps the app alive until that is switched off, and then it sounds', need, async () => {
+  const cloud = new Cloud(), [anna, nikos] = await crew(cloud, 'Άννα', 'Νίκος'), net = await network(cloud), p = new Phone(classes, cloud, net);
+  open.push({ p, net });
+  await nikos.link();
+  await nikos.close();
+  await p.on();
+  await p.do(`alarms ${net.base}${nikos.url}\\t${JSON.parse(cloud.sql(anna.seat.gid, "SELECT v FROM meta WHERE k = 'keys'")[0].v).pub}`);
+  await p.pass(3 * SEC, SEC);
+  await p.do('dnd on');
+  await anna.say('sos', { on: true, loc: at(...HOME) });
+  await p.pass(5 * SEC, SEC);
+  assert.deepEqual([p.seen(/^SIREN/).length, p.seen(/^START Alarm/).length, anna.me.rang], [0, 1, []]);
+  await p.pass(2 * MIN);
+  await p.do('dnd off');
+  await p.pass(2 * SEC, SEC);
+  assert.ok(sounds(p));
+  await p.pass(2 * SEC, SEC);
+  assert.deepEqual(anna.me.rang, [nikos.id]);
+  await anna.say('sos', { on: false });
+  await p.pass(12 * SEC, SEC);
+  assert.ok(!sounds(p), 'over');
 });
 
 // ───────────── what could get in the way ─────────────

@@ -922,9 +922,9 @@ export class Group extends DurableObject {
         if (s.mid !== to.id || !s.push || (type !== 'sos' && watching.some((a) => a.hash === hash))) continue;
         reached++;
         if (type === 'sos') { const key = `${hash} ${from.id}`, now = Date.now(); if (now - (this.pushedAt.get(key) || 0) < 14e3) continue; this.pushedAt.set(key, now); }
-        const when = type === 'sos' ? from.sos : type === 'drill' ? data.at : 0;
+        const when = type === 'sos' ? from.sos : type === 'drill' || type === 'trial' ? data.at : 0;
         jobs.push(when
-          ? this.stub(to.id, from, when).then((k) => this.deliver(hash, s, { ...message, ack: { g: this.meta.gid, m: to.id, of: from.id, k, ...(type === 'drill' && { drill: when }) } }))
+          ? this.stub(to.id, from, when).then((k) => this.deliver(hash, s, { ...message, ack: { g: this.meta.gid, m: to.id, of: from.id, k, ...(type !== 'sos' && { drill: when }) } }))
           : this.deliver(hash, s, message));
       }
     }
@@ -956,12 +956,12 @@ export class Group extends DurableObject {
   }
 
   /** On whose phone could an SOS from `m` not ring right now, and why: no alerts at all, switched off in Android, or no sign of the phone. */
-  /** It would ring there, but something could still get in the way: {id: ['battery', 'full', 'old', 'slow', 'ios', 'web', 'page']}. */
+  /** It would ring there, but something could still get in the way: {id: ['battery', 'full', 'old', 'slow', 'blind', 'ios', 'web', 'page']}. */
   soft(m) {
     const all = {};
     for (const to of this.members.values()) {
       if (to === m) continue;
-      const [a] = this.ctx.getWebSockets('bg:' + to.id).map((ws) => ws.deserializeAttachment()), lack = [...(a?.lack || '').split(',').filter((x) => ['battery', 'full'].includes(x)), ...(!a ? [] : a.v < 7 ? ['old'] : to.prefs.fcm ? [] : ['slow'])];
+      const [a] = this.ctx.getWebSockets('bg:' + to.id).map((ws) => ws.deserializeAttachment()), lack = [...(a?.lack || '').split(',').filter((x) => ['battery', 'full'].includes(x)), ...(!a ? (to.line && to.prefs.fcm && !to.pinged ? ['blind'] : []) : a.v < 7 ? ['old'] : to.prefs.fcm ? [] : ['slow'])];
       if (!to.line) { const all_ = [...this.sessions.values()].filter((s) => s.mid === to.id && s.push); lack.push(all_.some((s) => /apple/.test(s.push.endpoint)) ? 'ios' : all_.length ? 'web' : 'page'); }   // an ordinary notice, or only what an open page can do
       if (lack.length) all[to.id] = lack;
     }

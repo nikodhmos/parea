@@ -37,5 +37,10 @@ public final class Alarm extends Service {
         return START_NOT_STICKY;
     }
 
+    @Override public void onDestroy() {
+        synchronized (Alarm.class) { if (self == this) { self = null; on = false; } }
+        super.onDestroy();
+    }
+
     @Override public IBinder onBind(Intent i) { return null; }
 }

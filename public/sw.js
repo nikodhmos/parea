@@ -24,7 +24,7 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch { /* empty */ }
-  const urgent = d.type === 'sos', shake = urgent ? 3 : d.type === 'drill' ? 1 : 0;      // a test shakes once
+  const urgent = d.type === 'sos' || d.type === 'trial', shake = urgent ? 3 : d.type === 'drill' ? 1 : 0;      // a test shakes once
   // "SOS" in Morse code, for phones that shake: ... --- ...
   const dot = [110, 110], dash = [330, 110], gap = (x) => [...x, ...x, x[0], 330], sos = [...gap(dot), ...gap(dash), ...gap(dot)];
   // Several messages of one conversation become one notice with all of them in it.

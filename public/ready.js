@@ -6,7 +6,7 @@ import { t, when } from './i18n.js';
 export const whyNot = (r, x) => ({ none: t('whyNone'), off: t('whyOff'), dnd: t('whyDnd') }[x.why] || (x.at ? t('whyAway', { t: when(x.at, r.now) }) : t('whyAwayLong')));
 
 /** What could still get in the way there. The last three aren't alarm clocks: an iPhone, a browser, a page that has to be open. */
-const SOFT = { battery: 'softBattery', full: 'softFull', old: 'softOld', slow: 'softSlow', ios: 'softIos', web: 'softWeb', page: 'softPage' };
+const SOFT = { battery: 'softBattery', full: 'softFull', old: 'softOld', slow: 'softSlow', blind: 'softBlind', ios: 'softIos', web: 'softWeb', page: 'softPage' };
 const faint = (list = []) => list.some((x) => ['ios', 'web', 'page'].includes(x));
 
 /**

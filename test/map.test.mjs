@@ -87,3 +87,81 @@ test('the street somebody is on: its name, or "near" when it could as well be th
   assert.match(await p.text('.facts'), /Ακρίβεια\s*±10 μ\./);
   assert.deepEqual(p.errors, []);
 });
+
+// ───────────── pictures from above, once somebody comes close ─────────────
+
+const ROOFS = readFileSync(new URL('./data/roofs.jpg', import.meta.url)), roofs = () => ({ body: ROOFS, contentType: 'image/jpeg' });
+const TILES = { '14/9236/6240': readFileSync(new URL('./data/volos-14-9236-6240.pbf', import.meta.url)) }, THERE = [39.3612, 22.9434];
+/** Anna looks at the map, with or without a key for the pictures. */
+async function above({ key = 'test-key', photos = roofs, storage = {} } = {}) {
+  const { cloud, net } = await world(key ? { IMAGERY_KEY: key } : {}), [a, b] = await crew(cloud, 'Άννα', 'Νίκος');
+  for (let i = 0; i < 3; i++) { await b.say('loc', at(...THERE, { spd: 0, acc: 18 })); await cloud.pass(5000); }
+  const p = await open(net, { storage: seatOf(a, storage), at: THERE, script: () => { window.__test = 1; }, tiles: TILES, photos });
+  assert.ok(await until(() => p.evaluate(() => !!window.__map?.map.getSource('zones')), 15e3), 'there is a map');
+  const map = (f) => p.evaluate(`(() => { const v = __map, m = v.map; return ${f}; })()`), zoom = async (z) => { await p.evaluate(([[lat, lon], to]) => __map.map.jumpTo({ center: [lon, lat], zoom: to }), [THERE, z]); await wait(1500); };
+  return { p, map, zoom, b };
+}
+const LETTERS = "JSON.stringify(m.getPaintProperty('street-small', 'text-color'))";
+
+test('pictures from above: none is asked for from far away, not even where a tap on a friend leads; close up they cover the drawn map', need, async () => {
+  const { p, map, zoom, b } = await above();
+  const plain = await map(LETTERS);
+  for (const z of [6, 13, 15.3]) await zoom(z);
+  assert.deepEqual(p.photos, []);
+  assert.equal(await map(LETTERS), plain);
+  await zoom(17);
+  assert.ok(p.photos.length > 0 && p.photos.length < 40, `${p.photos.length} pictures`);
+  assert.match(p.photos[0], /World_Imagery\/MapServer\/tile\/\d+\/\d+\/\d+\?blankTile=false&token=test-key$/);
+  const id = [b.id, b.seat.gid, 'Νίκος', String(THERE[0])];
+  assert.ok(!p.photos.some((u) => id.some((x) => decodeURIComponent(u).includes(x))), 'the area, and nothing about who is there');
+  assert.ok(await until(async () => (await map(LETTERS)) !== plain), 'letters that can be read on a photo');
+  assert.ok(await map("m.getStyle().layers.findIndex((l) => l.id === 'photo') > m.getStyle().layers.findIndex((l) => l.id === 'fast') && m.getStyle().layers.findIndex((l) => l.id === 'photo') < m.getStyle().layers.findIndex((l) => l.id === 'zones')"));
+  assert.ok(await map('v.roads().length > 0'), 'the street somebody is on is still known');
+  assert.equal(await map(`v.afloat({ lat: ${THERE[0]}, lon: ${THERE[1]} })`), false);
+  assert.match(await p.locator('.maplibregl-ctrl-attrib').textContent(), /Esri/);
+  assert.ok(await map("m.getSource('zones').serialize().data.features.some((f) => { const l = f.geometry.coordinates[0].map((x) => x[1]); return Math.abs((Math.max(...l) - Math.min(...l)) * 55270 - 18) < 2; })"), 'the circle of 18 metres shows, though nobody was tapped');
+  await zoom(20);
+  assert.ok(p.photos.every((u) => +u.match(/tile\/(\d+)/)[1] <= 19));
+  await zoom(15);
+  assert.doesNotMatch(await p.locator('.maplibregl-ctrl-attrib').textContent(), /Esri/);
+  assert.deepEqual(p.errors, []);
+});
+
+test('pictures from above: the switch in the settings turns them off and on', need, async () => {
+  const { p, map } = await above();
+  assert.ok(await until(() => map("!!m.getLayer('photo')")));
+  await p.locator('[data-do=settings]').click();
+  await p.locator('dialog [data-do=photo]').click();
+  assert.ok(await until(() => map("!m.getLayer('photo')")));
+  assert.equal((await p.saved()).photo, false);
+  await p.locator('dialog [data-do=photo]').click();
+  assert.ok(await until(() => map("!!m.getLayer('photo')")));
+  assert.deepEqual(p.errors, []);
+});
+
+test('pictures from above: without a key, or when the service refuses, the map is what it always was', need, async () => {
+  const none = await above({ key: '' });
+  await none.zoom(17);
+  assert.deepEqual(none.p.photos, []);
+  await none.p.locator('[data-do=settings]').click();
+  assert.equal(await none.p.locator('dialog [data-do=photo]').count(), 0);
+  const plain = await none.map(LETTERS);
+  for (const status of [403, 429, 500]) {
+    const no = await above({ photos: () => ({ status, body: '' }) });
+    await no.zoom(17);
+    assert.ok(await until(() => no.map("!m.getLayer('photo')")), `${status}`);
+    assert.equal(await no.map(LETTERS), plain);
+    const n = no.p.photos.length;
+    await no.zoom(17.5);
+    assert.equal(no.p.photos.length, n, 'and it is not asked again and again');
+    assert.deepEqual(no.p.errors, []);
+  }
+});
+
+test('pictures from above: a village without a picture that close gets the last good one, bigger', need, async () => {
+  const { p, map, zoom } = await above({ photos: (u) => (+u.match(/tile\/(\d+)/)[1] > 17 ? { status: 404, body: '' } : roofs()) });
+  await zoom(18.5);
+  assert.ok(await until(async () => p.photos.some((u) => /tile\/17\//.test(u))), p.photos.map((u) => u.match(/tile\/(\d+)/)[1]).join());
+  assert.ok(await map("!!m.getLayer('photo') && v.photoOn"));
+  assert.deepEqual(p.errors, []);
+});

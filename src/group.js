@@ -489,7 +489,8 @@ export class Group extends DurableObject {
       places: [...this.places.values()],
       events: this.sql.exec('SELECT id, ts, type, mid, data FROM events WHERE ts > ? ORDER BY ts DESC, id DESC LIMIT 160', Math.max(Date.now() - KEEP_EVENTS, m.joined - 1000))   // nobody reads what happened before they came
         .toArray().map(({ data, ...e }) => ({ ...e, ...parse(data) })).filter((e) => !e.to || e.to === m.id || e.mid === m.id),
-      vapid: parse(this.meta.keys).pub,
+      vapid: parse(this.meta.keys).pub, sky: this.env.IMAGERY_KEY || '',      // for pictures from above; a browser can't hide it, so it is good for maps on this address only
+     
     };
   }
 

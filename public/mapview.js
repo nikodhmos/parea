@@ -15,6 +15,10 @@ const shape = (features) => ({ type: 'FeatureCollection', features });
 const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 const area = (p, r, c, o) => ({ type: 'Feature', properties: { c, o }, geometry: { type: 'Polygon', coordinates: [ring(p, r)] } });
 
+/** Real pictures from above, once somebody comes close: from 16 on they fade in, at 17 they cover the drawn map. */
+const PHOTO = [16, 17], AGAIN = 5 * 60e3;
+const byZoom = (a, b) => ['interpolate', ['linear'], ['zoom'], PHOTO[0], a, PHOTO[1], b];
+
 export class MapView {
   constructor(box, { dark, lang, center, zoom, on }) {
     this.on = on;
@@ -40,7 +44,9 @@ export class MapView {
     this.map.on('movestart', (e) => { if (e.originalEvent) this.aim = null; });   // from here on they say where to
     this.map.on('click', (e) => { if (!e.originalEvent.target.closest('.mk, .pl')) this.on.tap(e.lngLat); });
     this.map.on('idle', () => this.on.idle());
+    this.map.on('zoomend', () => { const near = this.near(); if (near !== this.wasNear) { this.wasNear = near; this.photos(); this.paint(); } });
     this.watchTiles();
+    this.watchPhotos();
     this.words();
   }
 
@@ -68,6 +74,65 @@ export class MapView {
     });
   }
 
+  // ───────── pictures from above ─────────
+
+  /** `key` is for the service that has them. Without one, or switched off, the map is as it always was. */
+  satellite(key, on) {
+    const want = key && on ? key : '';
+    if (want === this.photoKey) return;
+    this.photoKey = want; this.failedAt = 0;
+    this.noPhotos();
+    this.photos();
+    this.paint();
+  }
+
+  near() { return !!this.map.getLayer('photo') && this.map.getZoom() >= PHOTO[0]; }
+
+  photos() {
+    const m = this.map;
+    if (!this.photoKey || this.plain || !m.getSource('zones') || m.getSource('photo') || Date.now() - (this.failedAt || 0) < AGAIN) return;
+    // Where there is no picture that close it answers 404, and the last one there is gets bigger instead.
+    m.addSource('photo', { type: 'raster', tiles: [`https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false&token=${encodeURIComponent(this.photoKey)}`],
+      tileSize: 256, minzoom: 15, maxzoom: 19, attribution: 'Powered by <a href="https://www.esri.com">Esri</a> · Maxar, Earthstar Geographics, and the GIS User Community' });
+    m.addLayer({ id: 'photo', type: 'raster', source: 'photo', minzoom: PHOTO[0] - 0.1, paint: { 'raster-opacity': byZoom(0, 1), 'raster-fade-duration': 200 } }, 'zones');
+  }
+
+  /** The first picture is there: letters that can be read on a photo, and circles that stand out. Not before, or they would be white on white. */
+  onPhoto() {
+    if (this.photoOn || !this.map.getLayer('photo')) return;
+    this.photoOn = true;
+    const m = this.map;
+    for (const { id, type } of m.getStyle().layers) if (type === 'symbol') {
+      m.setPaintProperty(id, 'text-color', byZoom(m.getPaintProperty(id, 'text-color'), '#ffffff'));
+      m.setPaintProperty(id, 'text-halo-color', byZoom(m.getPaintProperty(id, 'text-halo-color'), '#14171c'));
+      m.setPaintProperty(id, 'text-halo-width', byZoom(1.4, 2));
+    }
+    m.setPaintProperty('zones-edge', 'line-opacity', byZoom(['*', 3, ['get', 'o']], ['min', 1, ['*', 8, ['get', 'o']]]));
+    m.setPaintProperty('zones-edge', 'line-width', byZoom(1.5, 2.5));
+  }
+
+  /** Switched off, no connection, or the free amount is used up: the drawn map, exactly as without. */
+  noPhotos() {
+    const m = this.map;
+    if (m.getLayer('photo')) m.removeLayer('photo');
+    if (m.getSource('photo')) m.removeSource('photo');
+    if (!this.photoOn) return;
+    this.photoOn = false;
+    for (const { id, type, paint } of mapStyle(this.dark, this.lang).layers) if (type === 'symbol' && m.getLayer(id)) for (const k of ['text-color', 'text-halo-color', 'text-halo-width']) m.setPaintProperty(id, k, paint[k]);
+    m.setPaintProperty('zones-edge', 'line-opacity', ['*', 3, ['get', 'o']]);
+    m.setPaintProperty('zones-edge', 'line-width', 1.5);
+  }
+
+  watchPhotos() {
+    let failed = 0;
+    this.map.on('sourcedata', (e) => { if (e.sourceId === 'photo' && e.tile?.state === 'loaded') { failed = 0; this.onPhoto(); } });
+    this.map.on('error', (e) => {
+      if (e.sourceId !== 'photo' || e.error?.status === 404 || ++failed < 3) return;
+      failed = 0; this.failedAt = Date.now();
+      setTimeout(() => { this.noPhotos(); this.paint(); });
+    });
+  }
+
   look(dark, lang) {
     if (dark === this.dark && lang === this.lang) return;
     this.dark = dark; this.lang = lang;
@@ -86,6 +151,8 @@ export class MapView {
     m.addLayer({ id: 'route-edge', type: 'line', source: 'route', filter: only('LineString'), layout: round, paint: { 'line-color': this.dark ? '#14171c' : '#ffffff', 'line-width': 8 } });
     m.addLayer({ id: 'route', type: 'line', source: 'route', filter: only('LineString'), layout: round, paint: { 'line-color': ['get', 'c'], 'line-width': 4.5 } });
     m.addLayer({ id: 'route-stops', type: 'circle', source: 'route', filter: only('Point'), paint: { 'circle-radius': ['case', ['get', 'on'], 9, 6], 'circle-color': ['case', ['get', 'on'], ['get', 'c'], this.dark ? '#14171c' : '#ffffff'], 'circle-stroke-width': 3, 'circle-stroke-color': ['get', 'c'] } });
+    this.photoOn = false;                                                    // a new style knows nothing of it
+    this.photos();
     this.paint();
   }
 
@@ -127,7 +194,8 @@ export class MapView {
       if (p.rough) z.push(area(p, Math.max(1000, Math.min(p.acc || 0, 3000)), HUES[p.color], 0.16));
       // How far off it may be: always for the one they look at and for themselves, and for anybody else as soon as it could be another house.
       else if (p.acc && (p.id === this.sel || p.me)) z.push(area(p, Math.min(p.acc, 3000), HUES[p.color], 0.12));
-      else if (p.acc >= 60 && !p.at) z.push(area(p, Math.min(p.acc, 3000), HUES[p.color], 0.08));
+      // On a photo twenty metres are the house next door.
+      else if (p.acc >= 60 ? !p.at : p.acc && this.near()) z.push(area(p, Math.min(p.acc, 3000), HUES[p.color], 0.08));
     }
     if (this.draft) z.push(area(this.draft, this.draft.r, ink, 0.14));
     m.getSource('zones').setData(shape(z));

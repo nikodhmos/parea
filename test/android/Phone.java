@@ -58,6 +58,11 @@ public class Phone {
             case "widget": Widget.refresh(c); android.appwidget.AppWidgetManager.last.tap.send(); break;
             case "shade": for (Map.Entry<String, Notification> e : new TreeMap<>(Rig.shade).entrySet()) Rig.say("SHADE " + e.getKey() + " " + e.getValue()); Rig.say("SHADE end"); break;
             case "press": { String[] p = x.split("\\|"); Notification n = Rig.shade.get(p[0]); if (n == null) { Rig.say("NOTHING " + p[0]); break; } if (p.length < 2) { n.tap.send(); break; } boolean hit = false; for (Notification.Action t : n.actions) if (t.title.equals(p[1])) { hit = true; if (Rig.locked && (t.auth && Rig.secure || t.p.kind.equals("activity"))) KeyguardManager.ask(t.p::send, null); else t.p.send(); } if (!hit) Rig.say("NOBUTTON"); break; }
+            case "reply": { String[] p = x.split("\\|"); Notification n = Rig.shade.get(p[0]); if (n == null) { Rig.say("NOTHING " + p[0]); break; } for (Notification.Action t : n.actions) if (t.title.equals(Rig.strings.get("answer"))) { t.p.i.putExtra("typed", p[1]); t.p.send(); } break; }
+            case "hit": Rig.hit = Float.parseFloat(x); break;
+            case "hold": Rig.shaky = x.equals("on"); break;
+            case "crash": Store.box(c).edit().putBoolean("crash", x.equals("on")).commit(); break;
+            case "read": Note.read(c, x); break;
             case "full": { Notification n = Rig.shade.get(x); n.fullTap.send(); break; }
             case "screen": { Activity a = Activity.top; if (a == null || a.gone) { Rig.say("SCREEN none"); break; } StringBuilder s = new StringBuilder("SCREEN"); for (android.view.View v : ((android.view.ViewGroup) a.view).kids) if (v.vis == 0) s.append(" [").append(((android.widget.TextView) v).getText()).append("]"); Rig.say(s.toString()); break; }
             case "tap": { Activity a = Activity.top; android.view.View v = ((android.view.ViewGroup) a.view).kids.get(Integer.parseInt(x)); new Handler().post(() -> v.l.onClick(v)); break; }

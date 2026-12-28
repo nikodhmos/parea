@@ -47,4 +47,9 @@
     <string name="my_never">The SOS you pressed at %1$s never went out</string>
     <string name="my_never_why">There was no connection. If you still need help, send it again.</string>
     <string name="my_vague">They only see roughly where you are: allow the precise location in the settings.</string>
+    <string name="answer">Reply</string>
+    <string name="me">You: %1$s</string>
+    <string name="found">Found it</string>
+    <string name="crash_count">Was that a crash? SOS in %1$d…</string>
+    <string name="crash_why">Press “I’m OK” if all is well. If not, your friends will see where you are.</string>
 </resources>

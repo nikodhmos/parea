@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class SensorManager {
-    public static final int SENSOR_DELAY_NORMAL = 3, SENSOR_DELAY_UI = 2;
+    public static final int SENSOR_DELAY_NORMAL = 3, SENSOR_DELAY_UI = 2, SENSOR_DELAY_GAME = 1;
     private static final Map<Object, SensorEventListener> on = new ConcurrentHashMap<>();
 
     public Sensor getDefaultSensor(int t) { return t == Sensor.TYPE_MAGNETIC_FIELD && Rig.noCompass ? null : new Sensor(t); }
@@ -28,9 +28,11 @@ public class SensorManager {
                     // A cable or a charging pad pulls at the compass, now this way and now that.
                     for (int i = 0; i < 3; i++) v[i] = north && n == 0 ? 0 : v[i] + (float) ((north ? 0.9 : 0.05) * Math.sin(Rig.now() / 1000.0 + n * 2.1 + i)) + (north && Rig.plugged ? (float) (30 * Math.sin(Rig.now() / 7e5 + i)) : 0);
                     n++;
+                    if (!north && Rig.hit > 0) { v[0] += Rig.hit; Rig.hit = 0; }   // one hard knock
+                    if (!north && Rig.shaky) { double a = Rig.now() / 900.0; v = new float[] { (float) (9.8 * Math.sin(a / 3)), (float) (9.8 * Math.cos(a / 3) * Math.sin(0.7)), (float) (9.8 * Math.cos(a / 3) * Math.cos(0.7)) }; }   // in a hand
                     l.onSensorChanged(new SensorEvent(s, v));
                 }
-                h.postDelayed(this, 60);
+                h.postDelayed(this, rate == SENSOR_DELAY_GAME ? 100 : 60);
             }
         }, 60);
         return true;

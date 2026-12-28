@@ -57,7 +57,7 @@ export class Phone {
   }
 
   /** The page tells the app which private link belongs to which group, and what to send there. */
-  async share(...links) { await this.do(`begin ${links.map((l) => [this.net.base + l.url, l.how || 'precise', l.until || 0, l.back || 'precise'].join('\\t')).join('\\n')}`); }
+  async share(...links) { await this.do(`begin ${links.map((l) => [this.net.base + l.url, l.how || 'precise', l.until || 0, l.back || 'precise', ...(l.drive ? [0, '', 0, 'drive'] : [])].join('\\t')).join('\\n')}`); }
 
   /** Time passes for the phone and for the server, in small steps, so that they can talk in between. */
   async pass(ms, step = 30e3) {

@@ -840,7 +840,7 @@ export class Group extends DurableObject {
     else this.cast(news);
     const late = Date.now() - ts;
     if (['battery', 'watch', 'guard', 'fine'].includes(type) || late > (type === 'checkin' || type === 'chat' ? 12 * HOUR : 15 * MIN)) return;
-    this.alert(type, m, late > 3 * MIN ? { ...data, late: Math.round(late / MIN) } : data, data.to);
+    this.alert(type, m, { ...data, ...(type === 'chat' && { id }), ...(late > 3 * MIN && { late: Math.round(late / MIN) }) }, data.to);
   }
 
   /**
@@ -873,7 +873,7 @@ export class Group extends DurableObject {
     return {
       ...words(to.lang, type, from.name, type === 'chat' ? { ...data, group: this.meta.name } : type === 'sos' ? { ...data, crash: from.undo?.crash } : data), type: kind, ts: type === 'sos' ? from.sos : data.at || Date.now(),
       tag: type === 'chat' ? `chat-${data.to ? from.id : this.meta.gid}` : `${kind}-${from.id}`, url: `/#g=${this.meta.gid}&p=${from.id}${type === 'chat' ? `&c=${data.to ? from.id : 'all'}` : ''}`,
-      ...((type === 'sos' || type === 'drill') && { of: from.id }),
+      ...((type === 'sos' || type === 'drill') && { of: from.id }), ...(data.id && { id: data.id }),   // two messages in the same moment are still two
     };
   }
 
@@ -1281,9 +1281,9 @@ export class Group extends DurableObject {
     if (kind === 'rang') { this.rang(m.id, this.members.get(body.of), body.ts); return []; }
     if (kind === 'chat') { ACTIONS.chat(this, m, { text: body.text, to: body.to, n: body.n, age: num(body.age, 0, 1e7) ? body.age * 1000 : 0 }); return []; }   // the answer to a notice
     if (kind === 'drive') {                                              // the Android app, after a trip, if its owner wants friends to see that
-      const f = num(body.from, 1e12, Date.now() + HOUR), whole = (v, hi) => (num(v, 0, hi) ? Math.round(v) : 0);
+      const began = body.from + off, f = num(began, 1e12, Date.now() + HOUR), whole = (v, hi) => (num(v, 0, hi) ? Math.round(v) : 0);
       if (m.prefs.drive && f && num(body.km, 0.2, 3000)) {
-        this.sql.exec('INSERT OR REPLACE INTO drives (mid, ts, data) VALUES (?, ?, ?)', m.id, Math.round(body.from), JSON.stringify({ min: whole(body.min, 2880), km: Math.round(body.km * 10) / 10, top: whole(body.top, 400), fast: whole(body.fast, 1e5), hand: whole(body.hand, 1e5), brakes: whole(body.brakes, 999), jumps: whole(body.jumps, 999) }));
+        this.sql.exec('INSERT OR REPLACE INTO drives (mid, ts, data) VALUES (?, ?, ?)', m.id, Math.round(began), JSON.stringify({ min: whole(body.min, 2880), km: Math.round(body.km * 10) / 10, top: whole(body.top, 400), fast: whole(body.fast, 1e5), hand: whole(body.hand, 1e5), brakes: whole(body.brakes, 999), jumps: whole(body.jumps, 999) }));
         this.cast({ t: 'drove', id: m.id });
       }
       return [];

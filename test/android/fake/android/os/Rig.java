@@ -109,6 +109,8 @@ public final class Rig {
     public static volatile android.net.ConnectivityManager.NetworkCallback net;
     public static volatile android.net.Network wifi;
 
+    public static volatile float hit;                      // how hard the phone gets knocked next
+    public static volatile boolean shaky;                  // somebody holds it
     public static synchronized void say(String s) { System.out.println(s); System.out.flush(); }
     public static String text(int id) { String n = names.get(id); return n == null ? "?" + id : strings.getOrDefault(n, "?" + n); }
 }

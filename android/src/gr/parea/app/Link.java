@@ -6,10 +6,12 @@ final class Link {
     final long until;
     final String wish;                                     // what this person chose while there was no signal, or null when the server knows it
     final long wishUntil, wishAt;
+    final boolean drive;                                   // this group may see how they drive
 
     /**
      * "address, tab, precise|approx|paused|hand, tab, paused until, tab, and then
-     * precise|approx", and perhaps "tab, chosen at, tab, what, tab, until".
+     * precise|approx", and perhaps "tab, chosen at, tab, what, tab, until", and
+     * after that perhaps "tab, drive".
      * Older versions stored only the address.
      */
     Link(String line) {
@@ -21,6 +23,7 @@ final class Link {
         wishAt = number(p, 4);
         wish = wishAt > 0 && p.length > 5 && ("precise".equals(p[5]) || "approx".equals(p[5]) || "paused".equals(p[5])) ? p[5] : null;
         wishUntil = number(p, 6);
+        drive = p.length > 7 && "drive".equals(p[7]);
     }
 
     private static long number(String[] p, int i) { try { return p.length > i ? Long.parseLong(p[i]) : 0; } catch (NumberFormatException e) { return 0; } }

@@ -68,6 +68,11 @@ public final class Beacon extends Service implements LocationListener {
     static volatile boolean plugged;
     private long beatAt = -HOUR;
     private final Motion motion = new Motion();
+    private final Drive drive = new Drive();               // used on the beacon thread only
+    private final float[] down = new float[3];             // which way that is on the road, without the bumps
+    private float[] downThen;
+    private long downAt, turnedAt = -MINUTE;
+    private boolean shaken;                                // the sensor that feels the road is on
     private final Map<String, Ear> ears = new HashMap<String, Ear>();
     private volatile List<Link> links = new ArrayList<Link>();
     private boolean held, rough, asked;
@@ -191,7 +196,7 @@ public final class Beacon extends Service implements LocationListener {
             hand.removeCallbacksAndMessages(null);
             try { places.removeUpdates(this); } catch (RuntimeException e) { /* was not listening */ }
             if (stirSensor != null) sensors.cancelTriggerSensor(stirred, stirSensor);
-            if (weight != null) sensors.unregisterListener(scales);
+            if (weight != null) { sensors.unregisterListener(scales); sensors.unregisterListener(road); }
             unregisterReceiver(events);
             plugged = false;
             Boot.pulse(this);
@@ -452,7 +457,7 @@ public final class Beacon extends Service implements LocationListener {
     /** Ask Android for positions: every second while somebody watches, often while moving, rarely at rest, never while paused. */
     private void listen() {
         boolean live = live() && !rough, glance = up() < glanceUntil && !motion.moving, firm = stirSensor != null && motion.firm() && !glance && !(live && motion.touched);   // firm: nothing to ask, the motion sensor will say when it moves
-        String want = held || !Store.location(this) ? "off" : (motion.moving ? "go" : firm ? "firm" : "rest") + (rough ? " rough" : (live && !firm) || glance ? " live" : "");
+        String want = held || !Store.location(this) ? "off" : (motion.moving ? "go" : firm ? "firm" : "rest") + (rough ? " rough" : (live && !firm) || glance ? " live" : "") + (drive.on && motion.moving ? " road" : "");
         look.set(want.equals("off") ? 0 : motion.moving ? 10 * MINUTE : live ? liveUntil - up() + 1000 : glance ? glanceUntil - up() + 1000 : 0);
         if (want.equals(tuned)) return;
         tuned = want;
@@ -463,7 +468,7 @@ public final class Beacon extends Service implements LocationListener {
         String soft = have.contains("fused") ? "fused" : "network";
         if (rough) ask(have, "network", 3 * MINUTE);                             // a square kilometre needs no GPS
         else if (motion.moving) {
-            ask(have, "gps", live ? 1000 : 10000);
+            ask(have, "gps", live || drive.on ? 1000 : 10000);
             ask(have, soft, live ? 3000 : 20000);
         } else {
             ask(have, soft, firm ? 10 * MINUTE : live || glance ? 15000 : stirSensor == null ? 3 * MINUTE : 10 * MINUTE);
@@ -493,7 +498,7 @@ public final class Beacon extends Service implements LocationListener {
             return;
         }
         boolean sky = "gps".equals(l.getProvider());
-        if (sky) gpsAt = now;
+        if (sky) { gpsAt = now; if (measures()) driven(l, now); }
         else if (motion.has && now - gpsAt < 8000) return;                       // cell towers and wifi only fill the gaps
         boolean was = motion.moving;
         motion.alert = Call.active();
@@ -508,6 +513,66 @@ public final class Beacon extends Service implements LocationListener {
         long then = System.currentTimeMillis() - Math.max(0, age(l));                                   // when it was measured, not when we heard of it
         if (worth || asked || told != null) { asked = false; report(then); check(); }
         else if (live()) whisper(then);
+    }
+
+    // ───────── in a car ─────────
+
+    /** Does anybody want to know how this phone is driven? */
+    private boolean measures() {
+        if (Store.crash(this)) return true;
+        long now = System.currentTimeMillis();
+        for (Link l : links) if (l.drive && "precise".equals(how(l, now))) return true;
+        return false;
+    }
+
+    private void driven(Location l, long now) {
+        boolean held = now - turnedAt < 4000 && inUse() && !Unlock.locked(this);
+        if (drive.fix(l.hasSpeed() ? l.getSpeed() : -1, l.hasAccuracy() ? l.getAccuracy() : 100, held, now, System.currentTimeMillis() - Math.max(0, age(l)))) shake(true);
+        arrived();
+    }
+
+    private void shake(boolean on) {
+        if (on == shaken || weight == null) return;
+        shaken = on;
+        downThen = null;
+        if (on) sensors.registerListener(road, weight, SensorManager.SENSOR_DELAY_GAME, hand); else sensors.unregisterListener(road);
+        tuned = "";
+        listen();
+    }
+
+    /** Fifty times a second: a hard hit, and whether somebody is holding the phone. One in a holder keeps its angle, one in a hand doesn't. */
+    private final SensorEventListener road = new SensorEventListener() {
+        @Override public void onSensorChanged(SensorEvent e) {
+            long now = up();
+            float x = e.values[0], y = e.values[1], z = e.values[2];
+            drive.jolt((float) Math.sqrt(x * x + y * y + z * z), now);
+            for (int i = 0; i < 3; i++) down[i] = downThen == null ? e.values[i] : down[i] + (e.values[i] - down[i]) * 0.05f;
+            if (downThen == null || now - downAt > 1500) {
+                if (downThen != null && angle(down, downThen) > 7) turnedAt = now;
+                downThen = down.clone();
+                downAt = now;
+            }
+            if (drive.crashed(now) && Store.crash(Beacon.this)) Call.crash(Beacon.this);
+        }
+        @Override public void onAccuracyChanged(Sensor s, int accuracy) { }
+    };
+
+    /** Between two directions, in degrees. */
+    private static double angle(float[] a, float[] b) {
+        double ab = 0, aa = 0, bb = 0;
+        for (int i = 0; i < 3; i++) { ab += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i]; }
+        return aa * bb == 0 ? 0 : Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, ab / Math.sqrt(aa * bb)))));
+    }
+
+    /** Is the trip over? Then whoever is meant to see how it went gets the sums. */
+    private void arrived() {
+        final String sums = drive.over(up());
+        if (sums == null) return;
+        shake(false);
+        if (sums.length() == 0) return;
+        final List<String> to = new ArrayList<String>();
+        for (Link l : links) if (l.drive && "precise".equals(how(l, System.currentTimeMillis()))) to.add(l.url);
+        if (!to.isEmpty()) send(new Runnable() { @Override public void run() { for (String url : to) deliver(url, sums); } });
     }
 
     /** Nothing has touched it, and no satellite answers either: that was enough of a look. */
@@ -833,6 +898,7 @@ public final class Beacon extends Service implements LocationListener {
     private final Runnable minute = new Runnable() {
         @Override public void run() {
             motion.rest(up());
+            arrived();
             reweigh();                                                           // a timed pause may be over
             if (Main.front) watch(75000);                                        // satellites are being asked for the map anyway
             listen();
@@ -854,6 +920,7 @@ public final class Beacon extends Service implements LocationListener {
         on(new Runnable() {
             @Override public void run() {
                 motion.rest(up());
+                arrived();
                 reweigh();
                 tuned = "";                                                      // asked for anew: what Android has quietly dropped would never come back
                 listen();

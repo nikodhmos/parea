@@ -32,6 +32,7 @@ final class Call {
     static volatile boolean answered;                      // do we know any of that yet?
     static volatile long since;                            // when it was pressed
     private static volatile String only;                   // the one group it is for, or null for all of them
+    static volatile boolean crash;                         // nobody has pressed anything: the phone has felt something
 
     private static final String ASK = "{\"_type\":\"sos\"}";
     private static final Object bell = new Object();
@@ -58,6 +59,14 @@ final class Call {
 
     /** Counts down first, so it never goes out by accident. */
     static void arm(Context c, int seconds) { begin(c, COUNTING, seconds, null, System.currentTimeMillis(), true); }
+
+    /** That may have been a crash. Whoever is all right has a minute to say so; if nobody does, it is an SOS. */
+    static void crash(Context c) {
+        if (state != OFF) return;
+        crash = true;
+        begin(c, COUNTING, 60, null, System.currentTimeMillis(), true);
+        Siren.ask(c);
+    }
 
     /** Pressed inside the app, for one group. */
     static void take(Context c, String url) { begin(c, TRYING, 0, url, System.currentTimeMillis(), true); }
@@ -131,6 +140,7 @@ final class Call {
             turn++;
             bell.notifyAll();
         }
+        if (crash) { crash = false; Siren.stop(c); }
         if (out) {
             List<String> lines = new ArrayList<String>();
             for (Map.Entry<String, Long> e : tell.entrySet()) lines.add(e.getKey() + "\t" + e.getValue());
@@ -207,6 +217,7 @@ final class Call {
         while (mine(turn) && state == COUNTING) {
             if (left <= 0) {
                 synchronized (bell) { if (!mine(turn)) return; state = TRYING; since = System.currentTimeMillis(); }
+                if (crash) Siren.stop(c);
                 break;
             }
             Note.mine(c);
@@ -296,6 +307,7 @@ final class Call {
     private static String shout(Context c) {
         try {
             JSONObject o = new JSONObject().put("_type", "sos").put("on", true);
+            if (crash) o.put("crash", 1);
             Location l = Store.location(c) ? Beacon.newest(c) : null;
             if (l != null) {
                 long age = Math.max(0, SystemClock.elapsedRealtime() - l.getElapsedRealtimeNanos() / 1000000L);

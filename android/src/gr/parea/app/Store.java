@@ -107,6 +107,9 @@ final class Store {
         box(c).edit().putString("saw", all.length() > 600 ? all.substring(all.indexOf(' ', all.length() - 600) + 1) : all.trim()).commit();
     }
 
+    /** Should this phone watch out for a crash while it is in a car? */
+    static boolean crash(Context c) { return box(c).getBoolean("crash", false); }
+
     /** May this phone make a sound when its owner sends an SOS? */
     static boolean quiet(Context c) { return box(c).getBoolean("quiet", false); }
 

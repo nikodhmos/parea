@@ -1037,3 +1037,172 @@ for (const [how, v] of [['on foot', 1.2], ['by car', 12]]) test(`${how} with nob
   await p.live(MIN, { gps: (t) => sat(d, (500 + t) * v, 0, v), each: async (t) => { if (t === 20) await anna.say('look'); } });
   assert.ok(longest(m) <= 3, `up to ${longest(m)} s with somebody looking`);
 });
+
+// ───────────── friends: messages, a lost phone ─────────────
+
+test('messages: one notice for each conversation with all that is new in it, and an answer from the notice itself', need, async () => {
+  const { anna, nikos, p, net } = await pocket();
+  await anna.say('chat', { text: 'Πού είσαι;', to: nikos.id });
+  await anna.say('chat', { text: 'Πάμε για καφέ;' });
+  await anna.say('chat', { text: 'Άκου', to: nikos.id });
+  await p.pass(3000);
+  const mine = `chat-${anna.id}`, l = p.seen(/^NOTIFY chat-/);
+  assert.equal(l.length, 3);
+  assert.match(l[0], /\] Άννα \| Πού είσαι; <Απάντηση>/); assert.match(l[1], /\] Παρέα \| Άννα: Πάμε για καφέ;/);
+  assert.match(l[2], /LINES Πού είσαι; \/ Άκου/, 'the second one doesn\'t hide the first');
+  await p.do(`reply ${mine}:2|Έρχομαι`);
+  await p.pass(2000);
+  const got = anna.log.filter((d) => d.t === 'chat' && d.e.mid === nikos.id).map((d) => [d.e.text, d.e.to]);
+  assert.deepEqual(got, [['Έρχομαι', anna.id]], 'only to her');
+  assert.match(p.seen(/^NOTIFY chat-/).at(-1), /\[share\] Άννα \| Εσύ: Έρχομαι.*LINES Πού είσαι; \/ Άκου \/ Εσύ: Έρχομαι/, 'and without another sound');
+  // To everybody, and without a signal.
+  net.cut();
+  await p.do(`reply chat-${anna.seat.gid}:2|Ναι!`);
+  const when = clock();
+  await p.pass(6 * MIN);
+  net.mend();
+  await p.pass(2 * MIN);
+  const e = anna.log.filter((d) => d.t === 'chat').at(-1).e;
+  assert.deepEqual([e.text, e.to], ['Ναι!', undefined]);
+  assert.ok(Math.abs(e.ts - when) < 31e3, `with the time when it was written (the two clocks here go in steps of 30 s), not ${(e.ts - when) / 1000} s off`);
+  await p.do(`read ${mine}`);
+  assert.equal(p.seen(/^CANCEL chat-/).at(-1), `CANCEL ${mine}`, 'read in the app: the notice goes');
+  await anna.say('chat', { text: 'κι άλλο', to: nikos.id });
+  await p.pass(2000);
+  assert.doesNotMatch(p.seen(/^NOTIFY chat-/).at(-1), /LINES/, 'and what has been read doesn\'t come back');
+});
+
+test('somebody looks for the phone: it rings at full volume, but not like an SOS, until it is found or for half a minute', need, async () => {
+  const { anna, nikos, p } = await pocket();
+  await p.do('volume 0');
+  await anna.say('buzz', { to: nikos.id });
+  await p.pass(1000);
+  assert.deepEqual([p.seen(/^SOUND/), p.seen(/^SIREN/)], [['SOUND ring'], ['SIREN loop volume=15']]);
+  assert.deepEqual([anna.last('buzzed').ok, anna.last('buzzed').why], [true, '']);
+  await p.do(`press buzz-${anna.id}:2|Το βρήκα`);
+  await p.pass(500);
+  assert.equal(p.seen(/^SIREN/).at(-1), 'SIREN off');
+  assert.equal(await p.ask('volume', /^VOLUME/), 'VOLUME 0');
+  await p.pass(2 * MIN);
+  let n = p.mark();
+  await anna.say('buzz', { to: nikos.id });
+  await p.pass(28e3, 1000); assert.ok(!p.seen(/^SIREN off/, n).length);
+  await p.pass(5e3, 1000); assert.ok(p.seen(/^SIREN off/, n).length, 'nobody is there');
+  await p.pass(2 * MIN);
+  n = p.mark();
+  await anna.say('buzz', { to: nikos.id });
+  await p.pass(1000);
+  await anna.say('sos', { on: true });
+  await p.pass(1000);
+  assert.equal(p.seen(/^SOUND/, n).at(-1), 'SOUND sos', 'an SOS matters more');
+  await p.do(`press buzz-${anna.id}:2|Το βρήκα`); await anna.say('sos', { on: false });
+  await p.pass(2 * MIN);
+  await p.do('dnd on');
+  n = p.mark();
+  await anna.say('buzz', { to: nikos.id });
+  await p.pass(1000);
+  assert.deepEqual([p.seen(/^SIREN/, n), p.seen(/^NOTIFY buzz/, n).length], [[], 1]);
+});
+
+// ───────────── in a car ─────────────
+
+/** A trip to the north: `legs` are [seconds, km/h at the end of them]. What satellites say about it, second by second. */
+function trip(legs, start = HOME) {
+  const v = [0], y = [0];
+  for (const [secs, kmh] of legs) { const from = v.at(-1), to = kmh / 3.6; for (let i = 1; i <= secs; i++) { v.push(from + ((to - from) * i) / secs); y.push(y.at(-1) + (v.at(-1) + v.at(-2)) / 2); } }
+  const d = dice(7), gps = (t) => { const i = Math.min(v.length - 1, Math.round(t)); return { lat: start[0] + y[i] / 110540, lon: start[1], acc: 6, spd: +Math.max(0, v[i] + (v[i] ? d.bell(0.15) : 0)).toFixed(2) }; };
+  return { gps, secs: v.length - 1, km: y.at(-1) / 1000 };
+}
+const TOWN = [[14, 50], [60, 50], [15, 0], [25, 0], [13, 52], [80, 52]];
+const wants = async (nikos) => { await nikos.open(); await nikos.say('me', { prefs: { drive: true } }); await nikos.close(); };
+const report = async (anna, nikos) => { await anna.say('drives', { of: nikos.id }); return anna.last('drives')?.list; };
+
+test('a drive: how far, how fast, hard braking and fast starts, told once it is over and not before', need, async () => {
+  const { anna, nikos, net, p } = await pocket({ share: { drive: true } });
+  await wants(nikos);
+  await p.walk(3 * MIN, () => HOME, { every: 10e3 });
+  await p.do('stir');
+  // Through the town, two hard stops, one start like at a race, a stretch of motorway, and home.
+  const r = trip([...TOWN, [4, 0], [20, 0], [6, 75], [60, 75], [5, 5], [10, 30], [30, 138], [95, 138], [30, 60], [60, 60], [14, 0]]);
+  const n = net.sent.length;
+  await p.live(r.secs * 1000, { gps: r.gps });
+  assert.match(await asked(p), /gps=1000\b/, 'every second while it lasts');
+  assert.ok(!net.sent.slice(n).some((s) => [s.body].flat().some((d) => d?._type === 'drive')), 'nothing while it lasts');
+  await p.live(7 * MIN, { gps: () => ({ ...r.gps(r.secs), spd: 0 }) });
+  const list = await report(anna, nikos);
+  assert.equal(list?.length, 1, JSON.stringify(list));
+  const [d] = list;
+  assert.ok(Math.abs(d.km - r.km) < r.km * 0.05 + 0.1, `${d.km} km instead of ${r.km}`);
+  assert.ok(Math.abs(d.top - 138) <= 2, `${d.top} km/h`);
+  assert.deepEqual([d.brakes, d.jumps, d.hand], [2, 1, 0]);
+  assert.ok(d.fast >= 90 && d.fast <= 110, `${d.fast} s over 130`);
+  assert.ok(Math.abs(d.min - r.secs / 60) <= 1.5, `${d.min} min instead of ${(r.secs / 60).toFixed(1)}`);
+  assert.doesNotMatch(await asked(p), /gps=1000\b/, 'and then the satellites get a rest');
+});
+
+test('who has not switched it on is not measured, and a bicycle is not a car', need, async () => {
+  for (const [share, legs] of [[{}, [...TOWN, [10, 0]]], [{ drive: true }, [[10, 20], [90, 24], [90, 27], [60, 22], [8, 0]]]]) {
+    const { anna, nikos, net, p } = await pocket({ share });
+    await wants(nikos);
+    await p.walk(2 * MIN, () => HOME, { every: 10e3 });
+    await p.do('stir');
+    const r = trip(legs);
+    await p.live(r.secs * 1000, { gps: r.gps });
+    await p.live(6 * MIN, { gps: () => ({ ...r.gps(r.secs), spd: 0 }) });
+    assert.ok(!net.sent.some((s) => [s.body].flat().some((d) => d?._type === 'drive')), JSON.stringify(share));
+    assert.deepEqual(await report(anna, nikos), []);
+  }
+});
+
+test('the phone in the hand while driving is counted, and in a holder it isn\'t', need, async () => {
+  const { anna, nikos, p } = await pocket({ share: { drive: true } });
+  await wants(nikos);
+  await p.walk(2 * MIN, () => HOME, { every: 10e3 });
+  await p.do('stir'); await p.do('display on'); await p.do('unlock');
+  const r = trip([[14, 50], [240, 50], [15, 0]]);
+  await p.live(r.secs * 1000, { gps: r.gps, each: async (t) => { if (t === 100) await p.do('hold on'); if (t === 160) await p.do('hold off'); } });
+  await p.live(6 * MIN, { gps: () => ({ ...r.gps(r.secs), spd: 0 }) });
+  const [d] = await report(anna, nikos);
+  assert.ok(d.hand >= 50 && d.hand <= 70, `${d.hand} s instead of 60`);
+});
+
+/** Drives at 60, and at second 70 the phone gets knocked with so many g. Then `after`. */
+async function knock(g, after, { on = 'on' } = {}) {
+  const all = await pocket(), { p } = all;
+  await p.do(`crash ${on}`);
+  await p.walk(2 * MIN, () => HOME, { every: 10e3 });
+  await p.do('stir');
+  const r = trip([[15, 60], [55, 60], ...after]);
+  await p.live(r.secs * 1000, { gps: r.gps, each: async (t) => { if (t === 70) await p.do(`hit ${g * 9.81}`); } });
+  return { ...all, r };
+}
+
+test('what may have been a crash: the phone asks, loudly and also on silent, and "I\'m OK" is the end of it', need, async () => {
+  const { anna, nikos, p } = await knock(9, [[3, 0], [20, 0]]);
+  assert.match(p.seen(/^NOTIFY mine/)[0] || '', /Έγινε ατύχημα; SOS σε \d+….*FULLSCREEN/);
+  assert.deepEqual([p.seen(/^SOUND/), p.seen(/^SIREN/)[0]], [['SOUND ring'], 'SIREN loop volume=15']);
+  await p.do('full mine:3');
+  assert.match(await p.ask('screen', /^SCREEN/), /Έγινε ατύχημα.*Είμαι καλά/);
+  await p.do('tap 2');
+  await p.pass(3 * MIN);
+  assert.equal(p.seen(/^SIREN/).at(-1), 'SIREN off');
+  assert.ok(!anna.sees(nikos).sos, 'nobody else has heard of it');
+});
+
+test('nobody answers after a crash: an SOS that says what has happened', need, async () => {
+  const { anna, nikos, p } = await knock(9, [[3, 0], [20, 0]]);
+  await p.pass(40e3, 1000);
+  assert.ok(!anna.sees(nikos).sos, 'a minute is a minute');
+  await p.pass(30e3, 1000);
+  assert.ok(anna.sees(nikos).sos);
+  assert.equal(anna.sees(nikos).crash, 1);
+  assert.equal(p.seen(/^SIREN/).at(-1), 'SIREN off');
+});
+
+test('no crash: a pothole, a phone that falls down on the way or at a red light, and whoever has not switched it on', need, async () => {
+  for (const [g, after, o] of [[2.4, [[3, 0], [40, 0]]], [9, [[60, 60]]], [9, [[12, 0], [40, 0]]], [9, [[3, 0], [40, 0]], { on: 'off' }]]) {
+    const { p } = await knock(g, after, o);
+    await p.pass(20e3, 1000);
+    assert.ok(!p.seen(/^NOTIFY mine/).length, `${g} g, ${JSON.stringify(after)} ${JSON.stringify(o)}`);
+  }
+});

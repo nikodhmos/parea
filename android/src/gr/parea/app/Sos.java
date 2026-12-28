@@ -120,7 +120,7 @@ public final class Sos extends Activity {
             if (!w[1].contentEquals(small.getText())) small.setText(w[1]);
             if (drawn != Call.state) {
                 drawn = Call.state;
-                first.setText(drawn == Call.ON ? R.string.im_ok : R.string.no);
+                first.setText(drawn == Call.ON || Call.crash ? R.string.im_ok : R.string.no);
                 second.setText(drawn == Call.COUNTING ? R.string.send_now : R.string.open_app);
             }
             hand.postDelayed(this, 250);

@@ -43,4 +43,9 @@
     <string name="my_never">Το SOS που πάτησες στις %1$s δεν στάλθηκε ποτέ</string>
     <string name="my_never_why">Δεν υπήρχε σύνδεση. Αν χρειάζεσαι ακόμα βοήθεια, στείλε το ξανά.</string>
     <string name="my_vague">Βλέπουν μόνο περίπου πού είσαι: δώσε «Ακριβή» τοποθεσία στις ρυθμίσεις.</string>
+    <string name="answer">Απάντηση</string>
+    <string name="me">Εσύ: %1$s</string>
+    <string name="found">Το βρήκα</string>
+    <string name="crash_count">Έγινε ατύχημα; SOS σε %1$d…</string>
+    <string name="crash_why">Πάτα «Είμαι καλά» αν όλα πάνε καλά. Αλλιώς οι φίλοι σου θα δουν πού είσαι.</string>
 </resources>

@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
@@ -11,10 +12,15 @@ import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.os.Vibrator;
+import android.service.notification.StatusBarNotification;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Everything that shows up in the notification shade, and the sounds that go with it. */
@@ -29,6 +35,8 @@ final class Note {
 
     /** The same signal as a sound: res/raw/sos.ogg, by name, because its number may change with an update. */
     static Uri morse(Context c) { return Uri.parse("android.resource://" + c.getPackageName() + "/raw/sos"); }
+    /** An ordinary ringing tone: nobody should think of an SOS because their phone is being looked for. */
+    static Uri bell(Context c) { return Uri.parse("android.resource://" + c.getPackageName() + "/raw/ring"); }
 
     /** Plays at the volume of the alarm clock, so it is heard with the phone on silent. */
     private static AudioAttributes asAlarm() {
@@ -156,11 +164,12 @@ final class Note {
         String type = d.optString("type"), tag = d.optString("tag", "news"), title = d.optString("title", "Parea"), body = d.optString("body");
         String url = d.optString("url").startsWith("/#") ? d.optString("url") : "";
         boolean sos = "sos".equals(type), drill = "drill".equals(type);         // a test: the same sound, once
-        if (!sos && !drill && twice(tag + "@" + d.optLong("ts"))) return false;
+        boolean chat = "chat".equals(type), buzz = "buzz".equals(type);
+        if (!sos && !drill && twice(tag + "@" + d.optLong("ts") + "@" + d.optLong("id"))) return false;
         if ("safe".equals(type)) {                                               // over: nothing may go on ringing
             String was = tag.replaceFirst("^safe-", "sos-");
             ringing.remove(was);
-            if (ringing.isEmpty()) Siren.stop(c);
+            if (ringing.isEmpty()) Siren.hush(c);
             manager(c).cancel(was, 2);
             Sos.close(was);
         }
@@ -176,6 +185,14 @@ final class Note {
             // On a locked phone this fills the screen, like a call.
             b.setFullScreenIntent(PendingIntent.getActivity(c, tag.hashCode() + 1, about(Sos.alarm(c, title, body, url), tag, link, d), FLAGS), true);
         }
+        if (chat) talk(c, b, tag, title, body, url, link);
+        if (buzz) {
+            PendingIntent found = PendingIntent.getBroadcast(c, Boot.FOUND.hashCode(), new Intent(c, Boot.class).setAction(Boot.FOUND), FLAGS);
+            b.addAction(new Notification.Action.Builder(R.drawable.ic_stat, c.getString(R.string.found), found).build()).setDeleteIntent(found).setVisibility(Notification.VISIBILITY_PUBLIC);
+            lost = tag;
+            Siren.find(c);
+            shake(c, new long[] { 0, 500, 300, 500, 300, 500, 900, 500, 300, 500, 300, 500 });
+        }
         if (Build.VERSION.SDK_INT < 26) {
             if (sos || drill) b.setVibrate(MORSE);
             else b.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)).setVibrate(new long[] { 0, 120, 60, 120 });
@@ -189,6 +206,86 @@ final class Note {
         } catch (RuntimeException e) { return false; }
         if (sos) ringing.put(tag, n);
         return sos || drill ? rings(c) : open(c, channel);
+    }
+
+    // ───────── messages ─────────
+
+    /** What has been written in each conversation since somebody last looked at it: one notice with all of it, not one for each. */
+    private static final Map<String, List<String>> written = new ConcurrentHashMap<String, List<String>>();
+    private static volatile String lost;                   // the notice that says who is looking for this phone
+
+    private static synchronized List<String> more(Context c, String tag, String line) {
+        List<String> all = up(c, tag) ? written.get(tag) : null;
+        if (all == null) written.put(tag, all = new ArrayList<String>());
+        all.add(line);
+        if (all.size() > 6) all.remove(0);
+        return new ArrayList<String>(all);
+    }
+
+    /** Is that notice still there, or has it been swept away? */
+    private static boolean up(Context c, String tag) {
+        try { for (StatusBarNotification n : manager(c).getActiveNotifications()) if (tag.equals(n.getTag())) return true; } catch (RuntimeException e) { /* then it isn't */ }
+        return false;
+    }
+
+    /** All that is new there, and a way to answer without opening the app. */
+    private static void talk(Context c, Notification.Builder b, String tag, String title, String line, String url, String link) {
+        List<String> all = more(c, tag, line);
+        if (all.size() > 1) {
+            Notification.InboxStyle s = new Notification.InboxStyle();
+            for (String x : all) s.addLine(x);
+            b.setStyle(s).setNumber(all.size());
+        }
+        Intent i = new Intent(c, Boot.class).setAction(Boot.REPLY).putExtra("tag", tag).putExtra("link", link).putExtra("url", url).putExtra("title", title);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? 0x02000000 : 0);         // Android has to put the words into this one
+        b.addAction(new Notification.Action.Builder(R.drawable.ic_stat, c.getString(R.string.answer), PendingIntent.getBroadcast(c, ("re " + tag).hashCode(), i, flags))
+                .addRemoteInput(new RemoteInput.Builder("text").setLabel(c.getString(R.string.answer)).build()).build());
+    }
+
+    /** Written in the notice itself. It shows there at once, and goes out as soon as there is a connection, with the time when it was written. */
+    static void answer(final Context c, Intent i) {
+        Bundle b = RemoteInput.getResultsFromIntent(i);
+        CharSequence words = b == null ? null : b.getCharSequence("text");
+        final String text = words == null ? "" : words.toString().trim(), tag = i.getStringExtra("tag"), link = i.getStringExtra("link"), url = i.getStringExtra("url");
+        if (text.length() == 0 || tag == null || link == null || url == null) return;
+        int at = url.indexOf("&c=");
+        String to = at < 0 ? "all" : url.substring(at + 3);                      // everybody, or the one who wrote
+        final JSONObject say = new JSONObject();
+        try {
+            say.put("_type", "chat").put("text", text).put("n", Long.toString(System.nanoTime(), 36));
+            if (!to.equals("all")) say.put("to", to);
+        } catch (JSONException e) { return; }
+        String mine = c.getString(R.string.me, text);
+        Notification.InboxStyle s = new Notification.InboxStyle();
+        for (String x : more(c, tag, mine)) s.addLine(x);
+        try {
+            manager(c).notify(tag, 2, builder(c, QUIET).setSmallIcon(R.drawable.ic_stat).setContentTitle(i.getStringExtra("title")).setContentText(mine).setStyle(s).setAutoCancel(true)
+                    .setOnlyAlertOnce(true).setContentIntent(open(c, url, tag.hashCode())).setColor(0xff2f5bea).build());
+        } catch (RuntimeException e) { /* notices are switched off */ }
+        final long when = SystemClock.elapsedRealtime();
+        new Thread("sos-answer") {
+            @Override public void run() {
+                for (int n = 0; n < 150; n++) {
+                    try { say.put("age", (SystemClock.elapsedRealtime() - when) / 1000.0); } catch (JSONException e) { return; }
+                    if (Wire.post(link, say.toString()) >= 0) return;
+                    SystemClock.sleep(n < 10 ? 3000 : 20000);
+                }
+            }
+        }.start();
+    }
+
+    /** That conversation is open in the app: whoever reads it there needs no notice of it. */
+    static void read(Context c, String tag) {
+        written.remove(tag);
+        try { manager(c).cancel(tag, 2); } catch (RuntimeException e) { /* there was none */ }
+    }
+
+    /** "Found it", pressed here or in the app. */
+    static void found(Context c) {
+        Siren.hush(c);
+        String tag = lost;
+        lost = null;
+        if (tag != null) manager(c).cancel(tag, 2);
     }
 
     /** After a broken connection the server sends again what may have got lost. What did arrive makes no second sound. */
@@ -206,7 +303,7 @@ final class Note {
     /** Stop the sound but leave the notice, so it can still be tapped. Not `seen` yet? Then it says so, and rings again in a while. */
     static void hush(Context c, String tag, boolean seen) {
         Notification was = ringing.remove(tag);
-        if (ringing.isEmpty()) Siren.stop(c);
+        if (ringing.isEmpty()) Siren.hush(c);
         if (was == null && !seen) return;
         NotificationManager m = manager(c);
         m.cancel(tag, 2);
@@ -222,7 +319,7 @@ final class Note {
     /** What has really happened with it so far, as words: a title and a line under it. */
     static String[] words(Context c) {
         switch (Call.state) {
-            case Call.COUNTING: return new String[] { c.getString(R.string.my_count, Call.left), c.getString(R.string.my_count_why) };
+            case Call.COUNTING: return Call.crash ? new String[] { c.getString(R.string.crash_count, Call.left), c.getString(R.string.crash_why) } : new String[] { c.getString(R.string.my_count, Call.left), c.getString(R.string.my_count_why) };
             case Call.TRYING: return System.currentTimeMillis() - Call.since < 2500 ? new String[] { c.getString(R.string.my_sending), "" }
                     : new String[] { c.getString(R.string.my_not_yet), c.getString(R.string.my_not_yet_why) };
             case Call.ON:
@@ -240,7 +337,9 @@ final class Note {
         if (Call.state == Call.OFF || Call.shown()) { manager(c).cancel("mine", 3); return; }
         String[] w = words(c);
         try {
-            manager(c).notify("mine", 3, builder(c, MINE).setSmallIcon(R.drawable.ic_stat).setContentTitle(w[0]).setContentText(w[1])
+            Notification.Builder b = builder(c, MINE);
+            if (Call.crash && Call.state == Call.COUNTING) b.setFullScreenIntent(PendingIntent.getActivity(c, 9, Sos.mine(c), FLAGS), true);   // like a call: over the lock screen
+            manager(c).notify("mine", 3, b.setSmallIcon(R.drawable.ic_stat).setContentTitle(w[0]).setContentText(w[1])
                     .setStyle(new Notification.BigTextStyle().bigText(w[1])).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setColor(0xffcf2e25)
                     .setPriority(Notification.PRIORITY_MAX).setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setContentIntent(PendingIntent.getActivity(c, 5, Sos.mine(c), FLAGS))
@@ -266,9 +365,10 @@ final class Note {
 
     private static volatile Ringtone playing;              // held on to, or Android may tidy it away in the middle
 
-    static void sound(Context c) {
+    static void sound(Context c) { sound(c, morse(c)); }
+    static void sound(Context c, Uri what) {
         try {
-            Ringtone r = playing = RingtoneManager.getRingtone(c, morse(c));
+            Ringtone r = playing = RingtoneManager.getRingtone(c, what);
             if (r == null) return;
             r.setAudioAttributes(asAlarm());
             r.play();

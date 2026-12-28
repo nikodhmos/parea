@@ -10,7 +10,8 @@ import android.os.SystemClock;
 
 /** After a reboot or an update, every few minutes while sharing, and when a button in one of our notices is pressed. */
 public final class Boot extends BroadcastReceiver {
-    static final String TICK = "gr.parea.app.TICK", PULSE = "gr.parea.app.PULSE", SOS = "gr.parea.app.SOS", STOP = "gr.parea.app.STOP", SAW = "gr.parea.app.SAW";
+    static final String TICK = "gr.parea.app.TICK", PULSE = "gr.parea.app.PULSE", SOS = "gr.parea.app.SOS", STOP = "gr.parea.app.STOP", SAW = "gr.parea.app.SAW",
+            REPLY = "gr.parea.app.REPLY", FOUND = "gr.parea.app.FOUND";
     private static final long EVERY = 12 * 60000L;
     private static PowerManager.WakeLock start;            // kept here, because Android complains about one that is forgotten while it is on
     private static volatile long next;                     // when the alarm is due; 0 in a process that has not set one yet
@@ -23,6 +24,8 @@ public final class Boot extends BroadcastReceiver {
             return;
         }
         if (what.equals(SAW)) { Note.saw(c, i); return; }
+        if (what.equals(REPLY)) { Note.answer(c.getApplicationContext(), i); return; }
+        if (what.equals(FOUND)) { Note.found(c); return; }
         if (what.equals(PULSE)) {
             pulse(c);
             Beacon b = Beacon.self;
